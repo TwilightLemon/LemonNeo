@@ -8,6 +8,7 @@ using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.VisualTree;
 using LemonNeo.Desktop.ViewModels.Shared;
+using MouseWheelScrolling;
 
 namespace LemonNeo.Desktop.Controls.Shared;
 
@@ -162,7 +163,8 @@ internal sealed class CollapsibleListHeader(
 
     private void OnTrackScrollChanged(object? sender, AvaloniaPropertyChangedEventArgs args)
     {
-        if (args.Property == ScrollViewer.OffsetProperty) UpdateHeaderTarget(_steppedWheelInput);
+        if (args.Property == ScrollViewer.OffsetProperty && sender is ScrollViewer viewer)
+            UpdateHeaderTarget(_steppedWheelInput && !SmoothMouseWheel.GetIsEnabled(viewer));
     }
 
     private void UpdateHeaderSpace()

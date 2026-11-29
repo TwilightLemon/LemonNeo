@@ -42,6 +42,7 @@ public sealed class AppearanceService : IDisposable
         {
             _application.Resources["Motion.Fast"] = TimeSpan.FromMilliseconds(value.ReduceMotion ? 0 : 140);
             _application.Resources["Motion.Normal"] = TimeSpan.FromMilliseconds(value.ReduceMotion ? 0 : 220);
+            _application.Resources["Motion.SmoothMouseWheel"] = !value.ReduceMotion;
         }
 
         _reduceMotion = value.ReduceMotion;

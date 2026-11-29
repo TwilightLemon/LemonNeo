@@ -62,11 +62,12 @@ public sealed class LyricText : TextBlock
         ]
     };
 
+    // The presenter creates a new control for each source row.
+    internal IReadOnlySet<(int Start, int End)>? RomanizedIntervals { get; init; }
+
     private TextLayout? _highlightLayout;
     private TextLayout? _sourceLayout;
     private Rect[][] _wordBounds = [];
-    private LyricAnimationTiming[]? _animationTiming;
-    private Rect[][]? _animationBounds;
     private LyricWordAnimation? _wordAnimation;
 
     static LyricText()
@@ -145,7 +146,7 @@ public sealed class LyricText : TextBlock
         }
 
         if (change.Property == IsHighlightedProperty || change.Property == ReduceMotionProperty ||
-            change.Property == EnableWordAnimationProperty)
+            change.Property == EnableWordAnimationProperty || change.Property == TextDecorationsProperty)
         {
             if (!CanAnimateWords) ClearWordAnimation();
             InvalidateArrange();
@@ -153,7 +154,6 @@ public sealed class LyricText : TextBlock
 
         if (change.Property == WordsProperty || change.Property == SegmentsProperty)
         {
-            _animationTiming = null;
             SetCurrentValue(TextProperty, Words is { Count: > 0 } words
                 ? string.Concat(words.Select(w => w.Text))
                 : Segments is { } segments
@@ -165,8 +165,6 @@ public sealed class LyricText : TextBlock
 
         if (change.Property == LongWordDurationMultiplierProperty)
         {
-            _animationTiming = null;
-            _animationBounds = null;
             ClearWordAnimation();
             InvalidateArrange();
             InvalidateVisual();
@@ -176,7 +174,8 @@ public sealed class LyricText : TextBlock
             change.Property == TextProperty || change.Property == FontFamilyProperty ||
             change.Property == FontSizeProperty || change.Property == FontWeightProperty ||
             change.Property == FontStyleProperty || change.Property == FontStretchProperty ||
-            change.Property == LetterSpacingProperty || change.Property == ForegroundProperty)
+            change.Property == LetterSpacingProperty || change.Property == FontFeaturesProperty ||
+            change.Property == ForegroundProperty)
         {
             _verticalLayout?.Dispose();
             _verticalLayout = null;
@@ -187,7 +186,7 @@ public sealed class LyricText : TextBlock
     }
 
     private VerticalLyricLayout VerticalLayout => _verticalLayout ??= new VerticalLyricLayout(Text ?? "",
-        new Typeface(FontFamily, FontStyle, FontWeight, FontStretch), FontSize, LetterSpacing, Foreground, ReachedBrush);
+        new Typeface(FontFamily, FontStyle, FontWeight, FontStretch), FontSize, LetterSpacing, Foreground, ReachedBrush, FontFeatures);
 
     // Reserve space even before the line becomes active, so lifting never changes its layout
     // or gets cropped by the compact desktop viewport.
@@ -209,11 +208,20 @@ public sealed class LyricText : TextBlock
             if (_wordAnimation?.RenderScaling != rasterScaling) ClearWordAnimation();
             if (_wordAnimation is null)
             {
-                _animationTiming ??= LyricAnimationTiming.Create(Words!, LongWordDurationMultiplier);
-                _animationBounds ??= _animationTiming.Select(timing => GetRangeBounds(timing.Start, timing.Length)).ToArray();
-                _wordAnimation = new LyricWordAnimation(_animationTiming, _animationBounds, FontSize, rasterScaling, IsVertical,
-                    context => DrawNormalLayout(context, default),
-                    ReachedBrush is null ? null : context => DrawReachedLayout(context, default));
+                var runs = (IsVertical ? VerticalLayout.GetGlyphRuns()
+                    : LyricGlyphRun.Read(TextLayout, 0, Matrix.Identity)).ToArray();
+                var clusterStarts = runs.SelectMany(run => run.Source.GlyphInfos.Select(run.SourceIndex)).ToHashSet();
+                var timing = LyricAnimationTiming.Create(Words!, LongWordDurationMultiplier, clusterStarts, RomanizedIntervals);
+                var fragments = LyricGlyphRun.Group(runs, timing);
+                try
+                {
+                    _wordAnimation = new LyricWordAnimation(timing, fragments, FontSize, rasterScaling,
+                        IsVertical, Foreground, ReachedBrush);
+                }
+                finally
+                {
+                    foreach (var fragment in fragments.SelectMany(parts => parts)) fragment.Glyphs.Dispose();
+                }
                 VisualChildren.Add(_wordAnimation);
             }
             var padding = Padding;
@@ -259,7 +267,7 @@ public sealed class LyricText : TextBlock
     }
 
     private bool CanAnimateWords => EnableWordAnimation && IsHighlighted && !ReduceMotion &&
-                                    Words is { Count: > 0 } && double.IsFinite(PositionMilliseconds);
+                                    TextDecorations is not { Count: > 0 } && Words is { Count: > 0 } && double.IsFinite(PositionMilliseconds);
 
     private void RenderHighlight(DrawingContext context, Point origin)
     {
@@ -371,7 +379,6 @@ public sealed class LyricText : TextBlock
         _highlightLayout = null;
         _sourceLayout = null;
         _wordBounds = [];
-        _animationBounds = null;
         ClearWordAnimation();
     }
 

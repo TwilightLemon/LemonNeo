@@ -17,14 +17,14 @@ internal sealed class VerticalLyricLayout : IDisposable
     public Size Size { get; }
 
     public VerticalLyricLayout(string text, Typeface typeface, double fontSize, double letterSpacing,
-        IBrush? foreground, IBrush? highlight)
+        IBrush? foreground, IBrush? highlight, FontFeatureCollection? fontFeatures)
     {
         var height = 0d;
         var width = fontSize;
         foreach (var (start, length, upright, display) in SplitRuns(text))
         {
-            var layout = new TextLayout(display, typeface, fontSize, foreground, letterSpacing: letterSpacing);
-            var reached = new TextLayout(display, typeface, fontSize, highlight, letterSpacing: letterSpacing);
+            var layout = new TextLayout(display, typeface, fontSize, foreground, letterSpacing: letterSpacing, fontFeatures: fontFeatures);
+            var reached = new TextLayout(display, typeface, fontSize, highlight, letterSpacing: letterSpacing, fontFeatures: fontFeatures);
             var advance = upright ? Math.Max(1, fontSize + letterSpacing) : layout.WidthIncludingTrailingWhitespace;
             _runs.Add(new Run(start, length, upright, height, advance, layout, reached));
             height += advance;
@@ -102,21 +102,25 @@ internal sealed class VerticalLyricLayout : IDisposable
         return rectangles.ToArray();
     }
 
+    private Matrix RunTransform(Run run)
+    {
+        var layout = run.Normal;
+        return run.Upright
+            ? Matrix.CreateTranslation((Size.Width - layout.WidthIncludingTrailingWhitespace) / 2,
+                run.Offset + (run.Advance - layout.Height) / 2)
+            : new Matrix(0, 1, -1, 0, (Size.Width + layout.Height) / 2, run.Offset);
+    }
+
+    public IEnumerable<LyricGlyphRun> GetGlyphRuns() =>
+        _runs.SelectMany(run => LyricGlyphRun.Read(run.Normal, run.Start, RunTransform(run)));
+
     public void Draw(DrawingContext context, Point origin, bool highlighted)
     {
+        using var translation = context.PushTransform(Matrix.CreateTranslation(origin));
         foreach (var run in _runs)
         {
-            var layout = highlighted ? run.Highlight : run.Normal;
-            if (run.Upright)
-                layout.Draw(context, new Point(origin.X + (Size.Width - layout.WidthIncludingTrailingWhitespace) / 2,
-                    origin.Y + run.Offset + (run.Advance - layout.Height) / 2));
-            else
-            {
-                // Rotate only the shaped sideways run, never the line, viewport, or window.
-                using (context.PushTransform(new Matrix(0, 1, -1, 0,
-                           origin.X + (Size.Width + layout.Height) / 2, origin.Y + run.Offset)))
-                    layout.Draw(context, default);
-            }
+            using (context.PushTransform(RunTransform(run)))
+                (highlighted ? run.Highlight : run.Normal).Draw(context, default);
         }
     }
 

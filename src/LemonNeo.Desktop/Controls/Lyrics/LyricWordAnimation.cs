@@ -16,8 +16,8 @@ internal sealed class LyricWordAnimation : Control, IDisposable
     private readonly TranslateTransform _origin = new();
     public double RenderScaling { get; }
 
-    public LyricWordAnimation(LyricAnimationTiming[] timing, Rect[][] bounds, double fontSize,
-        double renderScaling, bool vertical, Action<DrawingContext> drawNormal, Action<DrawingContext>? drawReached)
+    public LyricWordAnimation(LyricAnimationTiming[] timing, List<LyricGlyphFragment>[] fragments, double fontSize,
+        double renderScaling, bool vertical, IBrush? normalBrush, IBrush? reachedBrush)
     {
         _fontSize = fontSize;
         _vertical = vertical;
@@ -38,17 +38,18 @@ internal sealed class LyricWordAnimation : Control, IDisposable
         {
             var transform = new TranslateTransform();
             var pieces = new List<Piece>();
-            foreach (var bound in bounds[i].SelectMany(bound => TileBounds(bound, AtlasSize / renderScaling - padding * 2)))
+            foreach (var fragment in fragments[i])
+            foreach (var bound in TileBounds(fragment.RasterBounds, AtlasSize / renderScaling - padding * 2))
             {
                 if (bound.Width <= 0 || bound.Height <= 0) continue;
                 var width = (int)Math.Ceiling((bound.Width + padding * 2) * renderScaling);
                 var height = (int)Math.Ceiling((bound.Height + padding * 2) * renderScaling);
                 var destination = new Rect(bound.X - padding, bound.Y - padding,
                     width / renderScaling, height / renderScaling);
-                var normal = Allocate(false, false);
-                var reached = drawReached is null ? null : Allocate(true, false);
-                var glow = timing[i].IsEmphasized && drawReached is not null ? Allocate(true, true) : null;
-                pieces.Add(new Piece(bound, destination, normal, reached, glow));
+                Allocate(false, false);
+                var reached = reachedBrush is null ? null : Allocate(true, false);
+                var glow = timing[i].IsEmphasized && reachedBrush is not null ? Allocate(true, true) : null;
+                pieces.Add(new Piece(bound, destination, fragment.Reverse, reached, glow));
 
                 CachedGlyph Allocate(bool highlighted, bool blurred)
                 {
@@ -60,7 +61,7 @@ internal sealed class LyricWordAnimation : Control, IDisposable
                     }
                     if (y + height > AtlasSize)
                     {
-                        pages.Add((cells, new PixelSize(atlasWidth, y)));
+                        pages.Add((cells, new PixelSize(atlasWidth, y + rowHeight)));
                         cells = [];
                         x = y = rowHeight = 0;
                         atlasWidth = 1;
@@ -68,7 +69,7 @@ internal sealed class LyricWordAnimation : Control, IDisposable
                     var source = new Rect(x, y, width, height);
                     var glyph = new CachedGlyph(source, destination)
                         { RenderTransform = transform, UseLayoutRounding = false, IsHitTestVisible = false };
-                    cells.Add(new Cell(glyph, bound, highlighted, blurred));
+                    cells.Add(new Cell(glyph, bound, fragment, highlighted, blurred));
                     x += width;
                     rowHeight = Math.Max(rowHeight, height);
                     atlasWidth = Math.Max(atlasWidth, x);
@@ -82,7 +83,7 @@ internal sealed class LyricWordAnimation : Control, IDisposable
         pages.Add((cells, new PixelSize(atlasWidth, Math.Max(1, y + rowHeight))));
         try
         {
-            var blur = new BlurEffect { Radius = fontSize * .36 };
+            var blur = new BlurEffect { Radius = fontSize * .22 };
             foreach (var page in pages)
             {
                 // Atlas coordinates are pixels. Keep its public image size in the same units for
@@ -106,12 +107,12 @@ internal sealed class LyricWordAnimation : Control, IDisposable
                             // Blur once, with transparent gutters so neighboring glyphs never bleed into the halo.
                             using (context.PushEffect(blur, cell.Bounds))
                             using (context.PushClip(cell.Bounds))
-                                drawReached!(context);
+                                cell.Fragment.Draw(context, reachedBrush!);
                         }
                         else
                         {
                             using (context.PushClip(cell.Bounds))
-                                (cell.Highlighted ? drawReached! : drawNormal)(context);
+                                cell.Fragment.Draw(context, cell.Highlighted ? reachedBrush : normalBrush);
                         }
                     }
                     glyph.Bitmap = atlas;
@@ -147,9 +148,9 @@ internal sealed class LyricWordAnimation : Control, IDisposable
     {
         foreach (var word in _words)
         {
-            word.Transform.Y = -_fontSize * (word.Timing.IsEmphasized ? .13 : .085) * word.Timing.LiftProgress(position);
+            word.Transform.Y = -_fontSize * word.Timing.Lift(position);
             var progress = word.Timing.HighlightProgress(position);
-            var glow = word.Timing.GlowProgress(position) * .75;
+            var glow = word.Timing.GlowProgress(position) * .85;
             var consumed = 0d;
             foreach (var piece in word.Pieces)
             {
@@ -168,12 +169,14 @@ internal sealed class LyricWordAnimation : Control, IDisposable
                 var edge = local * 1.3 - .15;
                 var start = _vertical ? piece.Bounds.Y - piece.Destination.Y : piece.Bounds.X - piece.Destination.X;
                 var size = _vertical ? piece.Destination.Height : piece.Destination.Width;
+                if (piece.Reverse) start = size - start - extent;
+                var endPoint = _vertical ? new RelativePoint(0, 1, RelativeUnit.Relative)
+                    : new RelativePoint(1, 0, RelativeUnit.Relative);
                 // Only the currently sweeping fragment needs a new mask; its cached glyph never redraws.
                 reached.OpacityMask = new LinearGradientBrush
                 {
-                    StartPoint = RelativePoint.TopLeft,
-                    EndPoint = _vertical ? new RelativePoint(0, 1, RelativeUnit.Relative)
-                        : new RelativePoint(1, 0, RelativeUnit.Relative),
+                    StartPoint = piece.Reverse ? endPoint : RelativePoint.TopLeft,
+                    EndPoint = piece.Reverse ? RelativePoint.TopLeft : endPoint,
                     GradientStops =
                     [
                         new GradientStop(Colors.White, (start + Math.Clamp(edge - .15, 0, 1) * extent) / size),
@@ -204,8 +207,8 @@ internal sealed class LyricWordAnimation : Control, IDisposable
     }
 
     private sealed record Word(LyricAnimationTiming Timing, TranslateTransform Transform, Piece[] Pieces, double Extent);
-    private sealed record Piece(Rect Bounds, Rect Destination, CachedGlyph Normal, CachedGlyph? Reached, CachedGlyph? Glow);
-    private sealed record Cell(CachedGlyph Glyph, Rect Bounds, bool Highlighted, bool Blurred);
+    private sealed record Piece(Rect Bounds, Rect Destination, bool Reverse, CachedGlyph? Reached, CachedGlyph? Glow);
+    private sealed record Cell(CachedGlyph Glyph, Rect Bounds, LyricGlyphFragment Fragment, bool Highlighted, bool Blurred);
 
     private sealed class CachedGlyph(Rect source, Rect destination) : Control
     {

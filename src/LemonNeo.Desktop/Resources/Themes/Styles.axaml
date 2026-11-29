@@ -1,6 +1,7 @@
 <Styles
     xmlns="https://github.com/avaloniaui"
     xmlns:i18n="using:LemonNeo.Desktop.Services"
+    xmlns:mouseWheel="using:MouseWheelScrolling"
     xmlns:playbackControls="using:LemonNeo.Desktop.Controls.Playback"
     xmlns:playbackVm="using:LemonNeo.Desktop.ViewModels.Playback"
     xmlns:sharedControls="using:LemonNeo.Desktop.Controls.Shared"
@@ -10,6 +11,9 @@
         <Setter Property="Background" Value="{DynamicResource Brush.Canvas}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
         <Setter Property="FontSize" Value="{DynamicResource Font.Body}" />
+    </Style>
+    <Style Selector=":is(ScrollViewer)">
+        <Setter Property="mouseWheel:SmoothMouseWheel.IsEnabled" Value="{DynamicResource Motion.SmoothMouseWheel}" />
     </Style>
     <Style Selector="TextBlock">
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />

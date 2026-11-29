@@ -15,6 +15,7 @@
         <Project Path="src/LemonNeo.Core/LemonNeo.Core.csproj" />
         <Project Path="src/LemonNeo.Desktop/LemonNeo.Desktop.csproj" />
         <Project Path="src/LemonNeo.Hosting/LemonNeo.Hosting.csproj" />
+        <Project Path="src/MouseWheelScrolling.Avalonia/MouseWheelScrolling.Avalonia.csproj" />
     </Folder>
     <Folder Name="/plugins/">
         <Project Path="plugins/LemonNeo.Plugin.WindowsSmtc/LemonNeo.Plugin.WindowsSmtc.csproj" />

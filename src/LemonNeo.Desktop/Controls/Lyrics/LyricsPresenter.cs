@@ -162,7 +162,8 @@ public sealed class LyricsPresenter : UserControl
         _transition = new BlurTransitionHost(new Grid { Children = { _scroll, _empty } });
         Content = new Grid { Children = { _transition, _follow } };
         _follow.Click += (_, _) => FollowCurrentLine();
-        _scroll.AddHandler(PointerWheelChangedEvent, (_, _) => SuspendFollowing(), RoutingStrategies.Tunnel);
+        _scroll.AddHandler(PointerWheelChangedEvent, (_, _) => SuspendFollowing(), RoutingStrategies.Tunnel,
+            handledEventsToo: true);
         _scroll.AddHandler(PointerPressedEvent, (_, _) => SuspendFollowing(), RoutingStrategies.Tunnel);
         _scroll.AddHandler(KeyDownEvent, (_, e) =>
         {
@@ -449,7 +450,12 @@ public sealed class LyricsPresenter : UserControl
                 Orientation = UsesVerticalLayout ? Orientation.Horizontal : Orientation.Vertical
             };
             var main = new LyricText
-                { Text = row.Main.Text, Words = row.Main.Words, LineStartTimeMs = row.Main.EffectiveStartTimeMs };
+            {
+                Text = row.Main.Text, Words = row.Main.Words, LineStartTimeMs = row.Main.EffectiveStartTimeMs,
+                RomanizedIntervals = row.Romanization.SelectMany(line => line.Words ?? [])
+                    .Where(w => !string.IsNullOrWhiteSpace(w.Text))
+                    .Select(w => (w.StartTimeMs, w.EndTimeMs)).ToHashSet()
+            };
             var romanization = new LyricText { EnableWordAnimation = false };
             var translation = new LyricText { Opacity = SubTextOpacity };
             foreach (var text in new[] { main, romanization, translation })
