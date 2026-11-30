@@ -9,7 +9,7 @@ internal readonly record struct LyricAnimationTiming(
     int Start, int Length, double StartTimeMs, double EndTimeMs,
     double LiftStartMs, double LiftDurationMs, bool IsEmphasized)
 {
-    public const double DefaultDurationMultiplier = 2;
+    public const double DefaultDurationMultiplier = 4;
 
     public static LyricAnimationTiming[] Create(IReadOnlyList<LyricsWord> words, double multiplier,
         IReadOnlySet<int> clusterStarts, IReadOnlySet<(int Start, int End)>? romanizedIntervals = null)

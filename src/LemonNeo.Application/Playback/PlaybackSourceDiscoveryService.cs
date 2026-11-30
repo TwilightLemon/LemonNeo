@@ -65,13 +65,13 @@ public sealed class PlaybackSourceDiscoveryService(
                                                            MusicCacheIdentity.GetKey(identity.Id) ==
                                                            MusicCacheIdentity.GetKey(request.RequiredSourceId))
             .ToArray();
-        var qualities = AudioQualities.SearchOrder(request.Quality).ToArray();
-        if (request.PreferCachedResources && await search.FindCachedAsync(known, qualities) is { } cached)
-            return new PlaybackSourceDiscoveryResult([cached], search.Errors, track);
-
         foreach (var identity in known.Where(identity => LocalFileScheme.Accepts(identity.Id)))
             if (search.ResolveLocalFile(identity) is { } local)
                 return new PlaybackSourceDiscoveryResult([local], search.Errors, track);
+
+        var qualities = AudioQualities.SearchOrder(request.Quality).ToArray();
+        if (request.PreferCachedResources && await search.FindCachedAsync(known, qualities) is { } cached)
+            return new PlaybackSourceDiscoveryResult([cached], search.Errors, track);
 
         // Multiple external namespaces mean this track has already been expanded, regardless of ID kind.
         var hasExpandedSources = track.ExternalIds.Select(id => id.Namespace)
