@@ -104,7 +104,7 @@ public sealed class PlaybackQueue : IPlaybackQueue
             _items.AddRange(state.Items
                 .GroupBy(item => item.Id)
                 .Select(group => group.First()));
-            _mode = Enum.IsDefined(state.Mode) ? state.Mode : PlaybackMode.Sequential;
+            _mode = Enum.IsDefined(state.Mode) ? state.Mode : PlaybackMode.RepeatOne;
             _request = state.Request;
             _currentItemId = state.CurrentItemId is { } currentId &&
                              _items.Any(item => item.Id == currentId)
@@ -326,7 +326,7 @@ public sealed class PlaybackQueue : IPlaybackQueue
         {
             if (_items.Count == 0) return [];
             var index = _items.FindIndex(item => item.Id == _currentItemId);
-            if (_mode == PlaybackMode.Sequential) return _items.Skip(index + 1).ToArray();
+            if (_mode == PlaybackMode.RepeatOne) return index >= 0 ? [_items[index]] : [];
             if (_mode == PlaybackMode.RepeatAll)
                 return _items.Skip(index + 1).Concat(_items.Take(index + 1)).ToArray();
 

@@ -60,7 +60,7 @@ internal static class CommandCatalog
         new("play-current", "play-current", "Play the selected queue item."),
         new("previous", "previous", "Play the previous queue item.", "prev"),
         new("next", "next", "Play the next queue item."),
-        new("mode", "mode <sequential|repeat|shuffle>", "Set the playback order."),
+        new("mode", "mode <repeat-one|repeat|shuffle>", "Set the playback order."),
         new("now-playing", "now-playing", "Show playback details."),
         new("pause", "pause", "Pause playback."),
         new("resume", "resume", "Resume playback."),

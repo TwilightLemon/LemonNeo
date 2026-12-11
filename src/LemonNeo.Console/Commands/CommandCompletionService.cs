@@ -110,7 +110,7 @@ internal sealed class CommandCompletionService(
 
         if (string.Equals(commandName, "mode", StringComparison.OrdinalIgnoreCase) && argumentIndex == 1)
             return CompleteValues(target, hint, "Playback modes",
-                ("sequential", "Play in queue order"),
+                ("repeat-one", "Repeat the current track"),
                 ("repeat", "Repeat the queue"),
                 ("shuffle", "Randomized queue order"));
 

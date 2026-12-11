@@ -93,7 +93,7 @@ public sealed record PlaybackRequest(
 
 public enum PlaybackMode
 {
-    Sequential,
+    RepeatOne,
     RepeatAll,
     Shuffle
 }

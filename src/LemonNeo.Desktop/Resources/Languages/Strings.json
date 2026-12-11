@@ -144,7 +144,7 @@
   "Saved": "Preferences saved",
   "PlaylistCreated": "Created “{0}”",
   "Imported": "Imported {0} tracks · skipped {1} files",
-  "Sequential": "Sequential",
+  "RepeatOne": "Repeat one",
   "RepeatAll": "Repeat all",
   "Shuffle": "Shuffle",
   "Playing": "Playing",

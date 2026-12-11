@@ -26,8 +26,11 @@
     <StreamGeometry x:Key="Icon.DesktopLyrics">M3,2.75 H13 Q14,2.75 14,3.75 V10 Q14,11 13,11 H3 Q2,11 2,10 V3.75 Q2,2.75 3,2.75 Z M5,6 H11 M6.5,8.5 H9.5 M8,11 V13.75 M5.5,13.75 H10.5</StreamGeometry>
     <StreamGeometry x:Key="Icon.RepeatAll">M11.5,1.75 L14,4.25 L11.5,6.75 M14,4.25 H5 A3,3 0 0 0 2,7.25 V8 M4.5,14.25 L2,11.75 L4.5,9.25 M2,11.75 H11 A3,3 0 0 0 14,8.75 V8</StreamGeometry>
     <StreamGeometry x:Key="Icon.Shuffle">M2,4.25 H3.75 C7.25,4.25 8.75,11.75 12.25,11.75 H14 M11.5,9.25 L14,11.75 L11.5,14.25 M2,11.75 H3.75 Q5.1,11.75 6.3,10.25 M9.7,5.75 Q10.9,4.25 12.25,4.25 H14 M11.5,1.75 L14,4.25 L11.5,6.75</StreamGeometry>
-    <StreamGeometry x:Key="Icon.Sequential">M2,3.5 H14 M2,7.75 H10 M2,12 H6.5 M9.5,12 H14 M11.75,9.75 L14,12 L11.75,14.25</StreamGeometry>
+    <StreamGeometry x:Key="Icon.RepeatOne">M11.5,1.75 L14,4.25 L11.5,6.75 M14,4.25 H5 A3,3 0 0 0 2,7.25 V8 M4.5,14.25 L2,11.75 L4.5,9.25 M2,11.75 H11 A3,3 0 0 0 14,8.75 V8 M6.8,7.25 L8.25,6.25 V9.75</StreamGeometry>
     <StreamGeometry x:Key="Icon.Decoder">M2,4.75 H5 M8,4.75 H14 M5,4.75 A1.5,1.5 0 1 1 8,4.75 A1.5,1.5 0 1 1 5,4.75 Z M2,11.25 H8 M11,11.25 H14 M8,11.25 A1.5,1.5 0 1 1 11,11.25 A1.5,1.5 0 1 1 8,11.25 Z</StreamGeometry>
+    <StreamGeometry x:Key="Icon.Reset">M3,5 V2.5 M3,5 H5.5 M3,5 A5.5,5.5 0 1 1 2.5,9</StreamGeometry>
+    <StreamGeometry x:Key="Icon.Edit">M10.5,2.5 L13.5,5.5 M3,10 L2.5,13.5 L6,13 L13.5,5.5 Q14.5,4.5 13,3 Q11.5,1.5 10.5,2.5 Z</StreamGeometry>
+    <StreamGeometry x:Key="Icon.Save">M3,2.5 H11 L13.5,5 V13.5 H2.5 V2.5 Z M5,2.5 V6 H10 V2.5 M5,13.5 V9 H11 V13.5</StreamGeometry>
     <StreamGeometry x:Key="Icon.Add">M8,2.75 V13.25 M2.75,8 H13.25</StreamGeometry>
     <StreamGeometry x:Key="Icon.AddToPlaylist">M2,3.5 H12 M2,7 H7.5 M2,10.5 H5.5 M11.5,7.5 V12.5 M9,10 H14</StreamGeometry>
     <StreamGeometry x:Key="Icon.TrackDetails">M8,2 A6,6 0 1 1 8,14 A6,6 0 1 1 8,2 Z M8,7.5 V11 M8,5 V5.1</StreamGeometry>

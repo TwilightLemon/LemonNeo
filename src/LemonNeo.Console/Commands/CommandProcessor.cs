@@ -287,7 +287,7 @@ internal sealed partial class CommandProcessor(
                     : $"Next: {next.Title ?? next.Id.RemoteId}");
                 break;
             case "mode":
-                Require(arguments, 2, "mode <sequential|repeat|shuffle>");
+                Require(arguments, 2, "mode <repeat-one|repeat|shuffle>");
                 var mode = ParsePlaybackMode(arguments[1]);
                 await playback.SetModeAsync(mode, cancellationToken);
                 _output.WriteLine($"Playback mode: {FormatPlaybackMode(mode)}");
@@ -1022,10 +1022,10 @@ internal sealed partial class CommandProcessor(
     {
         return value.ToLowerInvariant() switch
         {
-            "sequential" or "sequence" => PlaybackMode.Sequential,
+            "repeat-one" => PlaybackMode.RepeatOne,
             "repeat" or "loop" => PlaybackMode.RepeatAll,
             "shuffle" or "random" => PlaybackMode.Shuffle,
-            _ => throw new ArgumentException("Playback mode must be sequential, repeat, or shuffle.")
+            _ => throw new ArgumentException("Playback mode must be repeat-one, repeat, or shuffle.")
         };
     }
 
@@ -1033,7 +1033,7 @@ internal sealed partial class CommandProcessor(
     {
         return mode switch
         {
-            PlaybackMode.Sequential => "sequential",
+            PlaybackMode.RepeatOne => "repeat-one",
             PlaybackMode.RepeatAll => "repeat",
             PlaybackMode.Shuffle => "shuffle",
             _ => mode.ToString()

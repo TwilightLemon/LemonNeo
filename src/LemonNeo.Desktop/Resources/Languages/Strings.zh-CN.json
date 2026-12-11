@@ -144,7 +144,7 @@
   "Saved": "偏好设置已保存",
   "PlaylistCreated": "已创建「{0}」",
   "Imported": "已导入 {0} 首歌曲 · 跳过 {1} 个文件",
-  "Sequential": "顺序播放",
+  "RepeatOne": "单曲循环",
   "RepeatAll": "列表循环",
   "Shuffle": "随机播放",
   "Playing": "正在播放",

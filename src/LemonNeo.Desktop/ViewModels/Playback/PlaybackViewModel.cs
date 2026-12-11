@@ -128,7 +128,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
         }];
 
     public string ModeLabel => _text[Snapshot.Mode.ToString()];
-    public bool IsSequential => Snapshot.Mode == PlaybackMode.Sequential;
+    public bool IsRepeatOne => Snapshot.Mode == PlaybackMode.RepeatOne;
     public bool IsRepeatAll => Snapshot.Mode == PlaybackMode.RepeatAll;
     public bool IsShuffle => Snapshot.Mode == PlaybackMode.Shuffle;
     public bool CanPrevious => CanControlPlayback && _interaction.Snapshot.Controls.HasFlag(PlaybackControls.Previous);
@@ -548,7 +548,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
 
     private void RaiseQueueProperties()
     {
-        foreach (var name in new[] { nameof(ModeLabel), nameof(IsSequential), nameof(IsRepeatAll), nameof(IsShuffle),
+        foreach (var name in new[] { nameof(ModeLabel), nameof(IsRepeatOne), nameof(IsRepeatAll), nameof(IsShuffle),
                      nameof(CanPrevious), nameof(CanNext), nameof(PlaybackDetails) }) OnPropertyChanged(name);
     }
 

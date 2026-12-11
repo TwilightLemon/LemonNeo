@@ -568,9 +568,9 @@
                             ToolTip.Tip="{Binding Playback.ModeLabel}">
                             <Grid>
                                 <Path
-                                    Classes="icon"
-                                    Data="{StaticResource Icon.Sequential}"
-                                    IsVisible="{Binding Playback.IsSequential}" />
+                                    Classes="icon accent"
+                                    Data="{StaticResource Icon.RepeatOne}"
+                                    IsVisible="{Binding Playback.IsRepeatOne}" />
                                 <Path
                                     Classes="icon accent"
                                     Data="{StaticResource Icon.RepeatAll}"

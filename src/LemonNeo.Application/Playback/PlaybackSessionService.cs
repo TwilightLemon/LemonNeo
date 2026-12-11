@@ -76,7 +76,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
     private TimeSpan _restoredPosition;
     private PlaybackState? _restoredStatus;
     private PlaybackSessionSnapshot _snapshot = new(PlaybackState.Stopped, null,
-        new PlaybackTimelineInfo(TimeSpan.Zero, null), PlaybackMode.Sequential, -1, 0, null, null);
+        new PlaybackTimelineInfo(TimeSpan.Zero, null), PlaybackMode.RepeatOne, -1, 0, null, null);
 
     public PlaybackSessionService(LibraryService library, PlaylistService playlists, PlaybackResolver resolver,
         IPlaybackQueue queue, IAppSettingsService settings, ILogger<PlaybackSessionService> logger)

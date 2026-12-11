@@ -69,7 +69,7 @@ public sealed class PlaybackInteractionService : IPlaybackInteraction, IDisposab
                 controls |= PlaybackControls.Stop;
             if (snapshot.State == PlaybackState.Playing) controls |= PlaybackControls.Pause;
             if (snapshot.State is PlaybackState.Playing or PlaybackState.Paused) controls |= PlaybackControls.Seek;
-            if (snapshot.QueueCount > 0 && (snapshot.Mode != PlaybackMode.Sequential ||
+            if (snapshot.QueueCount > 0 && (snapshot.Mode != PlaybackMode.RepeatOne ||
                                             snapshot.CurrentIndex < snapshot.QueueCount - 1)) controls |= PlaybackControls.Next;
             var canGoBack = snapshot.Mode switch
             {
