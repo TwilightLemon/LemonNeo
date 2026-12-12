@@ -689,6 +689,24 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
         lock (_gate) { EnsureReady(); return StopLocked(true, cancellationToken); }
     }
 
+    public Task InsertQueueItemsAsync(IReadOnlyList<PlaybackQueueItem> items, bool next,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            EnsureReady();
+            cancellationToken.ThrowIfCancellationRequested();
+            if (items.Count == 0) return Task.CompletedTask;
+            CancelPreloadLocked();
+            if (_queue.CurrentItem is null) _queue.SetRequest(new PlaybackRequest(UseQualityPreference: true));
+            _queue.InsertItems(items, next);
+            PublishLocked(WithQueue(_snapshot));
+            UpdateSettingsLocked();
+            MonitorPreloadLocked();
+            return Task.CompletedTask;
+        }
+    }
+
     public Task RemoveQueueItemAsync(Guid itemId, CancellationToken cancellationToken = default)
     {
         lock (_gate)
@@ -847,6 +865,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
         var state = _queue.Snapshot();
         _settings.Apply<PlaybackQueueState>(current =>
             current.CurrentItemId == state.CurrentItemId && current.Mode == state.Mode &&
+            current.PlayNextIds.SequenceEqual(state.PlayNextIds) &&
             current.ShuffleCursor == state.ShuffleCursor && current.Request == state.Request &&
             (current.Items == state.Items || current.Items.SequenceEqual(state.Items)) &&
             (current.ShuffleOrder == state.ShuffleOrder || current.ShuffleOrder.SequenceEqual(state.ShuffleOrder)) ? current : state);

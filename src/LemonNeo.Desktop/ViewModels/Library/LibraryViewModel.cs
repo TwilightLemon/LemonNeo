@@ -21,6 +21,7 @@ public sealed class LibraryViewModel : TrackListViewModel
         : base(context, navigation, playback, route)
     {
         _playlistId = playlistId;
+        PlayEntireCommand = new AsyncRelayCommand(() => PlayRowsAsync(null, true));
         RemoveTrackCommand = new AsyncRelayCommand(RemoveSelectedTrackAsync);
         MoveTrackUpCommand = new AsyncRelayCommand(() => MoveSelectedTrackAsync(-1));
         MoveTrackDownCommand = new AsyncRelayCommand(() => MoveSelectedTrackAsync(1));
@@ -90,7 +91,13 @@ public sealed class LibraryViewModel : TrackListViewModel
         SelectedPlaylist?.ArtworkUri);
     public bool CanMatchPlaylist => CanInteract && HasSelectedPlaylist && SelectedPlaylist!.Items.Count > 0;
     public bool HasSelectedPlaylist => IsLibrary && SelectedPlaylist is not null;
-    protected override bool HasPlayableTracks => HasSelectedPlaylist ? UnfilteredTracks.Count > 0 : base.HasPlayableTracks;
+    public AsyncRelayCommand PlayEntireCommand { get; }
+    public bool HasNarrowScope => HasSelectedPlaylist && (IsSelectionMode || !string.IsNullOrWhiteSpace(Filter));
+    public string PlayLabel => IsQueue ? _text[LanguageManager.Keys.PlayAll] :
+        IsSelectionMode ? _text.Format(LanguageManager.Keys.PlayMarked, ActionTracks.Count) :
+        !string.IsNullOrWhiteSpace(Filter) ? _text.Format(LanguageManager.Keys.PlayFiltered, Tracks.Count) :
+        _text[LanguageManager.Keys.PlayAll];
+    protected override bool HasPlayableTracks => IsSelectionMode && !IsQueue ? HasActionTracks : HasTracks;
 
     public bool CanEditTrack => CanInspectTrack && SelectedTrack!.PlaylistId is not null &&
                                 SelectedTrack.PlaylistItemId is not null &&
@@ -139,8 +146,11 @@ public sealed class LibraryViewModel : TrackListViewModel
                     .Select((t, index) => new TrackRow(t, index + 1, _text));
     }
 
-    public override Task PlayAsync(TrackRow? selected = null)
+    public override Task PlayAsync(TrackRow? selected = null) => PlayRowsAsync(selected, false);
+
+    private Task PlayRowsAsync(TrackRow? selected, bool entire)
     {
+        if (selected is null && !entire) ApplyFilter();
         return Playback.ExecutePlaybackAsync(async ct =>
         {
             var session = _host.Get<PlaybackSessionService>();
@@ -151,14 +161,11 @@ public sealed class LibraryViewModel : TrackListViewModel
                 return;
             }
 
-            var rows = HasSelectedPlaylist ? UnfilteredTracks : Tracks;
+            IList<TrackRow> rows = entire ? UnfilteredTracks :
+                IsSelectionMode && selected is null ? ActionTracks.ToArray() : Tracks;
             var index = selected is null ? 0 : rows.IndexOf(selected);
             if (rows.Count == 0 || index < 0) return;
-            var tracks = rows.Select(row => new PlaybackQueueItem
-            {
-                Track = row.Track,
-                PlaylistEntry = row.PlaybackEntry
-            }).ToArray();
+            var tracks = rows.Select(row => row.ToQueueItem()).ToArray();
             await session.PlayItemsAsync(tracks, index, cancellationToken: ct);
         });
     }
@@ -385,7 +392,7 @@ public sealed class LibraryViewModel : TrackListViewModel
         base.RaiseInteractionProperties();
         foreach (var name in new[]
                  {
-                     nameof(CanEditPlaylist), nameof(CanEditTrack), nameof(CanMoveUp), nameof(CanMoveDown),
+                     nameof(PlayLabel), nameof(HasNarrowScope), nameof(CanEditPlaylist), nameof(CanEditTrack), nameof(CanMoveUp), nameof(CanMoveDown),
                      nameof(HasSelectedPlaylist), nameof(CanEditPlaylistArtwork), nameof(PlaylistArtworkUri),
                      nameof(SelectedPlaylist), nameof(EmptyTitle), nameof(EmptyDescription), nameof(CanRemoveTracks),
                      nameof(CanReorderTracks), nameof(IsMirrored), nameof(SyncPauseLabel), nameof(SyncDescription),

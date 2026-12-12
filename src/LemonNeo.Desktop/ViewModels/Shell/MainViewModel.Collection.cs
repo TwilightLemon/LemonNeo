@@ -17,6 +17,17 @@ public sealed partial class MainViewModel
         Notify(NotificationLevel.Success, LanguageManager.Keys.FavoriteSet, target.Name);
     });
 
+    internal Task MoveEntriesAsync(Guid source, Playlist target, Guid[] ids, bool atStart) => ExecuteAsync(async ct =>
+    {
+        if (!EditablePlaylists.Contains(target)) return;
+        using var lease = await _host.Get<PlaylistSyncService>().AcquireLibraryChangeAsync(ct);
+        await _host.Get<PlaylistService>().TransferAsync(source, target.Id, ids, atStart, ct);
+        Context.RefreshLibrary();
+        Context.Settings.Apply<LibraryPreferences>(p => p.Remember([target.Id]) with { InsertAtStart = atStart });
+        await _host.Settings.SaveAsync(ct);
+        Notify(NotificationLevel.Success, LanguageManager.Keys.MovedToList, ids.Length, target.Name);
+    });
+
     internal Task AddToListsAsync(Track[] tracks, Playlist[] targets, string? create, bool atStart,
         Func<string, Track[], Task<Track[]?>> filter, bool favorite = false) => ExecuteAsync(async ct =>
     {

@@ -28,6 +28,8 @@ public sealed class TrackRow(
     public PlaylistEntryId? PlaybackEntry { get; } = playbackEntry ??
         (PlaylistId is { } list && PlaylistItemId is { } item ? new PlaylistEntryId(list, item) : null);
 
+    public PlaybackQueueItem ToQueueItem() => new() { Track = Track, PlaylistEntry = PlaybackEntry };
+
     public bool IsCurrent
     {
         get => _isCurrent;

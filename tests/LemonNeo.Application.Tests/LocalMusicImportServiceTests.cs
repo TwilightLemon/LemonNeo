@@ -72,6 +72,21 @@ public sealed class LocalMusicImportServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task TransferPreservesOccurrenceAndRequestedOrderAcrossReload()
+    {
+        var source = (await _import.ImportAsync([Write("a.wav"), Write("b.wav")], [], "First")).Destination!;
+        var target = _playlists.Create("Other");
+        await _import.ImportAsync([Write("c.wav")], [], "First", target.Id);
+        var ids = source.Items.Select(i => i.Id).Reverse().ToArray();
+        await _playlists.TransferAsync(source.Id, target.Id, ids, true);
+        await _library.LoadAsync();
+        Assert.Empty(_playlists.GetRequired(source.Id).Items);
+        var saved = _playlists.GetRequired(target.Id);
+        Assert.Equal(["b", "a", "c"], Titles(saved));
+        Assert.Contains(saved.Items, i => i.Id == ids[0]);
+    }
+
+    [Fact]
     public async Task CancelReviewLeavesLooseFilesAndFoldersUnchanged()
     {
         var file = Write("again.wav");

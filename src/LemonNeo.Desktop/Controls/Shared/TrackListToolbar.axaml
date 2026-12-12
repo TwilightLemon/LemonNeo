@@ -68,6 +68,16 @@
                     Command="{Binding ClearSelectionCommand}"
                     Content="{Translate {x:Static i18n:LanguageManager+Keys.ClearTrackSelection}}"
                     Margin="0,1,6,1" />
+                <Button Classes="ghost compact icon" Command="{Binding PlayNextCommand}" IsEnabled="{Binding HasActionTracks}"
+                        AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.PlayNext}}"
+                        ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.PlayNext}}">
+                    <Path Classes="icon" Data="{StaticResource Icon.PlayNext}" />
+                </Button>
+                <Button Classes="ghost compact icon" Command="{Binding AppendCommand}" IsEnabled="{Binding HasActionTracks}"
+                        AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.AddToQueue}}"
+                        ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.AddToQueue}}">
+                    <Path Classes="icon" Data="{StaticResource Icon.AddToPlaylist}" />
+                </Button>
                 <shared:AddToPlaylistButton IsCompact="True" IsGhost="True" IsIconOnly="True" Margin="0,1,6,1" />
                 <ContentPresenter Content="{Binding SelectionActions, ElementName=Root}" VerticalAlignment="Center" />
                 <Button

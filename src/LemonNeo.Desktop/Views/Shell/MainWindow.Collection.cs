@@ -1,6 +1,7 @@
 using LemonNeo.Application.Library;
 using LemonNeo.Core.Music;
 using LemonNeo.Desktop.Services;
+using LemonNeo.Desktop.ViewModels.Shared;
 using LemonNeo.Desktop.ViewModels.Shell;
 using LemonNeo.Desktop.Views.Library;
 
@@ -24,6 +25,22 @@ public partial class MainWindow
         var skip = await new DuplicatesDialog(shell.SharedContext.Text, name, incoming.Length, _ => matches)
             .ShowDialog<HashSet<int>?>(this);
         return skip is null ? null : incoming.Where((_, i) => !skip.Contains(i)).ToArray();
+    }
+
+    internal async Task MoveToPlaylistAsync(IReadOnlyList<TrackRow> rows)
+    {
+        if (DataContext is not MainViewModel { CanInteract: true } shell ||
+            rows.FirstOrDefault()?.PlaylistId is not { } source) return;
+        var tracks = rows.Select(row => row.Track).ToArray();
+        var choice = await new PlaylistPickerDialog(shell, tracks, source).ShowDialog<PlaylistChoice?>(this);
+        if (choice?.Targets.SingleOrDefault() is not { } target) return;
+        var matches = PlaylistDuplicates.Incoming(target.Items.Select(i => i.Track), tracks);
+        HashSet<int>? skipped = matches.Count == 0 ? [] :
+            await new DuplicatesDialog(shell.SharedContext.Text, target.Name, tracks.Length, _ => matches)
+                .ShowDialog<HashSet<int>?>(this);
+        if (skipped is null || skipped.Count == tracks.Length) return;
+        var ids = rows.Where((_, index) => !skipped.Contains(index)).Select(r => r.PlaylistItemId!.Value).ToArray();
+        await shell.MoveEntriesAsync(source, target, ids, choice.AtStart);
     }
 
     private async void OnQuickFavorite(object? sender, Avalonia.Interactivity.RoutedEventArgs args)

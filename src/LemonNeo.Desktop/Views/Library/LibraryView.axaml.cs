@@ -68,6 +68,12 @@ public partial class LibraryView : UserControl
             }, DispatcherPriority.Loaded);
     }
 
+    private async void OnMoveToPlaylist(object? sender, RoutedEventArgs args)
+    {
+        if (DataContext is LibraryViewModel vm && TopLevel.GetTopLevel(this) is MainWindow window)
+            await window.MoveToPlaylistAsync(vm.ActionTracks);
+    }
+
     private async void OnDuplicates(object? sender, RoutedEventArgs args)
     {
         if (DataContext is not LibraryViewModel { CanEditPlaylist: true, SelectedPlaylist: { } playlist } vm ||

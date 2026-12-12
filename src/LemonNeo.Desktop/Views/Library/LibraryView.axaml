@@ -40,7 +40,7 @@
                         IsEnabled="{Binding CanPlay}">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Path Classes="icon small" Data="{StaticResource Icon.PlayOutline}" />
-                            <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.PlayAll}}" />
+                            <TextBlock Text="{Binding PlayLabel}" />
                         </StackPanel>
                     </Button>
                     <Button
@@ -53,6 +53,10 @@
                         <Path Classes="icon" Data="{StaticResource Icon.More}" />
                         <Button.Flyout>
                             <MenuFlyout Placement="Bottom" VerticalOffset="-2">
+                                <MenuItem Command="{Binding PlayEntireCommand}" IsVisible="{Binding HasNarrowScope}"
+                                          Header="{Translate {x:Static i18n:LanguageManager+Keys.PlayEntire}}">
+                                    <MenuItem.Icon><Path Classes="icon small" Data="{StaticResource Icon.PlayOutline}" /></MenuItem.Icon>
+                                </MenuItem>
                                 <MenuItem Command="{Binding NewTrackCommand}" IsEnabled="{Binding CanEditPlaylist}" Header="{Translate {x:Static i18n:LanguageManager+Keys.NewTrack}}" />
                                 <MenuItem Click="OnDuplicates" IsVisible="{Binding CanEditPlaylist}"
                                           Header="{Translate {x:Static i18n:LanguageManager+Keys.CheckDuplicates}}">
@@ -98,6 +102,12 @@
             <sharedControls:TrackListToolbar>
                 <sharedControls:TrackListToolbar.SelectionActions>
                     <WrapPanel>
+                        <Button Classes="ghost compact icon" Click="OnMoveToPlaylist" IsVisible="{Binding CanEditPlaylist}"
+                                IsEnabled="{Binding HasActionTracks}"
+                                AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.MoveToPlaylist}}"
+                                ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.MoveToPlaylist}}">
+                            <Path Classes="icon" Data="{StaticResource Icon.MoveList}" />
+                        </Button>
                         <Button
                             AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.RemoveSelectedTracks}}"
                             Classes="danger icon compact ghost"

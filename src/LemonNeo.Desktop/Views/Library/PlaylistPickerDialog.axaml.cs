@@ -15,9 +15,14 @@ public partial class PlaylistPickerDialog : Window
 {
     public PlaylistPickerDialog() => InitializeComponent();
 
-    internal PlaylistPickerDialog(MainViewModel shell, Track[] tracks) : this()
+    internal PlaylistPickerDialog(MainViewModel shell, Track[] tracks, Guid? moveFrom = null) : this()
     {
         var text = shell.SharedContext.Text;
+        if (moveFrom is not null)
+        {
+            Title = Heading.Text = text[LanguageManager.Keys.MoveToPlaylist];
+            Confirm.IsVisible = Create.IsVisible = false;
+        }
         var preferences = shell.Preferences;
         var selected = new HashSet<Playlist>();
         var trackIds = tracks.Select(t => t.Id).ToHashSet();
@@ -27,9 +32,10 @@ public partial class PlaylistPickerDialog : Window
         foreach (var target in shell.EditablePlaylists.OrderBy(p =>
                      Array.IndexOf(recent, p.Id) is var index && index >= 0 ? index : int.MaxValue))
         {
+            if (target.Id == moveFrom) continue;
             var count = target.Items.Select(i => i.Track.Id).Distinct().Count(trackIds.Contains);
             var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto") };
-            var check = new CheckBox();
+            var check = new CheckBox { IsVisible = moveFrom is null };
             AutomationProperties.SetName(check, target.Name);
             check.IsCheckedChanged += (_, _) =>
             {

@@ -4,7 +4,7 @@
         Classes="acrylicDialog" Width="450" Height="520" MinWidth="380" MinHeight="360"
         Title="{Translate {x:Static i18n:LanguageManager+Keys.AddToPlaylist}}" WindowStartupLocation="CenterOwner">
     <Grid Margin="24" RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="12">
-        <TextBlock Classes="section" Text="{Translate {x:Static i18n:LanguageManager+Keys.AddToPlaylist}}" />
+        <TextBlock Name="Heading" Classes="section" Text="{Translate {x:Static i18n:LanguageManager+Keys.AddToPlaylist}}" />
         <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="8">
             <TextBox Name="Search" PlaceholderText="{Translate {x:Static i18n:LanguageManager+Keys.PlaylistSearch}}" />
             <Button Grid.Column="1" Name="Create" ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.CreateAndAdd}}">

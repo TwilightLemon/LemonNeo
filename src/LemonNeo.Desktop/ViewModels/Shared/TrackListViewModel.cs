@@ -41,6 +41,8 @@ public abstract class TrackListViewModel : PageViewModel
         OpenCatalogItemCommand = new AsyncRelayCommand<CatalogItem>(item =>
             CanInteract && !IsSelectionMode && item is not null
                 ? Navigation.OpenCatalogItemAsync(item) : Task.CompletedTask);
+        PlayNextCommand = new AsyncRelayCommand(() => Playback.QueueAsync(ActionTracks, true));
+        AppendCommand = new AsyncRelayCommand(() => Playback.QueueAsync(ActionTracks, false));
         ToggleSelectionCommand = new RelayCommand(() => IsSelectionMode = !IsSelectionMode);
         SelectAllCommand = new RelayCommand(() => SetSelection(true));
         ClearSelectionCommand = new RelayCommand(() => SetSelection(false));
@@ -125,6 +127,8 @@ public abstract class TrackListViewModel : PageViewModel
     public AsyncRelayCommand PlaySelectedCommand { get; }
     public RelayCommand InspectTrackCommand { get; }
     public AsyncRelayCommand<CatalogItem> OpenCatalogItemCommand { get; }
+    public AsyncRelayCommand PlayNextCommand { get; }
+    public AsyncRelayCommand AppendCommand { get; }
     public RelayCommand ToggleSelectionCommand { get; }
     public RelayCommand SelectAllCommand { get; }
     public RelayCommand ClearSelectionCommand { get; }
@@ -208,7 +212,7 @@ public abstract class TrackListViewModel : PageViewModel
         ApplyFilter();
     }
 
-    private void ApplyFilter()
+    protected void ApplyFilter()
     {
         _filterTimer.Stop();
         var selected = SelectedTrack;

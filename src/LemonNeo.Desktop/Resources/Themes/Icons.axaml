@@ -12,6 +12,8 @@
     <StreamGeometry x:Key="Icon.Close">M3.5,3.5 L12.5,12.5 M12.5,3.5 L3.5,12.5</StreamGeometry>
     <StreamGeometry x:Key="Icon.Heart">M8,13.5 L2.75,8.25 C-0.75,4.6 4.25,0 7.45,3.6 L8,4.2 L8.55,3.6 C11.75,0 16.75,4.6 13.25,8.25 Z</StreamGeometry>
     <StreamGeometry x:Key="Icon.Duplicates">M5.5,7 Q5.5,5.5 7,5.5 H12.5 Q14,5.5 14,7 V12.5 Q14,14 12.5,14 H7 Q5.5,14 5.5,12.5 Z M3,10 H2.75 Q2,10 2,8.5 V3.5 Q2,2 3.5,2 H8.5 Q10,2 10,3.25</StreamGeometry>
+    <StreamGeometry x:Key="Icon.PlayNext">M2.5,3 L10,8 L2.5,13 Z M13.25,3 V13</StreamGeometry>
+    <StreamGeometry x:Key="Icon.MoveList">M2,3 H14 M2,7 H7 M2,11 H5 M8,11 H14 M11,8 L14,11 L11,14</StreamGeometry>
     <StreamGeometry x:Key="Icon.More">M2.5,7.85 V8.15 M8,7.85 V8.15 M13.5,7.85 V8.15</StreamGeometry>
     <StreamGeometry x:Key="Icon.MusicNote">M6.5,10.75 V2.25 L12.25,4 V6.25 L6.5,4.5 M6.5,10.75 C6.5,12 5.2,13 3.85,13 C2.8,13 2,12.45 2,11.55 C2,10.35 3.25,9.45 4.6,9.45 C5.65,9.45 6.5,9.95 6.5,10.75 Z</StreamGeometry>
     <StreamGeometry x:Key="Icon.Library">M3,2.5 V13.5 M6.75,2.5 V13.5 M10.25,3 L13,13.5</StreamGeometry>

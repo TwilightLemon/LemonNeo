@@ -16,6 +16,7 @@ public interface IPlaybackQueue
     PlaybackQueueState Snapshot();
     void Replace(IEnumerable<Track> tracks, int startIndex = 0);
     void ReplaceItems(IEnumerable<PlaybackQueueItem> items, int startIndex = 0);
+    void InsertItems(IReadOnlyList<PlaybackQueueItem> items, bool next);
     PlaybackQueueItem Enqueue(Track track);
     bool UpdateTrack(Guid itemId, Track track);
     bool Remove(Guid itemId);
@@ -38,6 +39,7 @@ public sealed class PlaybackQueue : IPlaybackQueue
     private ImmutableArray<PlaybackQueueItem> _snapshotItems;
     private ImmutableArray<Guid> _snapshotOrder;
     private Guid? _currentItemId;
+    private ImmutableArray<Guid> _playNext = [];
     private PlaybackMode _mode;
     private PlaybackRequest _request = new();
     private int _shuffleCursor = -1;
@@ -121,6 +123,7 @@ public sealed class PlaybackQueue : IPlaybackQueue
             _shuffleOrder.AddRange(state.ShuffleOrder
                 .Where(validIds.Contains)
                 .Distinct());
+            _playNext = state.PlayNextIds.Where(id => validIds.Contains(id) && id != _currentItemId).Distinct().ToImmutableArray();
             validIds.ExceptWith(_shuffleOrder);
             _shuffleOrder.AddRange(_items.Select(item => item.Id).Where(validIds.Contains));
             _shuffleCursor = _currentItemId is { } id ? _shuffleOrder.IndexOf(id) : -1;
@@ -153,6 +156,7 @@ public sealed class PlaybackQueue : IPlaybackQueue
                 Mode = _mode,
                 ShuffleOrder = _snapshotOrder,
                 ShuffleCursor = _shuffleCursor,
+                PlayNextIds = _playNext,
                 Request = _request,
                 UpdatedAt = DateTimeOffset.UtcNow
             };
@@ -184,11 +188,42 @@ public sealed class PlaybackQueue : IPlaybackQueue
             InvalidateArrays();
             _items.Clear();
             _items.AddRange(replacements);
+            _playNext = [];
             _currentItemId = _items[startIndex].Id;
             _shuffleOrder.Clear();
             _shuffleCursor = -1;
             if (_mode == PlaybackMode.Shuffle) StartShuffleCycle(_currentItemId.Value);
         }
+    }
+
+    public void InsertItems(IReadOnlyList<PlaybackQueueItem> items, bool next)
+    {
+        if (items.Count == 0) return;
+        lock (_gate)
+        {
+            var seen = _items.Select(i => i.Id).ToHashSet();
+            var batch = items.Select(i => seen.Add(i.Id) ? i : i with { Id = Guid.NewGuid() }).ToArray();
+            var index = next ? CurrentIndex + 1 : _items.Count;
+            InvalidateArrays();
+            _items.InsertRange(index, batch);
+            var ids = batch.Select(i => i.Id).ToArray();
+            if (_mode == PlaybackMode.Shuffle)
+                _shuffleOrder.InsertRange(next ? _shuffleCursor + 1 : _shuffleOrder.Count, ids);
+            if (_currentItemId is null)
+            {
+                _currentItemId = ids[0];
+                if (_mode == PlaybackMode.Shuffle) _shuffleCursor = 0;
+            }
+            if (next && _mode == PlaybackMode.RepeatOne)
+                _playNext = _playNext.InsertRange(0, ids.Where(id => id != _currentItemId));
+        }
+    }
+
+    private void ConsumeNext(Guid id)
+    {
+        if (_playNext.IsEmpty || _currentItemId == id) return;
+        var index = _playNext.IndexOf(id);
+        _playNext = index < 0 ? [] : _playNext.RemoveRange(0, index + 1);
     }
 
     public PlaybackQueueItem Enqueue(Track track)
@@ -241,6 +276,7 @@ public sealed class PlaybackQueue : IPlaybackQueue
             var wasCurrent = _currentItemId == itemId;
             InvalidateArrays();
             _items.RemoveAt(index);
+            _playNext = _playNext.Remove(itemId);
             var shuffleIndex = _shuffleOrder.IndexOf(itemId);
             if (shuffleIndex >= 0)
             {
@@ -250,6 +286,7 @@ public sealed class PlaybackQueue : IPlaybackQueue
 
             if (wasCurrent)
             {
+                if (_items.Count > 0) ConsumeNext(_items[Math.Min(index, _items.Count - 1)].Id);
                 _currentItemId = _items.Count == 0
                     ? null
                     : _items[Math.Min(index, _items.Count - 1)].Id;
@@ -268,6 +305,7 @@ public sealed class PlaybackQueue : IPlaybackQueue
             var item = _items.FirstOrDefault(candidate => candidate.Id == itemId);
             if (item is null) return null;
 
+            ConsumeNext(item.Id);
             _currentItemId = item.Id;
             if (_mode == PlaybackMode.Shuffle)
             {
@@ -296,6 +334,7 @@ public sealed class PlaybackQueue : IPlaybackQueue
             var currentIndex = _items.FindIndex(item => item.Id == _currentItemId);
             if (currentIndex < _items.Count - 1)
             {
+                ConsumeNext(_items[currentIndex + 1].Id);
                 _currentItemId = _items[currentIndex + 1].Id;
                 return _items[currentIndex + 1];
             }
@@ -328,6 +367,7 @@ public sealed class PlaybackQueue : IPlaybackQueue
             var currentIndex = _items.FindIndex(item => item.Id == _currentItemId);
             if (currentIndex > 0)
             {
+                _playNext = [];
                 _currentItemId = _items[currentIndex - 1].Id;
                 return _items[currentIndex - 1];
             }
@@ -349,6 +389,11 @@ public sealed class PlaybackQueue : IPlaybackQueue
         {
             if (_items.Count == 0) return [];
             var index = _items.FindIndex(item => item.Id == _currentItemId);
+            if (_mode == PlaybackMode.RepeatOne && !_playNext.IsEmpty)
+            {
+                var byId = _items.ToDictionary(i => i.Id);
+                return _playNext.Select(id => byId[id]).ToArray();
+            }
             if (_mode == PlaybackMode.RepeatOne) return index >= 0 ? [_items[index]] : [];
             if (_mode == PlaybackMode.RepeatAll)
                 return _items.Skip(index + 1).Concat(_items.Take(index + 1)).ToArray();
@@ -372,6 +417,7 @@ public sealed class PlaybackQueue : IPlaybackQueue
         {
             if (_mode == mode) return;
 
+            _playNext = [];
             _mode = mode;
             _snapshotOrder = default;
             _shuffleOrder.Clear();
@@ -455,6 +501,7 @@ public sealed class PlaybackQueue : IPlaybackQueue
         InvalidateArrays();
         _items.Clear();
         _shuffleOrder.Clear();
+        _playNext = [];
         _currentItemId = null;
         _shuffleCursor = -1;
     }

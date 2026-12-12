@@ -1,4 +1,13 @@
 {
+  "PlayNow": "Play now",
+  "PlayNext": "Play next",
+  "AddToQueue": "Add to end of queue",
+  "QueuedCount": "Queued {0} tracks",
+  "PlayFiltered": "Play results ({0})",
+  "PlayMarked": "Play selected ({0})",
+  "PlayEntire": "Play entire playlist",
+  "MoveToPlaylist": "Move to playlist",
+  "MovedToList": "Moved {0} tracks to “{1}”",
   "CheckDuplicates": "Check duplicates",
   "DuplicateNative": "Same ID",
   "DuplicateExternal": "Shared song ID",

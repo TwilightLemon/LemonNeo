@@ -1,4 +1,13 @@
 {
+  "PlayNow": "立即播放",
+  "PlayNext": "下一首播放",
+  "AddToQueue": "添加到队列末尾",
+  "QueuedCount": "已加入队列 · {0} 首",
+  "PlayFiltered": "播放筛选结果（{0}）",
+  "PlayMarked": "播放选中（{0}）",
+  "PlayEntire": "播放完整歌单",
+  "MoveToPlaylist": "移动到其他歌单",
+  "MovedToList": "已移动 {0} 首歌曲到「{1}」",
   "CheckDuplicates": "检查重复歌曲",
   "DuplicateNative": "相同 ID",
   "DuplicateExternal": "相同外部 ID",
