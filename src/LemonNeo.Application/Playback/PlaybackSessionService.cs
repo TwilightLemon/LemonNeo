@@ -97,6 +97,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
     public IPlaybackQueue Queue => _queue;
     public PlaybackSessionSnapshot Snapshot { get { lock (_gate) return _snapshot; } }
     public double Volume => Snapshot.Volume;
+    private bool FadePlayback => _settings.Get<PlaybackPreferences>().FadePlayback;
     public bool CanAdjustVolume => _resolver.CanAdjustVolume;
     public bool CanSeek => Snapshot.State is PlaybackState.Playing or PlaybackState.Paused;
     public bool CanReadFftData => FftBinCount > 1;
@@ -394,7 +395,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
     private async Task<Track?> RunPlaybackAsync(PlayOperation operation,
         IReadOnlyList<PlaybackQueueItem> candidates, PreparedPlayback? previous)
     {
-        DisposePlayback(previous);
+        await ReleasePlaybackAsync(previous, operation.Origin == PlayOrigin.User && FadePlayback);
         var skipped = 0;
         foreach (var candidate in candidates)
         {
@@ -412,19 +413,24 @@ public sealed class PlaybackSessionService : IAsyncDisposable
                     SelectLoadingLocked(operation);
                 }
                 prepared = await _resolver.PrepareAsync(original, operation.Request, operation.Token);
+                var restore = operation.ResumePosition > TimeSpan.Zero && skipped == 0;
+                IFadingPlayback? fades;
                 lock (_gate)
                 {
                     if (!Owns(operation)) return null;
                     prepared.ApplyResolvedProfile(EffectiveProfile(candidate.PlaylistEntry, prepared.Player));
-                    prepared.Activate(_snapshot.Volume);
+                    fades = operation.Origin == PlayOrigin.User && FadePlayback ? prepared.Fades : null;
+                    if (fades is null) prepared.Activate(_snapshot.Volume);
+                    else fades.ActivateWithFade(_snapshot.Volume, startPaused: restore);
                     _active = prepared;
                 }
-                if (operation.ResumePosition > TimeSpan.Zero && skipped == 0)
+                if (restore)
                     await prepared.Player.Player.SeekAsync(operation.ResumePosition, operation.Token);
                 var playlistsChanged = false;
                 lock (_gate)
                 {
                     if (!Owns(operation)) return null;
+                    if (restore) fades?.ResumeWithFade();
                     var current = _queue.CurrentItem!;
                     ResetRestoredState();
                     var ids = MusicCacheIdentity.GetIdentifiers(current.Track.ExternalIds.Concat(prepared.Track.ExternalIds));
@@ -510,7 +516,8 @@ public sealed class PlaybackSessionService : IAsyncDisposable
         !operation.Token.IsCancellationRequested && !_stopping;
 
     public Task PauseAsync(CancellationToken cancellationToken = default) =>
-        ChangePlayerAsync((player, token) => player.PauseAsync(token), cancellationToken);
+        ChangePlayerAsync((active, token) => FadePlayback && active.Fades is { } fades
+            ? fades.PauseWithFadeAsync() : active.Player.Player.PauseAsync(token), cancellationToken);
 
     public Task ResumeAsync(CancellationToken cancellationToken = default)
     {
@@ -520,7 +527,12 @@ public sealed class PlaybackSessionService : IAsyncDisposable
             if (_snapshot.State == PlaybackState.Loading) return Task.CompletedTask;
             if (_active is null) return PlayCurrentCore(null, cancellationToken);
         }
-        return ChangePlayerAsync((player, token) => player.ResumeAsync(token), cancellationToken);
+        return ChangePlayerAsync((active, token) =>
+        {
+            if (!FadePlayback || active.Fades is not { } fades) return active.Player.Player.ResumeAsync(token);
+            fades.ResumeWithFade();
+            return Task.CompletedTask;
+        }, cancellationToken);
     }
 
     public Task StopAsync(CancellationToken cancellationToken = default)
@@ -532,7 +544,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
         }
     }
 
-    private Task StopLocked(bool clearQueue, CancellationToken token)
+    private Task StopLocked(bool clearQueue, CancellationToken token, bool manual = true)
     {
         token.ThrowIfCancellationRequested();
         _operation?.Cancel();
@@ -550,7 +562,8 @@ public sealed class PlaybackSessionService : IAsyncDisposable
         UpdateSettingsLocked();
         _cleanups.RemoveAll(task => task.IsCompleted);
         if (previous is null) return Task.CompletedTask;
-        var cleanup = Task.Run(() => DisposePlayback(previous));
+        var fade = manual && FadePlayback;
+        var cleanup = Task.Run(() => ReleasePlaybackAsync(previous, fade));
         _cleanups.Add(cleanup);
         return cleanup;
     }
@@ -558,17 +571,22 @@ public sealed class PlaybackSessionService : IAsyncDisposable
     public Task SeekAsync(TimeSpan position, CancellationToken cancellationToken = default)
     {
         if (position < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(position));
-        return ChangePlayerAsync((player, token) => player.SeekAsync(position, token), cancellationToken);
+        return ChangePlayerAsync((active, token) => active.Player.Player.SeekAsync(position, token), cancellationToken);
     }
 
-    private async Task ChangePlayerAsync(Func<IPlayer, CancellationToken, Task> change, CancellationToken token)
+    private async Task ChangePlayerAsync(Func<PreparedPlayback, CancellationToken, Task> change, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         PreparedPlayback? active;
         PlayOperation? operation;
         lock (_gate) { EnsureReady(); active = _active; operation = _operation; }
         if (active is null || operation is null) return;
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, operation.Token);
-        try { await change(active.Player.Player, linked.Token); }
+        try
+        {
+            linked.Token.ThrowIfCancellationRequested();
+            await change(active, linked.Token);
+        }
         catch (OperationCanceledException) when (linked.IsCancellationRequested) { return; }
         catch (Exception exception)
         {
@@ -679,7 +697,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
                             _completionHandled = true;
                             var candidates = _queue.GetNextCandidates();
                             if (candidates.Count > 0) _ = BeginLocked(candidates, PlayOrigin.AutoAdvance, _lifetime.Token);
-                            else _ = StopAsync();
+                            else _ = StopLocked(false, CancellationToken.None, manual: false);
                         }
                         else PublishLocked(WithQueue(SampleLocked(timeline)));
                         UpdateSettingsLocked();
@@ -806,6 +824,17 @@ public sealed class PlaybackSessionService : IAsyncDisposable
         catch (Exception exception) { _logger.LogWarning(exception, "Could not release an audio stream."); }
     }
 
+    private async Task ReleasePlaybackAsync(PreparedPlayback? playback, bool fade)
+    {
+        try
+        {
+            if (fade && playback?.Fades is { } fades)
+                await fades.PauseWithFadeAsync().ConfigureAwait(false);
+        }
+        catch (Exception exception) { _logger.LogWarning(exception, "Could not fade out the audio stream."); }
+        finally { DisposePlayback(playback); }
+    }
+
     public Task PrepareForShutdownAsync()
     {
         lock (_gate) return _shutdown ??= ShutdownAsync();
@@ -826,7 +855,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
             tasks = _operations.Select(operation => (Task)operation.Completion).Concat(_cleanups).ToArray();
         }
         await _lifetime.CancelAsync();
-        DisposePlayback(active);
+        await ReleasePlaybackAsync(active, active is not null && FadePlayback);
         if (_monitorTask is not null) await _monitorTask;
         try { await Task.WhenAll(tasks); }
         catch (Exception) { /* Request failures are already published and observed. */ }

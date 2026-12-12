@@ -39,6 +39,45 @@ public sealed class BassPcmBufferTests : IDisposable
     }
 
     [WindowsFact]
+    public void OutputFadesAreContinuousAndDoNotOverwriteSourceVolume()
+    {
+        var input = BassApi.BASS_StreamCreate(Rate, 2, Decode, BASSStreamProc.STREAMPROC_PUSH);
+        var pcm = new float[Rate * 2];
+        Array.Fill(pcm, .8f);
+        Assert.True(BassApi.BASS_StreamPutData(input, pcm, pcm.Length * sizeof(float)) > 0);
+        Assert.True(BassApi.BASS_ChannelSetAttribute(input, BASSAttribute.BASS_ATTRIB_VOL, .5f));
+        var mixer = BassMix.BASS_Mixer_StreamCreate(Rate, 2, Decode);
+        Assert.True(BassMix.BASS_Mixer_StreamAddChannel(mixer, input, BASSFlag.BASS_MIXER_NORAMPIN));
+        float Read(int milliseconds)
+        {
+            var bytes = milliseconds * Block / 10;
+            Assert.Equal(bytes, BassApi.BASS_ChannelGetData(mixer, pcm, bytes));
+            return pcm[bytes / sizeof(float) - 1];
+        }
+
+        Assert.True(BassPlaybackFade.EnvelopeFade(mixer, input, true));
+        Assert.InRange(Read(60), .19f, .21f);
+        Assert.InRange(pcm[0], 0, .001f);
+        Assert.InRange(Read(60), .399f, .401f);
+        Assert.True(BassPlaybackFade.EnvelopeFade(mixer, input, false));
+        var halfway = Read(45);
+        Assert.InRange(halfway, .19f, .21f);
+        Assert.True(BassPlaybackFade.EnvelopeFade(mixer, input, true, reverse: true));
+        Assert.InRange(Read(120), .399f, .401f);
+        Assert.InRange(Math.Abs(pcm[0] - halfway), 0, .001f);
+        Assert.True(BassPlaybackFade.EnvelopeFade(mixer, input, false));
+        Assert.InRange(Math.Abs(Read(90)), 0, .001f);
+        Assert.Equal(0, Read(10));
+        float volume = 0;
+        Assert.True(BassApi.BASS_ChannelGetAttribute(input, BASSAttribute.BASS_ATTRIB_VOL, ref volume));
+        Assert.Equal(.5f, volume);
+        BassPlaybackFade.ClearEnvelope(input);
+        Assert.InRange(Read(30), .399f, .401f);
+        BassApi.BASS_StreamFree(mixer);
+        BassApi.BASS_StreamFree(input);
+    }
+
+    [WindowsFact]
     public void PauseRetainsTheQueueAndShortFinalBlockDrainsExactlyOnce()
     {
         var source = BassApi.BASS_StreamCreate(Rate, 2, Decode, BASSStreamProc.STREAMPROC_PUSH);

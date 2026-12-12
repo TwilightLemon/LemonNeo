@@ -126,6 +126,8 @@ internal sealed class BassPlayer : IPlayer, IStreamingPlayer, IAudioInfoPlayer, 
     private int _stream;
     private BassWindowsOutput? _windowsOutput;
     private float _volume = 1;
+    private Task? _pendingPause;
+    private int _fadeRevision;
 
     public BassPlayer(ILogger<BassPlayer> logger, IWebProxy? networkProxy, ISettingsScope? outputSettings)
     {
@@ -265,7 +267,7 @@ internal sealed class BassPlayer : IPlayer, IStreamingPlayer, IAudioInfoPlayer, 
         lock (_gate)
         {
             ThrowIfDisposed();
-            if (_stream != InvalidStream && State == PlayerState.Playing) PauseOutput();
+            if (_stream != InvalidStream && (State == PlayerState.Playing || _pendingPause is not null)) PauseOutput();
         }
 
         return Task.CompletedTask;
@@ -301,7 +303,7 @@ internal sealed class BassPlayer : IPlayer, IStreamingPlayer, IAudioInfoPlayer, 
             if (bytes < 0) throw BassFailure("convert the playback position", BassApi.BASS_ErrorGetCode());
 
             resumeAfterSeeking = State == PlayerState.Playing;
-            if (resumeAfterSeeking) PauseOutput(flush: true);
+            if (resumeAfterSeeking || _pendingPause is not null) PauseOutput(flush: true);
         }
 
         var wait = Stopwatch.StartNew();
@@ -380,11 +382,8 @@ internal sealed class BassPlayer : IPlayer, IStreamingPlayer, IAudioInfoPlayer, 
         lock (_gate)
         {
             ThrowIfDisposed();
-            var volume = _volume;
-            if (_stream != InvalidStream &&
-                !BassApi.BASS_ChannelGetAttribute(_stream, BASSAttribute.BASS_ATTRIB_VOL, ref volume))
-                throw BassFailure("read the stream volume");
-            return Task.FromResult((double)volume);
+            // A temporary output ramp must never be saved as the user's volume.
+            return Task.FromResult((double)_volume);
         }
     }
 
@@ -396,7 +395,7 @@ internal sealed class BassPlayer : IPlayer, IStreamingPlayer, IAudioInfoPlayer, 
         lock (_gate)
         {
             ThrowIfDisposed();
-            if (_stream != InvalidStream &&
+            if (_stream != InvalidStream && (_windowsOutput is not null || _pendingPause is null) &&
                 !BassApi.BASS_ChannelSetAttribute(_stream, BASSAttribute.BASS_ATTRIB_VOL, (float)volume))
                 throw BassFailure("set the stream volume");
             _windowsOutput?.SetVolume((float)volume);
@@ -564,7 +563,7 @@ internal sealed class BassPlayer : IPlayer, IStreamingPlayer, IAudioInfoPlayer, 
     }
 
     private sealed class PreparedStream(BassPlayer owner, Track track, int stream, int decodedSource, bool isHttp,
-        BassDownloadForwarder? forwarder) : IPreparedPlayback, IProfiledPlayback
+        BassDownloadForwarder? forwarder) : IPreparedPlayback, IProfiledPlayback, IFadingPlayback
     {
         public int Source { get; } = decodedSource;
         private MixerProcessor? _mixer;
@@ -659,7 +658,29 @@ internal sealed class BassPlayer : IPlayer, IStreamingPlayer, IAudioInfoPlayer, 
             }
         }
 
-        public void Activate(double volume)
+        public void Activate(double volume) => ActivateCore(volume, false, false);
+
+        public void ActivateWithFade(double volume, bool startPaused) => ActivateCore(volume, true, startPaused);
+
+        public Task PauseWithFadeAsync()
+        {
+            lock (owner._gate)
+            {
+                if (owner._stream != stream || _disposed != 0) return Task.CompletedTask;
+                return owner.BeginFadeOut();
+            }
+        }
+
+        public void ResumeWithFade()
+        {
+            lock (owner._gate)
+            {
+                if (owner._stream == stream && _disposed == 0 && owner.State == PlayerState.Paused)
+                    owner.ResumeOutput(fadeIn: true);
+            }
+        }
+
+        private void ActivateCore(double volume, bool fadeIn, bool startPaused)
         {
             lock (owner._gate)
             {
@@ -672,21 +693,25 @@ internal sealed class BassPlayer : IPlayer, IStreamingPlayer, IAudioInfoPlayer, 
                 if (owner._stream == stream)
                 {
                     owner._windowsOutput?.SetVolume((float)volume);
-                    if (owner.State == PlayerState.Paused) owner.ResumeOutput();
                     owner._volume = (float)volume;
+                    if (owner.State == PlayerState.Paused && !startPaused) owner.ResumeOutput(fadeIn);
                     return;
                 }
 
                 owner.StopOutput();
                 if (owner._outputSettings is { } settings)
-                    owner._windowsOutput = BassWindowsOutput.Start(stream, owner._device, settings.Get<AudioOutputConfiguration>());
-                else if (!BassApi.BASS_ChannelPlay(stream, false))
-                    throw BassFailure("start playback");
+                    owner._windowsOutput = BassWindowsOutput.Start(stream, owner._device,
+                        settings.Get<AudioOutputConfiguration>(), !startPaused, fadeIn);
+                else if (!startPaused)
+                {
+                    if (fadeIn) BassPlaybackFade.In(stream, (float)volume);
+                    if (!BassApi.BASS_ChannelPlay(stream, false)) throw BassFailure("start playback");
+                }
                 owner._stream = stream;
                 owner._volume = (float)volume;
                 owner._isHttpStream = isHttp;
                 owner.CurrentTrack = track;
-                owner.State = PlayerState.Playing;
+                owner.State = startPaused ? PlayerState.Paused : PlayerState.Playing;
                 owner._logger.LogInformation("Now playing {Title}.", track.Title);
             }
         }
@@ -708,7 +733,8 @@ internal sealed class BassPlayer : IPlayer, IStreamingPlayer, IAudioInfoPlayer, 
             if (_windowsOutput is { } old)
             {
                 var playing = State == PlayerState.Playing;
-                if (playing) old.Pause(flush: true);
+                if (playing || _pendingPause is not null) old.Pause(flush: true);
+                _pendingPause = null;
                 var position = old.GetPosition();
                 old.Dispose();
                 _windowsOutput = null;
@@ -744,23 +770,70 @@ internal sealed class BassPlayer : IPlayer, IStreamingPlayer, IAudioInfoPlayer, 
         }
     }
 
+    private Task BeginFadeOut()
+    {
+        if (_pendingPause is not null) return _pendingPause;
+        if (State != PlayerState.Playing) return Task.CompletedTask;
+        var delay = _volume == 0 ? 0 : _windowsOutput?.FadeOut() ?? BassPlaybackFade.Out(_stream);
+        if (delay <= 0)
+        {
+            PauseOutput();
+            return Task.CompletedTask;
+        }
+
+        // Expose the requested state immediately so another toggle reverses the
+        // fade. Do not hold the player lock while the native output drains.
+        State = PlayerState.Paused;
+        return _pendingPause = FinishPauseAsync(delay, ++_fadeRevision);
+    }
+
+    private async Task FinishPauseAsync(int delay, int revision)
+    {
+        await Task.Delay(delay).ConfigureAwait(false);
+        lock (_gate)
+        {
+            if (revision != _fadeRevision || _pendingPause is null) return;
+            try { PauseOutput(); }
+            catch
+            {
+                State = PlayerState.Playing;
+                if (_windowsOutput is { } output) output.SetFadeIn(false);
+                else BassPlaybackFade.Reset(_stream, _volume);
+                throw;
+            }
+        }
+    }
+
     private void PauseOutput(bool flush = false)
     {
+        _pendingPause = null;
         if (_windowsOutput is { } output) output.Pause(flush);
         else if (!BassApi.BASS_ChannelPause(_stream)) throw BassFailure("pause playback");
         State = PlayerState.Paused;
     }
 
-    private void ResumeOutput()
+    private void ResumeOutput(bool fadeIn = false)
     {
         _fftTimestamp = 0;
-        if (_windowsOutput is { } output) output.Play();
-        else if (!BassApi.BASS_ChannelPlay(_stream, false)) throw BassFailure("resume playback");
+        var reverse = _pendingPause is not null;
+        _pendingPause = null;
+        if (_windowsOutput is { } output)
+        {
+            if (reverse) output.SetFadeIn(fadeIn, reverse: true);
+            else output.Play(fadeIn);
+        }
+        else
+        {
+            if (fadeIn) BassPlaybackFade.In(_stream, _volume, reverse);
+            else BassPlaybackFade.Reset(_stream, _volume);
+            if (!reverse && !BassApi.BASS_ChannelPlay(_stream, false)) throw BassFailure("resume playback");
+        }
         State = PlayerState.Playing;
     }
 
     private void StopOutput()
     {
+        _pendingPause = null;
         _fftTimestamp = 0;
         if (_windowsOutput is { } output)
         {

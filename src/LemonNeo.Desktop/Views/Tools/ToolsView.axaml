@@ -321,6 +321,12 @@
                                 <StackPanel Spacing="10">
                                     <TextBlock Classes="section" Text="{Translate {x:Static i18n:LanguageManager+Keys.ProfileEffects}}" />
                                     <playbackViews:DecodeProfileView DataContext="{Binding Controls.EditorProfile}" />
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                        <TextBlock VerticalAlignment="Center" Text="{Translate {x:Static i18n:LanguageManager+Keys.FadePlayback}}" />
+                                        <ToggleSwitch Grid.Column="1" VerticalAlignment="Center"
+                                                      AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.FadePlayback}}"
+                                                      IsChecked="{Binding FadePlayback, Mode=TwoWay}" />
+                                    </Grid>
                                 </StackPanel>
                             </Border>
                             <ItemsControl ItemsSource="{Binding Decoders}">

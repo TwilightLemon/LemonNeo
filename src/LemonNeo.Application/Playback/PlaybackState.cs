@@ -27,6 +27,7 @@ public sealed record PlaybackPreferences(
     string? PreferredPlayerId = null)
 {
     public bool PreferCachedResources { get; init; }
+    public bool FadePlayback { get; init; } = true;
 }
 
 /// <summary>The resolved settings and the library scope that supplied them. Both IDs are null for global.</summary>

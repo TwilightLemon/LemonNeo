@@ -60,6 +60,15 @@ public interface IPreparedPlayback : IDisposable
     void Activate(double volume);
 }
 
+/// <summary>Optional output fades scoped to one prepared stream. A deferred
+/// start stays silent until the saved position is restored and playback resumes.</summary>
+public interface IFadingPlayback
+{
+    void ActivateWithFade(double volume, bool startPaused);
+    Task PauseWithFadeAsync();
+    void ResumeWithFade();
+}
+
 /// <summary>Optional capability of a prepared stream. Changes apply before activation or during playback.</summary>
 public interface IProfiledPlayback
 {

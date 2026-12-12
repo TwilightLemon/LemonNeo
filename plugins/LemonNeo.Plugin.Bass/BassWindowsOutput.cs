@@ -37,7 +37,8 @@ internal sealed class BassWindowsOutput(AudioOutputBackend backend, int source) 
         return EnumerateDevices(backend).Select(device => device.Option).ToArray();
     }
 
-    public static BassWindowsOutput Start(int source, int decodeDevice, AudioOutputConfiguration configuration, bool playing = true)
+    public static BassWindowsOutput Start(int source, int decodeDevice, AudioOutputConfiguration configuration,
+        bool playing = true, bool fadeIn = false)
     {
         var output = new BassWindowsOutput(configuration.Backend, source);
         try
@@ -73,7 +74,7 @@ internal sealed class BassWindowsOutput(AudioOutputBackend backend, int source) 
                     break;
             }
 
-            if (playing) output.Play();
+            if (playing) output.Play(fadeIn);
             else
             {
                 if (configuration.Backend == AudioOutputBackend.Wasapi) output.InitializeWasapi();
@@ -88,11 +89,12 @@ internal sealed class BassWindowsOutput(AudioOutputBackend backend, int source) 
         }
     }
 
-    public void Play()
+    public void Play(bool fadeIn = false)
     {
         if (backend == AudioOutputBackend.Wasapi && _device is null) InitializeWasapi();
         SelectDevice();
         _buffer?.Start();
+        SetFadeIn(fadeIn);
         var started = backend switch
         {
             AudioOutputBackend.Wasapi => BassWasapi.BASS_WASAPI_Start(),
@@ -109,6 +111,27 @@ internal sealed class BassWindowsOutput(AudioOutputBackend backend, int source) 
         _endedAt = null;
         if (backend == AudioOutputBackend.Asio)
             SetLatency(Math.Max(0, BassAsio.BASS_ASIO_GetLatency(false)) / (float)_rate);
+    }
+
+    public void SetFadeIn(bool enabled, bool reverse = false)
+    {
+        if (_buffer is null)
+        {
+            if (enabled) BassPlaybackFade.In(_mixer, 1, reverse);
+            else BassPlaybackFade.Reset(_mixer, 1);
+        }
+        else if (!enabled || !BassPlaybackFade.EnvelopeFade(_mixer, MixerInput, true, reverse))
+            BassPlaybackFade.ClearEnvelope(MixerInput);
+    }
+
+    public int FadeOut()
+    {
+        if (BassApi.BASS_ChannelIsActive(_mixer) != BASSActive.BASS_ACTIVE_PLAYING) return 0;
+        if (_buffer is null) return BassPlaybackFade.Out(_mixer);
+        UpdateWasapiLatency();
+        if (!BassPlaybackFade.EnvelopeFade(_mixer, MixerInput, false)) return 0;
+        // The device may already hold audio mixed before the ramp started.
+        return BassPlaybackFade.OutMs + (int)Math.Ceiling(Math.Clamp(_latency, 0, .25f) * 1000);
     }
 
     public void Pause(bool flush)

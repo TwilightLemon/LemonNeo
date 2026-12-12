@@ -473,6 +473,7 @@
   "ProfileUsingGlobal": "Inherits global settings",
   "ProfileUsingPlaylist": "Inherits from {0}",
   "ProfileEffects": "Playback profile",
+  "FadePlayback": "Quick fade in and out",
   "PlaybackSpeed": "Speed (×)",
   "Mixer": "Mixer",
   "MixerMaster": "Effects",

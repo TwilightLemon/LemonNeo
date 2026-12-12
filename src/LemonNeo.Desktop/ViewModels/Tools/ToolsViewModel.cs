@@ -79,6 +79,16 @@ public sealed partial class ToolsViewModel : PageViewModel
     public bool HasPluginFailures => PluginFailures.Count > 0;
     public bool HasDecoders => Decoders.Count > 0;
 
+    public bool FadePlayback
+    {
+        get => _playbackSettings.Get<PlaybackPreferences>().FadePlayback;
+        set
+        {
+            if (!_closing && value != FadePlayback)
+                _playbackSettings.Apply<PlaybackPreferences>(current => current with { FadePlayback = value });
+        }
+    }
+
     public int SelectedDecoderIndex
     {
         get
@@ -245,6 +255,7 @@ public sealed partial class ToolsViewModel : PageViewModel
             player.SupportedExtensions.Order(StringComparer.OrdinalIgnoreCase).ToArray(),
             string.Equals(player.Id, preferred, StringComparison.OrdinalIgnoreCase))).ToArray();
         OnPropertyChanged(nameof(SelectedDecoderIndex));
+        OnPropertyChanged(nameof(FadePlayback));
         OnPropertyChanged(nameof(HasDecoders));
     }
 

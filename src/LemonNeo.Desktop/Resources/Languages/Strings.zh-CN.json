@@ -473,6 +473,7 @@
   "ProfileUsingGlobal": "继承全局",
   "ProfileUsingPlaylist": "继承「{0}」",
   "ProfileEffects": "播放配置",
+  "FadePlayback": "快速淡入淡出",
   "PlaybackSpeed": "倍速 (×)",
   "Mixer": "混音器",
   "MixerMaster": "效果器",

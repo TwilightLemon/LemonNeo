@@ -29,6 +29,10 @@ Filter 3: ON HSC Fc 8500 Hz Gain 1 dB Q 0.71
 
 BASS FX tempo 流提供浮点 PCM。[BASS_ChannelSetDSP](https://www.un4seen.com/doc/bass/BASS_ChannelSetDSP.html) 在优先级 10 执行前级、耳机校正、用户 EQ、声场宽度和交叉馈送。优先级 0 的压缩器随后处理信号。滤波与绘图采用同一组双精度系数，计算参考 [W3C Audio EQ Cookbook](https://www.w3.org/TR/audio-eq-cookbook/)。滤波器在音频回调之外创建，播放中换曲线时用 10 ms 交叉淡化过渡。
 
+### 快速淡入淡出
+
+「解码器 → 播放配置」中的「快速淡入淡出」默认开启，独立于混音器的效果器总开关。手动播放和继续播放时约用 120 ms 淡入，暂停、停止和正常退出时约用 90 ms 淡出。手动切歌时先淡出再淡入，自动切歌和拖动进度条不会触发淡化。淡化不会改变保存的音量。设备缓冲可能让实际暂停时间略长。
+
 ### Windows 输出与预缓冲
 
 WASAPI 和 ASIO 使用独立线程读取经过倍速与混音处理的浮点 PCM，每次约 10 ms，预存约 150 ms 到 [BASS 推送流](https://www.un4seen.com/doc/bass/BASS_StreamPutData.html)。设备线程直接从原生队列取数。默认 BASS 输出沿用内置播放缓冲。混音参数修改会在已排队的音频播完后听到，音量和静音在队列出口处理。

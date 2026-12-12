@@ -21,6 +21,7 @@ public sealed class PreparedPlayback(
     public ResolvedDecodeProfile? AppliedProfile { get; private set; }
     public double PlaybackSpeed => AppliedProfile?.Profile.Speed ?? 1;
     public bool SupportsProfiles => stream is IProfiledPlayback;
+    internal IFadingPlayback? Fades => stream as IFadingPlayback;
 
     public void ApplyProfile(DecodeProfile profile) => ApplyResolvedProfile(new(profile));
 
