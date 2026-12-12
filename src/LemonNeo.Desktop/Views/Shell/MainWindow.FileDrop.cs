@@ -92,7 +92,8 @@ public partial class MainWindow
         if (args.RoutedEvent == DragDrop.DropEvent)
         {
             ClearFileDrop();
-            await vm.ImportDropAsync(drop.Files, drop.Folders, itemId, after);
+            await vm.ImportDropAsync(drop.Files, drop.Folders, itemId, after,
+                (name, existing, tracks) => ReviewIncomingAsync(vm, name, existing, tracks));
             return;
         }
 

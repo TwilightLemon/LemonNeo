@@ -18,11 +18,21 @@ public sealed partial class MainViewModel
     });
 
     internal Task AddToListsAsync(Track[] tracks, Playlist[] targets, string? create, bool atStart,
-        bool favorite = false) => ExecuteAsync(async ct =>
+        Func<string, Track[], Task<Track[]?>> filter, bool favorite = false) => ExecuteAsync(async ct =>
     {
         var service = _host.Get<PlaylistService>();
         var library = _host.Get<LibraryService>();
         if (tracks.Length == 0 || targets.Any(p => !EditablePlaylists.Contains(p))) return;
+        var batches = new Dictionary<Playlist, Track[]>();
+        foreach (var target in targets)
+        {
+            var filtered = await filter(target.Name, target.Items.Select(i => i.Track).ToArray());
+            if (filtered is null) return;
+            if (filtered.Length > 0) batches.Add(target, filtered);
+        }
+        var fresh = create is null ? null : await filter(create, []);
+        if (create is not null && fresh is null || create is null && batches.Count == 0) return;
+        if (targets.Any(p => !EditablePlaylists.Contains(p))) return;
         var added = new List<(Guid Playlist, Guid Item)>();
         Playlist? created = null;
         try
@@ -30,10 +40,11 @@ public sealed partial class MainViewModel
             if (create is not null)
             {
                 created = service.Create(create);
-                targets = [.. targets, created];
+                batches.Add(created, fresh!);
             }
-            foreach (var target in targets)
-                foreach (var item in service.AddRange(target.Id, tracks, atStart))
+            targets = batches.Keys.ToArray();
+            foreach (var (target, batch) in batches)
+                foreach (var item in service.AddRange(target.Id, batch, atStart))
                     added.Add((target.Id, item.Id));
             await library.SaveAsync(ct);
         }

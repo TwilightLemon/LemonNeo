@@ -54,6 +54,10 @@
                         <Button.Flyout>
                             <MenuFlyout Placement="Bottom" VerticalOffset="-2">
                                 <MenuItem Command="{Binding NewTrackCommand}" IsEnabled="{Binding CanEditPlaylist}" Header="{Translate {x:Static i18n:LanguageManager+Keys.NewTrack}}" />
+                                <MenuItem Click="OnDuplicates" IsVisible="{Binding CanEditPlaylist}"
+                                          Header="{Translate {x:Static i18n:LanguageManager+Keys.CheckDuplicates}}">
+                                    <MenuItem.Icon><Path Classes="icon small" Data="{StaticResource Icon.Duplicates}" /></MenuItem.Icon>
+                                </MenuItem>
                                 <MenuItem Command="{Binding MatchPlaylistCommand}" IsEnabled="{Binding CanMatchPlaylist}" Header="{Translate {x:Static i18n:LanguageManager+Keys.MatchPlaylist}}" />
                                 <MenuItem Click="OnEditPlaylist" IsEnabled="{Binding CanEditPlaylistArtwork}" Header="{Translate {x:Static i18n:LanguageManager+Keys.EditPlaylist}}" />
                                 <Separator IsVisible="{Binding IsMirrored}" />

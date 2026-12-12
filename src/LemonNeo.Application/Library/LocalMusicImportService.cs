@@ -1,4 +1,5 @@
 using LemonNeo.Core.Library;
+using LemonNeo.Core.Music;
 
 namespace LemonNeo.Application.Library;
 
@@ -14,7 +15,8 @@ public sealed class LocalMusicImportService(
     public async Task<LocalMusicImportResult> ImportAsync(
         IReadOnlyList<string> files, IReadOnlyList<string> directories, string defaultPlaylistName,
         Guid? playlistId = null, Guid? targetItemId = null, bool after = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Func<string, Track[], Track[], Task<Track[]?>>? review = null)
     {
         var source = library.Current;
         var (audio, scans) = await Task.Run(async () =>
@@ -29,6 +31,16 @@ public sealed class LocalMusicImportService(
             return (audio, scans);
         }, cancellationToken);
 
+        var tracks = audio.Tracks.ToArray();
+        if (review is not null && tracks.Length > 0 && ReferenceEquals(source, library.Current))
+        {
+            var target = playlistId is { } selected ? playlists.GetRequired(selected) : playlists.DefaultImportPlaylist;
+            var approved = await review(target?.Name ?? defaultPlaylistName,
+                target?.Items.Select(i => i.Track).ToArray() ?? [], tracks);
+            if (approved is null) return new(null, 0, 0);
+            tracks = approved;
+        }
+
         using var lease = await sync.AcquireLibraryChangeAsync(cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         if (!ReferenceEquals(source, library.Current))
@@ -41,13 +53,13 @@ public sealed class LocalMusicImportService(
         var imported = 0;
         try
         {
-            if (audio.Tracks.Count > 0)
+            if (tracks.Length > 0)
             {
                 destination = playlistId is { } id
                     ? playlists.GetRequired(id)
                     : playlists.GetOrCreateDefaultImportPlaylist(defaultPlaylistName);
                 if (!existing.Contains(destination.Id)) created.Add(destination.Id);
-                added = playlists.InsertRange(destination.Id, audio.Tracks, targetItemId, after);
+                added = playlists.InsertRange(destination.Id, tracks, targetItemId, after);
                 imported = added.Count;
             }
             foreach (var scan in scans)

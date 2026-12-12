@@ -72,6 +72,21 @@ public sealed class LocalMusicImportServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task CancelReviewLeavesLooseFilesAndFoldersUnchanged()
+    {
+        var file = Write("again.wav");
+        await _import.ImportAsync([file], [], "Default");
+        var result = await _import.ImportAsync([file], [_root], "Default", review: async (_, saved, incoming) =>
+        {
+            Assert.Single(PlaylistDuplicates.Incoming(saved, incoming));
+            await Task.Yield();
+            return null;
+        });
+        Assert.Null(result.Destination);
+        Assert.Single(Assert.Single(_library.Current.Playlists).Items);
+    }
+
+    [Fact]
     public async Task MixedDropCreatesSeparateRecursiveMirrorsAndKeepsLooseTracksEditable()
     {
         var album = Directory.CreateDirectory(Path.Combine(_root, "Album")).FullName;

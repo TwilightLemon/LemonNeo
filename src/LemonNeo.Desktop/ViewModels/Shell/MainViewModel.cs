@@ -3,6 +3,7 @@ using System.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LemonNeo.Application.Library;
 using LemonNeo.Core.Library;
+using LemonNeo.Core.Music;
 using LemonNeo.Desktop.Config;
 using LemonNeo.Desktop.Services;
 using LemonNeo.Desktop.ViewModels.Accounts;
@@ -72,14 +73,16 @@ public sealed partial class MainViewModel : PageViewModel
         : _host.Get<PlaylistService>().DefaultImportPlaylist;
 
     internal Task ImportDropAsync(IReadOnlyList<string> files, IReadOnlyList<string> folders,
-        Guid? itemId, bool after)
+        Guid? itemId, bool after,
+        Func<string, Track[], Track[], Task<Track[]?>> review)
     {
         var page = Navigation.Current;
         var playlistId = FileDropPlaylist?.Id;
         return ExecuteAsync(async ct =>
         {
             var result = await _host.Get<LocalMusicImportService>().ImportAsync(files, folders,
-                _text[LanguageManager.Keys.DefaultImportPlaylist], playlistId, itemId, after, ct);
+                _text[LanguageManager.Keys.DefaultImportPlaylist], playlistId, itemId, after, ct, review);
+            if (result.Destination is null && result.SkippedFiles == 0) return;
             Context.RefreshLibrary();
             if (result.Destination is { } destination && ReferenceEquals(page, Navigation.Current) &&
                 !Navigation.IsNavigating && !ct.IsCancellationRequested)

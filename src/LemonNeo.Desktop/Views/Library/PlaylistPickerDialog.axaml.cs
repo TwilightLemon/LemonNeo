@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Media;
@@ -52,14 +53,21 @@ public partial class PlaylistPickerDialog : Window
                 Text = count > 0 ? text.Format(LanguageManager.Keys.AlreadyInList, count) :
                     recent.Contains(target.Id) ? text[LanguageManager.Keys.RecentlyUsed] : target.Items.Count.ToString()
             };
-            var heart = new Button { Content = preferences.FavoritePlaylistId == target.Id ? "♥" : "♡",
-                Classes = { "ghost", "compact" } };
+            var heart = new Button
+            {
+                Content = new Avalonia.Controls.Shapes.Path
+                {
+                    Data = (Geometry)this.FindResource("Icon.Heart")!, Classes = { "icon", "small" }
+                },
+                Classes = { "ghost", "compact", "icon" }
+            };
+            heart.Classes.Set("active", preferences.FavoritePlaylistId == target.Id);
             ToolTip.SetTip(heart, text[LanguageManager.Keys.ChooseFavorite]);
             heart.Click += async (_, _) =>
             {
                 await shell.SetFavoriteAsync(target);
                 foreach (var pair in rows)
-                    pair.Heart.Content = shell.Preferences.FavoritePlaylistId == pair.Target.Id ? "♥" : "♡";
+                    pair.Heart.Classes.Set("active", shell.Preferences.FavoritePlaylistId == pair.Target.Id);
             };
             Grid.SetColumn(name, 1);
             Grid.SetColumn(hint, 2);
@@ -71,7 +79,7 @@ public partial class PlaylistPickerDialog : Window
         void UpdateConfirm()
         {
             Confirm.IsEnabled = selected.Count > 0;
-            Confirm.Content = text.Format(LanguageManager.Keys.ChooseLists, selected.Count);
+            ConfirmLabel.Text = text.Format(LanguageManager.Keys.ChooseLists, selected.Count);
         }
         void Filter()
         {

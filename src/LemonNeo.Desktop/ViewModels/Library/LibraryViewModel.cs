@@ -278,7 +278,7 @@ public sealed class LibraryViewModel : TrackListViewModel
         return RemovePlaylistTracksAsync(row.PlaylistId!.Value, [row.PlaylistItemId!.Value]);
     }
 
-    private Task RemovePlaylistTracksAsync(Guid playlistId, IReadOnlyList<Guid> ids)
+    internal Task RemovePlaylistTracksAsync(Guid playlistId, IReadOnlyList<Guid> ids)
     {
         return ExecuteAsync(async ct =>
         {

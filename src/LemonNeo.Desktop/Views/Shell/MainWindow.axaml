@@ -579,7 +579,7 @@
                                 IsEnabled="{Binding Playback.HasCurrentTrack}"
                                 AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.QuickFavorite}}"
                                 ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.QuickFavorite}}">
-                            <Path Classes="icon" Data="M8,14 L2,8 C-1,4 4,0 8,4 C12,0 17,4 14,8 Z" />
+                            <Path Classes="icon" Data="{StaticResource Icon.Heart}" />
                         </Button>
                         <Button
                             AutomationProperties.Name="{Binding Playback.ModeLabel}"

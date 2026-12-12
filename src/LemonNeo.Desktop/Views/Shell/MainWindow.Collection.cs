@@ -1,3 +1,4 @@
+using LemonNeo.Application.Library;
 using LemonNeo.Core.Music;
 using LemonNeo.Desktop.Services;
 using LemonNeo.Desktop.ViewModels.Shell;
@@ -12,7 +13,17 @@ public partial class MainWindow
         if (DataContext is not MainViewModel { CanInteract: true } shell || tracks.Length == 0) return;
         var choice = await new PlaylistPickerDialog(shell, tracks).ShowDialog<PlaylistChoice?>(this);
         if (choice is not null)
-            await shell.AddToListsAsync(tracks, choice.Targets, choice.Create, choice.AtStart);
+            await shell.AddToListsAsync(tracks, choice.Targets, choice.Create, choice.AtStart,
+                (name, existing) => ReviewIncomingAsync(shell, name, existing, tracks));
+    }
+
+    private async Task<Track[]?> ReviewIncomingAsync(MainViewModel shell, string name, Track[] existing, Track[] incoming)
+    {
+        var matches = PlaylistDuplicates.Incoming(existing, incoming);
+        if (matches.Count == 0) return incoming;
+        var skip = await new DuplicatesDialog(shell.SharedContext.Text, name, incoming.Length, _ => matches)
+            .ShowDialog<HashSet<int>?>(this);
+        return skip is null ? null : incoming.Where((_, i) => !skip.Contains(i)).ToArray();
     }
 
     private async void OnQuickFavorite(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
@@ -22,6 +33,6 @@ public partial class MainWindow
         var target = shell.EditablePlaylists.FirstOrDefault(p => p.Id == preferences.FavoritePlaylistId);
         await shell.AddToListsAsync([track], target is null ? [] : [target],
             target is null ? shell.SharedContext.Text[LanguageManager.Keys.FavoriteName] : null,
-            preferences.InsertAtStart, favorite: true);
+            preferences.InsertAtStart, (name, existing) => ReviewIncomingAsync(shell, name, existing, [track]), favorite: true);
     }
 }

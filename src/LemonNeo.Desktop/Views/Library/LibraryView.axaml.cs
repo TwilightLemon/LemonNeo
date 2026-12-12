@@ -1,4 +1,7 @@
 using Avalonia;
+using LemonNeo.Application.Library;
+using LemonNeo.Desktop.ViewModels.Shell;
+using LemonNeo.Desktop.Services;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -63,6 +66,25 @@ public partial class LibraryView : UserControl
                 TrackList.ScrollIntoView(row);
                 TrackList.Focus();
             }, DispatcherPriority.Loaded);
+    }
+
+    private async void OnDuplicates(object? sender, RoutedEventArgs args)
+    {
+        if (DataContext is not LibraryViewModel { CanEditPlaylist: true, SelectedPlaylist: { } playlist } vm ||
+            TopLevel.GetTopLevel(this) is not MainWindow { DataContext: MainViewModel shell } owner) return;
+        var context = shell.SharedContext;
+        var initial = PlaylistDuplicates.Review(playlist, KeepTrack.Oldest);
+        if (initial.Count == 0)
+        {
+            context.Notifications.Show(context.Text[LanguageManager.Keys.NoDuplicates]);
+            return;
+        }
+        var ids = playlist.Items.Select(i => i.Id).ToArray();
+        var result = await new DuplicatesDialog(context.Text, playlist.Name, null, keep =>
+            keep == KeepTrack.Oldest ? initial : PlaylistDuplicates.Review(playlist, keep))
+            .ShowDialog<HashSet<int>?>(owner);
+        if (result is { Count: > 0 } && vm.CanEditPlaylist && ReferenceEquals(vm.SelectedPlaylist, playlist))
+            await vm.RemovePlaylistTracksAsync(playlist.Id, result.Select(i => ids[i]).ToArray());
     }
 
     private async void OnEditPlaylist(object? sender, RoutedEventArgs args)
