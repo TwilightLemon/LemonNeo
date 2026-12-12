@@ -6,7 +6,6 @@ using LemonNeo.Application.Library;
 using LemonNeo.Application.Playback;
 using LemonNeo.Core.Library;
 using LemonNeo.Core.Playback;
-using LemonNeo.Desktop.Config;
 using LemonNeo.Desktop.Controls.Playback;
 using LemonNeo.Desktop.Services;
 
@@ -57,8 +56,7 @@ public sealed partial class ProfileEditorViewModel : ObservableObject, IAudioVis
     internal void UpdatePlaybackStatus(string message, string source)
     {
         ActiveSource = source;
-        ShowSpectrum = _session.Snapshot.State == PlaybackState.Playing && _session.CanReadFftData &&
-            !_context.Appearance.Current.ReduceMotion && _context.Settings.Get<VisualEffectsPreferences>().AudioVisualizerEnabled;
+        ShowSpectrum = _session.Snapshot.State == PlaybackState.Playing && _session.CanReadFftData;
         PlaybackProfileStatus = message;
         OnPropertyChanged(nameof(EditImpactHint));
     }
@@ -145,7 +143,11 @@ public sealed partial class ProfileEditorViewModel : ObservableObject, IAudioVis
 
     internal void SetDialogOpen(bool open)
     {
-        if (open && Quick) RefreshTargets(_latestEntry, followNow: true);
+        if (open)
+        {
+            if (Quick) RefreshTargets(_latestEntry, followNow: true);
+            else RefreshValues();
+        }
         _dialogOpen = open;
         EndPresetEdit();
         _draft = ProfileDraft.Empty;
@@ -244,15 +246,33 @@ public sealed partial class ProfileEditorViewModel : ObservableObject, IAudioVis
         finally { _reading = false; }
     }
 
+    // Keep the original gain vectors stable. Existing profiles identify their preset by matching gains.
+    internal static IReadOnlyList<Preset> BuiltInPresets(LocalizationService text) =>
+    [
+        new(text[LanguageManager.Keys.EqFlat], DecodeProfile.Flat),
+        new(text[LanguageManager.Keys.EqBass], [4, 4, 3.5, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        new(text[LanguageManager.Keys.EqVocal], [-2, -2, -2, -1.5, -1, -1, 0, 1, 1.5, 2, 2.5, 2, 1, 0, 0]),
+        new(text[LanguageManager.Keys.EqBright], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 1, 2, 2.5, 3, 3]),
+        new(text[LanguageManager.Keys.EqWarm], [-0.5, 0, 0.5, 1, 1.5, 1.5, 1, 0.5, 0, 0, -0.5, -1, -1, -0.5, 0]),
+        new(text[LanguageManager.Keys.EqSoftTreble], [0, 0, 0, 0, 0, 0, 0, 0, 0, -0.5, -1, -2, -3, -2, -1]),
+        new(text[LanguageManager.Keys.EqBassCut], [-4, -3.5, -3, -2.5, -2, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        new(text[LanguageManager.Keys.EqPop], [0, 0.5, 1, 1.5, 0.5, -0.5, -1, -0.5, 0.5, 1, 1.5, 1, 0, 1, 1]),
+        new(text[LanguageManager.Keys.EqRock], [-1, 0.5, 2, 2.5, 1, -1, -1.5, -0.5, 0, 1, 2, 1.5, 0.5, 0, -0.5]),
+        new(text[LanguageManager.Keys.EqElectronic], [2, 3, 2.5, 1.5, 0, -1, -1.5, -1, -0.5, 0, 0.5, 1.5, 2, 2, 1]),
+        new(text[LanguageManager.Keys.EqAcoustic], [-1.5, -1, -0.5, 0, 0.5, 1, 0.5, -0.5, -0.5, 0.5, 1, 1.5, 0.5, 0, 1]),
+        new(text[LanguageManager.Keys.EqSpeech], [-5, -5, -4, -2, -0.5, -1, -1.5, -0.5, 1, 2, 2, 1, -1, -1.5, -2]),
+    ];
+
     private void RebuildPresets()
     {
+        var builtIns = BuiltInPresets(_context.Text);
+        // An existing user preset can share a name with a new or translated built-in.
+        var names = builtIns.Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         Presets =
         [
-            new(_context.Text[LanguageManager.Keys.EqFlat], DecodeProfile.Flat),
-            new(_context.Text[LanguageManager.Keys.EqBass], [4, 4, 3.5, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
-            new(_context.Text[LanguageManager.Keys.EqVocal], [-2, -2, -2, -1.5, -1, -1, 0, 1, 1.5, 2, 2.5, 2, 1, 0, 0]),
-            new(_context.Text[LanguageManager.Keys.EqBright], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 1, 2, 2.5, 3, 3]),
-            .. _custom.Select(p => new Preset(p.Name, p.Gains, true))
+            .. builtIns,
+            .. _custom.Select(p => new Preset(p.Name, p.Gains, true,
+                names.Contains(p.Name) ? $"{p.Name} · {_context.Text[LanguageManager.Keys.EqCustom]}" : null))
         ];
     }
 
@@ -348,8 +368,8 @@ public sealed partial class ProfileEditorViewModel : ObservableObject, IAudioVis
     private void SavePreset()
     {
         var name = PresetName.Trim();
-        if (name.Length == 0 || Presets.Any(p => (!p.Custom || p.Name != _editingName) &&
-                string.Equals(name, p.Name, StringComparison.OrdinalIgnoreCase)))
+        if (name.Length == 0 || !string.Equals(name, _editingName, StringComparison.OrdinalIgnoreCase) &&
+            Presets.Any(p => string.Equals(name, p.Name, StringComparison.OrdinalIgnoreCase)))
         {
             Error = _context.Text[LanguageManager.Keys.EqNameRequired];
             return;
@@ -375,7 +395,7 @@ public sealed partial class ProfileEditorViewModel : ObservableObject, IAudioVis
         try
         {
             RebuildPresets();
-            SelectedPreset = Presets.FirstOrDefault(p => p.Name == name);
+            SelectedPreset = Presets.FirstOrDefault(p => p.Custom && p.Name == name);
             MatchPreset();
         }
         finally { _reading = false; }
@@ -406,8 +426,8 @@ public sealed partial class ProfileEditorViewModel : ObservableObject, IAudioVis
     }
 
     public sealed record Target(Guid Id, string Name) { public override string ToString() => Name; }
-    public sealed record Preset(string Name, ImmutableArray<double> Gains, bool Custom = false)
+    public sealed record Preset(string Name, ImmutableArray<double> Gains, bool Custom = false, string? DisplayName = null)
     {
-        public override string ToString() => Name;
+        public override string ToString() => DisplayName ?? Name;
     }
 }

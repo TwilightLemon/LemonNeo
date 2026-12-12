@@ -123,9 +123,9 @@ public sealed partial class DecoderControlsViewModel : ObservableObject, IDispos
             var gains = applied.Profile.Gains;
             var editor = EditorProfile.IsOpen ? EditorProfile : QuickProfile;
             var eq = editor.SelectedPreset is { } selected && selected.Gains.SequenceEqual(gains)
-                ? selected.Name
-                : editor.Presets.FirstOrDefault(p => p.Gains.SequenceEqual(gains))?.Name ?? text[LanguageManager.Keys.EqCustom];
-            status = text.Format(LanguageManager.Keys.ProfileActive, applied.Profile.Speed, eq);
+                ? selected
+                : editor.Presets.FirstOrDefault(p => p.Gains.SequenceEqual(gains));
+            status = text.Format(LanguageManager.Keys.ProfileActive, applied.Profile.Speed, eq?.ToString() ?? text[LanguageManager.Keys.EqCustom]);
         }
         QuickProfile.UpdatePlaybackStatus(status, source);
         EditorProfile.UpdatePlaybackStatus(status, source);
