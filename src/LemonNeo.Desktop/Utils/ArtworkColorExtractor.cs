@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Media;
@@ -17,9 +18,14 @@ public static class ArtworkColorExtractor
         using var pixels = new WriteableBitmap(size, new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Unpremul);
         using var framebuffer = pixels.Lock();
         bitmap.CopyPixels(framebuffer);
-        var data = new byte[framebuffer.RowBytes * size.Height];
-        Marshal.Copy(framebuffer.Address, data, 0, data.Length);
-        return ExtractPixels(data, size.Width, size.Height, framebuffer.RowBytes, cancellationToken);
+        var length = checked(framebuffer.RowBytes * size.Height);
+        var data = ArrayPool<byte>.Shared.Rent(length);
+        try
+        {
+            Marshal.Copy(framebuffer.Address, data, 0, length);
+            return ExtractPixels(data, size.Width, size.Height, framebuffer.RowBytes, cancellationToken);
+        }
+        finally { ArrayPool<byte>.Shared.Return(data); }
     }
 
     public static Color? ExtractPixels(byte[] bgra, int width, int height, int stride,

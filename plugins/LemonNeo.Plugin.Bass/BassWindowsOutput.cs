@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using LemonNeo.Abstractions.Playback;
+using Microsoft.Extensions.Logging;
 using Un4seen.Bass;
 using Un4seen.Bass.AddOn.Mix;
 using Un4seen.BassAsio;
@@ -17,6 +18,8 @@ internal sealed class BassWindowsOutput(AudioOutputBackend backend, int source) 
                                                      BASSWASAPIDeviceInfo.BASS_DEVICE_LOOPBACK;
     private int? _device;
     private int _mixer;
+    private BassPcmBuffer? _buffer;
+    private int MixerInput => _buffer?.Channel ?? source;
     private int _rate;
     private int _channels;
     private int _wasapiDevice;
@@ -42,6 +45,16 @@ internal sealed class BassWindowsOutput(AudioOutputBackend backend, int source) 
             var info = BassApi.BASS_ChannelGetInfo(source)
                        ?? throw BassPlayer.BassFailure("read the decoded audio format");
             if (!BassApi.BASS_SetDevice(decodeDevice)) throw BassPlayer.BassFailure("select the decoding device");
+            // Default BASS playback already has its own asynchronous playback buffer.
+            // WASAPI and ASIO pull from a decode-only mixer on the device thread.
+            if (configuration.Backend != AudioOutputBackend.Default)
+            {
+                output._buffer = new BassPcmBuffer(source, info.freq, info.chans);
+                float volume = 1;
+                if (!BassApi.BASS_ChannelGetAttribute(source, BASSAttribute.BASS_ATTRIB_VOL, ref volume))
+                    throw BassPlayer.BassFailure("read the decoder volume");
+                output.SetVolume(volume);
+            }
             var device = configuration.DeviceId is null ? -1 : EnumerateDevices(configuration.Backend)
                 .FirstOrDefault(device => string.Equals(device.Option.Id, configuration.DeviceId,
                     StringComparison.OrdinalIgnoreCase))?.Index
@@ -79,13 +92,19 @@ internal sealed class BassWindowsOutput(AudioOutputBackend backend, int source) 
     {
         if (backend == AudioOutputBackend.Wasapi && _device is null) InitializeWasapi();
         SelectDevice();
+        _buffer?.Start();
         var started = backend switch
         {
             AudioOutputBackend.Wasapi => BassWasapi.BASS_WASAPI_Start(),
             AudioOutputBackend.Asio => BassAsio.BASS_ASIO_Start(0),
             _ => BassApi.BASS_ChannelPlay(_mixer, false)
         };
-        if (!started) throw Failure("start playback");
+        if (!started)
+        {
+            var error = Failure("start playback");
+            _buffer?.Pause();
+            throw error;
+        }
         _pausedPosition = null;
         _endedAt = null;
         if (backend == AudioOutputBackend.Asio)
@@ -100,16 +119,22 @@ internal sealed class BassWindowsOutput(AudioOutputBackend backend, int source) 
         {
             AudioOutputBackend.Wasapi => BassWasapi.BASS_WASAPI_Stop(flush),
             AudioOutputBackend.Asio => BassAsio.BASS_ASIO_Stop(),
-            _ => BassApi.BASS_ChannelPause(_mixer)
+            // A seek can race the last device buffer before the monitor
+            // publishes completion. A stopped mixer is already safe to seek.
+            _ => BassApi.BASS_ChannelPause(_mixer) ||
+                 BassApi.BASS_ErrorGetCode() == BASSError.BASS_ERROR_NOPLAY &&
+                 BassApi.BASS_ChannelIsActive(_mixer) == BASSActive.BASS_ACTIVE_STOPPED
         };
         if (!paused) throw Failure("pause playback");
+        _buffer?.Pause();
         _pausedPosition = position;
         _wasapiNeedsFlush = backend == AudioOutputBackend.Wasapi && !flush;
     }
 
     public bool Seek(long position)
     {
-        if (!BassMix.BASS_Mixer_ChannelSetPosition(source, position, BASSMode.BASS_POS_BYTE | BASSMode.BASS_POS_MIXER_RESET))
+        if (!(_buffer?.Seek(position, _mixer) ??
+              BassMix.BASS_Mixer_ChannelSetPosition(source, position, BASSMode.BASS_POS_BYTE | BASSMode.BASS_POS_MIXER_RESET)))
             return false;
         if (_wasapiNeedsFlush)
         {
@@ -130,12 +155,21 @@ internal sealed class BassWindowsOutput(AudioOutputBackend backend, int source) 
     {
         if (_pausedPosition is { } position) return position;
         UpdateWasapiLatency();
-        return BassMix.BASS_Mixer_ChannelGetPosition(source);
+        var output = BassMix.BASS_Mixer_ChannelGetPosition(MixerInput);
+        return _buffer?.MediaPosition(output) ?? output;
+    }
+
+    public void ReportBufferHealth(ILogger logger) => _buffer?.Report(logger);
+
+    public void SetVolume(float volume)
+    {
+        if (_buffer is not null && !BassApi.BASS_ChannelSetAttribute(_buffer.Channel, BASSAttribute.BASS_ATTRIB_VOL, volume))
+            throw BassPlayer.BassFailure("set the buffered output volume");
     }
 
     public int ReadFft(float[] buffer, int flags)
     {
-        return BassMix.BASS_Mixer_ChannelGetData(source, buffer, flags);
+        return BassMix.BASS_Mixer_ChannelGetData(MixerInput, buffer, flags);
     }
 
     public bool HasEnded()
@@ -156,6 +190,7 @@ internal sealed class BassWindowsOutput(AudioOutputBackend backend, int source) 
                 BassAsio.BASS_ASIO_Free();
         }
         if (_mixer != 0) BassApi.BASS_StreamFree(_mixer);
+        _buffer?.Dispose();
         if (backend == AudioOutputBackend.Default && _device is { } bassDevice && BassApi.BASS_SetDevice(bassDevice))
             BassApi.BASS_Free();
     }
@@ -241,7 +276,7 @@ internal sealed class BassWindowsOutput(AudioOutputBackend backend, int source) 
         if (backend != AudioOutputBackend.Default)
             flags |= BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_MIXER_POSEX;
         _mixer = BassMix.BASS_Mixer_StreamCreate(rate, channels, flags);
-        if (_mixer == 0 || !BassMix.BASS_Mixer_StreamAddChannel(_mixer, source,
+        if (_mixer == 0 || !BassMix.BASS_Mixer_StreamAddChannel(_mixer, MixerInput,
                 BASSFlag.BASS_MIXER_BUFFER | BASSFlag.BASS_MIXER_DOWNMIX | BASSFlag.BASS_MIXER_LIMIT))
             throw BassPlayer.BassFailure("configure the output mixer");
         _rate = rate;

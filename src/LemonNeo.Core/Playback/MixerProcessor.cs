@@ -44,21 +44,22 @@ public sealed class MixerProcessor
             _active = next;
             _remaining = _fadeFrames;
         }
-        if (_previous is null && _active.Bypass) return;
         var copy = _copy.AsSpan();
-        while (samples.Length >= _channels)
+        while (_previous is { } old && samples.Length >= _channels)
         {
             var frame = samples[.._channels];
-            if (_previous is { } old)
-            {
-                frame.CopyTo(copy);
-                old.Process(copy);
-                _active.Process(frame);
-                var mix = (float)--_remaining / _fadeFrames;
-                for (var i = 0; i < _channels; i++) frame[i] += (copy[i] - frame[i]) * mix;
-                if (_remaining == 0) _previous = null;
-            }
-            else _active.Process(frame);
+            frame.CopyTo(copy);
+            old.Process(copy);
+            _active.Process(frame);
+            var mix = (float)--_remaining / _fadeFrames;
+            for (var i = 0; i < _channels; i++) frame[i] += (copy[i] - frame[i]) * mix;
+            if (_remaining == 0) _previous = null;
+            samples = samples[_channels..];
+        }
+        if (_active.Bypass) return;
+        while (samples.Length >= _channels)
+        {
+            _active.Process(samples[.._channels]);
             samples = samples[_channels..];
         }
     }
@@ -95,22 +96,32 @@ public sealed class MixerProcessor
 
         public void Process(Span<float> frame)
         {
-            for (var ch = 0; ch < frame.Length; ch++)
+            if (frame.Length != 2)
             {
-                var x = frame[ch] * _gain;
-                var index = ch * _filters.Length;
-                foreach (ref readonly var b in _filters.AsSpan())
+                var index = 0;
+                for (var ch = 0; ch < frame.Length; ch++)
                 {
-                    ref var state = ref _states[index++];
-                    var y = b.B0 * x + state.Z1;
-                    state.Z1 = b.B1 * x - b.A1 * y + state.Z2;
-                    state.Z2 = b.B2 * x - b.A2 * y;
-                    x = y;
+                    var x = frame[ch] * _gain;
+                    foreach (ref readonly var b in _filters.AsSpan())
+                        x = _states[index++].Filter(x, in b);
+                    frame[ch] = float.IsFinite((float)x) ? (float)x : 0;
                 }
-                frame[ch] = float.IsFinite((float)x) ? (float)x : 0;
+                return;
             }
 
-            if (frame.Length != 2 || _width == 1 && _feed == 0) return;
+            // Interleave independent left/right filter chains so each stage
+            // loads the coefficients once and the CPU can overlap both sides.
+            var left = frame[0] * _gain;
+            var right = frame[1] * _gain;
+            for (var i = 0; i < _filters.Length; i++)
+            {
+                ref readonly var b = ref _filters[i];
+                left = _states[i].Filter(left, in b);
+                right = _states[i + _filters.Length].Filter(right, in b);
+            }
+            frame[0] = float.IsFinite((float)left) ? (float)left : 0;
+            frame[1] = float.IsFinite((float)right) ? (float)right : 0;
+            if (_width == 1 && _feed == 0) return;
             var mid = (frame[0] + frame[1]) * .5;
             var side = (frame[0] - frame[1]) * .5;
             // Feed a low-passed, phase-lagged fraction of the opposite channel to each ear.
@@ -121,6 +132,18 @@ public sealed class MixerProcessor
             frame[1] = (float)(mid - side);
         }
 
-        private struct State { public double Z1, Z2; }
+        private struct State
+        {
+            private double _z1, _z2;
+
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+            public double Filter(double x, in Biquad b)
+            {
+                var y = b.B0 * x + _z1;
+                _z1 = b.B1 * x - b.A1 * y + _z2;
+                _z2 = b.B2 * x - b.A2 * y;
+                return y;
+            }
+        }
     }
 }

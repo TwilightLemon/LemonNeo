@@ -7,6 +7,47 @@ namespace LemonNeo.Application.Tests;
 
 public sealed class MixerProcessorTests
 {
+    [Fact]
+    public void StereoFiltersMatchTwoIndependentMonoStreamsAcrossBlocks()
+    {
+        const int rate = 96000;
+        var stereo = new MixerProcessor(rate, 2);
+        var left = new MixerProcessor(rate, 1);
+        var right = new MixerProcessor(rate, 1);
+        var profile = new DecodeProfile
+        {
+            Parametric = true,
+            Bands = [new(120, 4, .7, EqFilter.LowShelf), new(1000, -3, 2)],
+            Correction = new("Headset", [new(5000, 1.5, 1, EqFilter.HighShelf)], -2)
+        };
+        var random = new Random(57);
+        foreach (var next in new[] { profile, profile with { PreampDb = -6, AutoPreamp = false }, new DecodeProfile() })
+        {
+            stereo.Configure(next);
+            left.Configure(next);
+            right.Configure(next);
+            for (var block = 0; block < 4; block++)
+            {
+                var l = new float[317];
+                var r = new float[317];
+                var samples = new float[l.Length * 2];
+                for (var i = 0; i < l.Length; i++)
+                {
+                    samples[i * 2] = l[i] = random.NextSingle() - .5f;
+                    samples[i * 2 + 1] = r[i] = random.NextSingle() - .5f;
+                }
+                stereo.Process(samples);
+                left.Process(l);
+                right.Process(r);
+                for (var i = 0; i < l.Length; i++)
+                {
+                    Assert.Equal(l[i], samples[i * 2]);
+                    Assert.Equal(r[i], samples[i * 2 + 1]);
+                }
+            }
+        }
+    }
+
     [Theory]
     [InlineData(44100, EqFilter.Peak)]
     [InlineData(48000, EqFilter.LowShelf)]

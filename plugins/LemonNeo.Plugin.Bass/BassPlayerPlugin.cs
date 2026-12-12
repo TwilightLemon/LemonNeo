@@ -111,6 +111,7 @@ internal sealed class BassPlayer : IPlayer, IStreamingPlayer, IAudioInfoPlayer, 
     private const int FftBinCountValue = 2048;
     private const int InvalidStream = 0;
     private readonly float[] _fftData = new float[FftBinCountValue];
+    private long _fftTimestamp;
     private readonly object _gate = new();
     private readonly ILogger<BassPlayer> _logger;
     private readonly IWebProxy? _networkProxy;
@@ -220,6 +221,7 @@ internal sealed class BassPlayer : IPlayer, IStreamingPlayer, IAudioInfoPlayer, 
             {
                 if (_stream == InvalidStream) return new PlayerTimeline(TimeSpan.Zero, CurrentTrack?.Duration);
 
+                _windowsOutput?.ReportBufferHealth(_logger);
                 var position = ChannelTime(_windowsOutput?.GetPosition() ?? BassApi.BASS_ChannelGetPosition(_stream))
                                ?? TimeSpan.Zero;
                 var duration = ChannelTime(BassApi.BASS_ChannelGetLength(_stream)) ?? CurrentTrack?.Duration;
@@ -236,9 +238,14 @@ internal sealed class BassPlayer : IPlayer, IStreamingPlayer, IAudioInfoPlayer, 
         lock (_gate)
         {
             if (_disposed || _stream == InvalidStream || State != PlayerState.Playing) return false;
-            const int flags = (int)(BASSData.BASS_DATA_FFT4096 | BASSData.BASS_DATA_FFT_REMOVEDC);
-            var read = _windowsOutput?.ReadFft(_fftData, flags) ?? BassApi.BASS_ChannelGetData(_stream, _fftData, flags);
-            if (read < 0) return false;
+            // The playback bar, mixer and background can request the same frame.
+            if (_fftTimestamp == 0 || Stopwatch.GetElapsedTime(_fftTimestamp).TotalMilliseconds >= 12)
+            {
+                const int flags = (int)(BASSData.BASS_DATA_FFT4096 | BASSData.BASS_DATA_FFT_REMOVEDC);
+                var read = _windowsOutput?.ReadFft(_fftData, flags) ?? BassApi.BASS_ChannelGetData(_stream, _fftData, flags);
+                if (read <= 0) return false;
+                _fftTimestamp = Stopwatch.GetTimestamp();
+            }
             _fftData.AsSpan().CopyTo(destination);
             return true;
         }
@@ -392,6 +399,7 @@ internal sealed class BassPlayer : IPlayer, IStreamingPlayer, IAudioInfoPlayer, 
             if (_stream != InvalidStream &&
                 !BassApi.BASS_ChannelSetAttribute(_stream, BASSAttribute.BASS_ATTRIB_VOL, (float)volume))
                 throw BassFailure("set the stream volume");
+            _windowsOutput?.SetVolume((float)volume);
             _volume = (float)volume;
         }
 
@@ -663,6 +671,7 @@ internal sealed class BassPlayer : IPlayer, IStreamingPlayer, IAudioInfoPlayer, 
                     throw BassFailure("set the stream volume");
                 if (owner._stream == stream)
                 {
+                    owner._windowsOutput?.SetVolume((float)volume);
                     if (owner.State == PlayerState.Paused) owner.ResumeOutput();
                     owner._volume = (float)volume;
                     return;
@@ -703,15 +712,26 @@ internal sealed class BassPlayer : IPlayer, IStreamingPlayer, IAudioInfoPlayer, 
                 var position = old.GetPosition();
                 old.Dispose();
                 _windowsOutput = null;
+                _fftTimestamp = 0;
                 // Seekable streams resume at the audible position. Live streams continue at the decoding head.
-                if (position >= 0) BassApi.BASS_ChannelSetPosition(_stream, position);
+                void RestorePosition()
+                {
+                    if (position >= 0 && BassApi.BASS_ChannelSetPosition(_stream, position))
+                        _streams[_stream].ResetMixer();
+                }
+                RestorePosition();
                 try
                 {
                     _windowsOutput = BassWindowsOutput.Start(_stream, _device, next, playing);
                 }
                 catch (Exception failure)
                 {
-                    try { _windowsOutput = BassWindowsOutput.Start(_stream, _device, previous, playing); }
+                    try
+                    {
+                        // A failed device start may already have prefetched PCM.
+                        RestorePosition();
+                        _windowsOutput = BassWindowsOutput.Start(_stream, _device, previous, playing);
+                    }
                     catch (Exception restore)
                     {
                         StopOutput();
@@ -733,6 +753,7 @@ internal sealed class BassPlayer : IPlayer, IStreamingPlayer, IAudioInfoPlayer, 
 
     private void ResumeOutput()
     {
+        _fftTimestamp = 0;
         if (_windowsOutput is { } output) output.Play();
         else if (!BassApi.BASS_ChannelPlay(_stream, false)) throw BassFailure("resume playback");
         State = PlayerState.Playing;
@@ -740,6 +761,7 @@ internal sealed class BassPlayer : IPlayer, IStreamingPlayer, IAudioInfoPlayer, 
 
     private void StopOutput()
     {
+        _fftTimestamp = 0;
         if (_windowsOutput is { } output)
         {
             output.Dispose();

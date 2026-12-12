@@ -26,6 +26,7 @@ public sealed partial class ProfileEditorViewModel : ObservableObject, IAudioVis
     private DecodeProfile _originalCurve = new();
     private bool _dialogOpen;
     [ObservableProperty] private bool _editingPreset;
+    [ObservableProperty] private bool _effectsEnabled = true;
     [ObservableProperty] private bool _showSpectrum;
     [ObservableProperty] private string _activeSource = "";
     public IAudioVisualizerSource SpectrumSource => this;
@@ -42,7 +43,7 @@ public sealed partial class ProfileEditorViewModel : ObservableObject, IAudioVis
         get
         {
             var playing = _session.Snapshot;
-            if (playing.AppliedProfile is not { } applied) return null;
+            if (!EffectsEnabled || playing.AppliedProfile is not { IsBypassed: false } applied) return null;
             var origin = playing.CurrentPlaylistEntry;
             if ((ScopeIndex >= 1 && origin?.PlaylistId != _playlist?.Id) ||
                 (ScopeIndex == 2 && origin?.ItemId != _item?.Id))
@@ -116,7 +117,7 @@ public sealed partial class ProfileEditorViewModel : ObservableObject, IAudioVis
     public bool CanCreateOverride => !HasOverride && (ScopeIndex == 1 && _playlist is not null || ScopeIndex == 2 && _item is not null);
     public bool CanFollowPlayback => !Quick && _manualTarget && _latestEntry is not null;
     public bool SupportsLiveProfile => _session.CurrentSupportsProfiles;
-    public bool CanEditProfile => (!Quick || SupportsLiveProfile) && (ScopeIndex < 1 || _playlist is not null)
+    public bool CanEditProfile => EffectsEnabled && (!Quick || SupportsLiveProfile) && (ScopeIndex < 1 || _playlist is not null)
         && (ScopeIndex != 2 || _item is not null);
     public string? ScopeHint => ScopeIndex switch
     {
@@ -234,9 +235,10 @@ public sealed partial class ProfileEditorViewModel : ObservableObject, IAudioVis
         try
         {
             var prefs = _settings.Get<DecodePreferences>();
+            EffectsEnabled = _draft.EffectsEnabled ?? prefs.EffectsEnabled;
             _profile = _draft.Resolve(prefs.Global, ScopeIndex >= 1 ? _playlist : null, ScopeIndex == 2 ? _item : null).Profile;
             RefreshMixer(prefs);
-            Speed = (decimal)_profile.Speed;
+            Speed = EffectsEnabled ? (decimal)_profile.Speed : 1m;
             OnPropertyChanged(nameof(CurveGains));
             if (!_dialogOpen) _custom = prefs.Presets;
             if (!_dialogOpen || Presets.Count == 0) RebuildPresets();
@@ -283,6 +285,12 @@ public sealed partial class ProfileEditorViewModel : ObservableObject, IAudioVis
     {
         if (SelectedPreset is { } selected && Presets.Contains(selected) && selected.Matches(_profile)) return;
         SelectedPreset = Presets.FirstOrDefault(p => p.Matches(_profile));
+    }
+
+    partial void OnEffectsEnabledChanged(bool value)
+    {
+        if (_reading || !_dialogOpen) return;
+        Preview(_draft with { EffectsEnabled = value });
     }
 
     partial void OnSpeedChanged(decimal? value)
@@ -358,7 +366,10 @@ public sealed partial class ProfileEditorViewModel : ObservableObject, IAudioVis
         {
             Parametric = _originalCurve.Parametric, Gains = _originalCurve.Gains, Bands = _originalCurve.Bands
         };
-        if (restored == _originalCurve) Preview(_beforePresetEdit with { Corrections = _draft.Corrections });
+        if (restored == _originalCurve) Preview(_beforePresetEdit with
+        {
+            Corrections = _draft.Corrections, EffectsEnabled = _draft.EffectsEnabled
+        });
         else Write(restored);
         EndPresetEdit();
     }

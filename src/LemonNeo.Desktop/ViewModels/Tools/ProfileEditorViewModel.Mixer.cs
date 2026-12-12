@@ -16,8 +16,9 @@ public sealed partial class ProfileEditorViewModel
     [ObservableProperty] private IReadOnlyList<string> _bandOptions = [];
     [ObservableProperty] private decimal _effectivePreamp;
     public bool HasOutput => _outputKey != null;
+    public bool CanEditCorrection => EffectsEnabled && HasOutput;
     public bool HasCorrection => Correction != null;
-    public bool ShowCombined => Correction is { Enabled: true, Strength: > 0 };
+    public bool ShowCombined => EffectsEnabled && Correction is { Enabled: true, Strength: > 0 };
     public bool Parametric => _profile.Parametric;
     public bool CanAddBand => Parametric && _profile.Bands.Length < EqBand.MaximumBands;
     public bool CanRemoveBand => Parametric && _profile.Bands.Length > 1;
@@ -141,6 +142,7 @@ public sealed partial class ProfileEditorViewModel
         if (_outputKey == key) return;
         _outputKey = key;
         OnPropertyChanged(nameof(HasOutput));
+        OnPropertyChanged(nameof(CanEditCorrection));
         RefreshValues();
     }
 
@@ -173,7 +175,7 @@ public sealed partial class ProfileEditorViewModel
 
     private void SetCorrection(HeadphoneCorrection? correction)
     {
-        if (!_dialogOpen || _reading || _outputKey is null) return;
+        if (!_dialogOpen || _reading || !EffectsEnabled || _outputKey is null) return;
         var current = _draft.Corrections ?? _settings.Get<DecodePreferences>().Corrections;
         Preview(_draft with
         {
@@ -213,7 +215,8 @@ public sealed partial class ProfileEditorViewModel
         SelectedBandIndex = Math.Clamp(index, 0, BandOptions.Count - 1);
         foreach (var key in new[] { nameof(Parametric), nameof(ParametricBands), nameof(EqMode), nameof(CanAddBand),
             nameof(CanRemoveBand), nameof(AutoPreamp), nameof(WidthPercent), nameof(CrossfeedIndex),
-            nameof(CompressionIndex), nameof(HasCorrection), nameof(ShowCombined), nameof(CorrectionEnabled), nameof(CorrectionStrength) })
+            nameof(CompressionIndex), nameof(HasCorrection), nameof(ShowCombined), nameof(CanEditCorrection),
+            nameof(CorrectionEnabled), nameof(CorrectionStrength) })
             OnPropertyChanged(key);
         RefreshBand();
         RefreshPreamp();

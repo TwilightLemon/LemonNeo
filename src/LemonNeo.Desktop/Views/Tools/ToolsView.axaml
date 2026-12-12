@@ -91,6 +91,7 @@
         </Style>
         <Style Selector="Expander.pluginDetails">
             <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="CornerRadius" Value="{DynamicResource Radius.Control}" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         </Style>
         <Style Selector="Border.dependencyRow">

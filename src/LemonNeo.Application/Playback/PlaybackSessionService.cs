@@ -110,9 +110,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
         var playlist = FindPlaylist(entry?.PlaylistId);
         var item = playlist?.Items.FirstOrDefault(item => item.Id == entry?.ItemId);
         var preferences = _settings.Get<DecodePreferences>();
-        var resolved = _preview.Resolve(preferences.Global, playlist, item);
-        var correction = (_preview.Corrections ?? preferences.Corrections).GetValueOrDefault(MixerOutput.Key(provider));
-        return resolved with { Profile = resolved.Profile with { Correction = correction } };
+        return _preview.ResolvePlayback(preferences, playlist, item, MixerOutput.Key(provider));
     }
 
     public bool CurrentSupportsProfiles { get { lock (_gate) return _active?.SupportsProfiles ?? true; } }
@@ -144,7 +142,8 @@ public sealed class PlaybackSessionService : IAsyncDisposable
     {
         var changes = new List<(Playlist List, PlaylistItem? Item, DecodeProfile? Before, DecodeProfile? After)>();
         var previous = _settings.Get<DecodePreferences>();
-        var savePreferences = draft.Corrections is not null || draft.Global is not null || !presets.SequenceEqual(previous.Presets);
+        var savePreferences = draft.EffectsEnabled.HasValue || draft.Corrections is not null ||
+                              draft.Global is not null || !presets.SequenceEqual(previous.Presets);
         lock (_gate)
         {
             EnsureReady();
@@ -166,6 +165,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
             {
                 _settings.Apply<DecodePreferences>(prefs => prefs with
                 {
+                    EffectsEnabled = draft.EffectsEnabled ?? prefs.EffectsEnabled,
                     Global = draft.Global ?? prefs.Global, Presets = presets,
                     Corrections = draft.Corrections ?? prefs.Corrections
                 });
@@ -681,7 +681,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
                             if (candidates.Count > 0) _ = BeginLocked(candidates, PlayOrigin.AutoAdvance, _lifetime.Token);
                             else _ = StopAsync();
                         }
-                        else PublishLocked(WithQueue(SampleLocked()));
+                        else PublishLocked(WithQueue(SampleLocked(timeline)));
                         UpdateSettingsLocked();
                     }
                 }
@@ -690,11 +690,11 @@ public sealed class PlaybackSessionService : IAsyncDisposable
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
     }
 
-    private PlaybackSessionSnapshot SampleLocked()
+    private PlaybackSessionSnapshot SampleLocked(PlayerTimeline? sampled = null)
     {
         if (_active is null || _snapshot.State == PlaybackState.Loading) return _snapshot;
         var player = _active.Player.Player;
-        var timeline = player.Timeline;
+        var timeline = sampled ?? player.Timeline;
         var info = (player as IAudioInfoPlayer)?.AudioInfo;
         return _snapshot with
         {
@@ -707,6 +707,9 @@ public sealed class PlaybackSessionService : IAsyncDisposable
     private PlaybackSessionSnapshot WithQueue(PlaybackSessionSnapshot snapshot)
     {
         var state = _queue.Snapshot();
+        if (snapshot.QueueItems is ImmutableArray<PlaybackQueueItem> items && items == state.Items &&
+            snapshot.CurrentQueueItemId == state.CurrentItemId)
+            return snapshot with { Mode = state.Mode, RequiredSourceProviderId = state.Request.RequiredSourceProviderId };
         var item = state.Items.FirstOrDefault(item => item.Id == state.CurrentItemId);
         return snapshot with
         {
@@ -721,9 +724,10 @@ public sealed class PlaybackSessionService : IAsyncDisposable
         var applied = snapshot.State is PlaybackState.Playing or PlaybackState.Paused ? _active?.AppliedProfile : null;
         snapshot = snapshot with { AppliedProfile = applied, PlaybackSpeed = applied?.Profile.Speed ?? 1 };
         var previous = _snapshot;
-        if (snapshot == previous && previous.QueueItems.SequenceEqual(snapshot.QueueItems)) return;
+        if (snapshot == previous) return;
         // Queue arrays are snapshots; compare their contents rather than their allocation identity.
-        if (snapshot.QueueItems.SequenceEqual(previous.QueueItems)) snapshot = snapshot with { QueueItems = previous.QueueItems };
+        if (!ReferenceEquals(snapshot.QueueItems, previous.QueueItems) && snapshot.QueueItems.SequenceEqual(previous.QueueItems))
+            snapshot = snapshot with { QueueItems = previous.QueueItems };
         if (snapshot == previous) return;
         _snapshot = snapshot with { Revision = previous.Revision + 1 };
         _notifications.Writer.TryWrite((previous, _snapshot));
@@ -739,7 +743,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
                 previous.AudioInfo != current.AudioInfo || previous.Quality != current.Quality || previous.PlayerId != current.PlayerId)
                 Raise(MetadataChanged, args);
             if (previous.Mode != current.Mode || previous.CurrentQueueItemId != current.CurrentQueueItemId ||
-                !previous.QueueItems.SequenceEqual(current.QueueItems)) Raise(QueueChanged, args);
+                !ReferenceEquals(previous.QueueItems, current.QueueItems)) Raise(QueueChanged, args);
             if (previous.State != current.State || previous.Error != current.Error) Raise(StateChanged, args);
             if (previous.RequestId != current.RequestId || previous.Timeline != current.Timeline || previous.PlaybackSpeed != current.PlaybackSpeed)
                 Raise(TimelineChanged, args);
@@ -774,7 +778,8 @@ public sealed class PlaybackSessionService : IAsyncDisposable
         _settings.Apply<PlaybackQueueState>(current =>
             current.CurrentItemId == state.CurrentItemId && current.Mode == state.Mode &&
             current.ShuffleCursor == state.ShuffleCursor && current.Request == state.Request &&
-            current.Items.SequenceEqual(state.Items) && current.ShuffleOrder.SequenceEqual(state.ShuffleOrder) ? current : state);
+            (current.Items == state.Items || current.Items.SequenceEqual(state.Items)) &&
+            (current.ShuffleOrder == state.ShuffleOrder || current.ShuffleOrder.SequenceEqual(state.ShuffleOrder)) ? current : state);
         var status = NormalizeResumeStatus(_snapshot.RestoredStatus ?? _snapshot.State);
         var resume = new PlaybackResumeState(_snapshot.CurrentQueueItemId, _snapshot.Timeline.Position, status);
         if (_restoredItemId == _snapshot.CurrentQueueItemId && _restoredStatus is { } restoredStatus)

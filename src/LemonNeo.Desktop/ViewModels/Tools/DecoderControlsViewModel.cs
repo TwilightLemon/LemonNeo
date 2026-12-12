@@ -127,6 +127,8 @@ public sealed partial class DecoderControlsViewModel : ObservableObject, IDispos
             status = text[LanguageManager.Keys.ProfileIdle];
         else if (snapshot.AppliedProfile is not { } applied)
             status = text[LanguageManager.Keys.EffectsUnavailable];
+        else if (applied.IsBypassed)
+            status = text[LanguageManager.Keys.MixerBypassed];
         else
         {
             var list = _context.Playlists.FirstOrDefault(p => p.Id == applied.PlaylistId);

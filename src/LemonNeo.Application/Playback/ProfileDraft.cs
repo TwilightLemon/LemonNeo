@@ -8,6 +8,7 @@ namespace LemonNeo.Application.Playback;
 public sealed record ProfileDraft
 {
     public static ProfileDraft Empty { get; } = new();
+    public bool? EffectsEnabled { get; init; }
     public ImmutableDictionary<string, HeadphoneCorrection>? Corrections { get; init; }
     public DecodeProfile? Global { get; init; }
     public ImmutableDictionary<(Guid Playlist, Guid? Item), DecodeProfile?> Overrides { get; init; } =
@@ -21,6 +22,17 @@ public sealed record ProfileDraft
     public DecodeProfile? GetOverride(Playlist playlist, PlaylistItem? item = null) =>
         Overrides.TryGetValue((playlist.Id, item?.Id), out var value)
             ? value : item is null ? playlist.DecodeProfile : item.DecodeProfile;
+
+    // Bypass only the playback path. Editors still resolve the untouched scoped
+    // settings, including unsaved changes and device-specific corrections.
+    public ResolvedDecodeProfile ResolvePlayback(DecodePreferences preferences, Playlist? playlist, PlaylistItem? item,
+        string outputKey)
+    {
+        if (!(EffectsEnabled ?? preferences.EffectsEnabled)) return ResolvedDecodeProfile.Bypassed;
+        var resolved = Resolve(preferences.Global, playlist, item);
+        var correction = (Corrections ?? preferences.Corrections).GetValueOrDefault(outputKey);
+        return resolved with { Profile = resolved.Profile with { Correction = correction } };
+    }
 
     public ResolvedDecodeProfile Resolve(DecodeProfile global, Playlist? playlist, PlaylistItem? item)
     {

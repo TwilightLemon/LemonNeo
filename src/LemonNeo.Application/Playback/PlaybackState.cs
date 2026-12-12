@@ -30,7 +30,11 @@ public sealed record PlaybackPreferences(
 }
 
 /// <summary>The resolved settings and the library scope that supplied them. Both IDs are null for global.</summary>
-public sealed record ResolvedDecodeProfile(DecodeProfile Profile, Guid? PlaylistId = null, Guid? ItemId = null);
+public sealed record ResolvedDecodeProfile(DecodeProfile Profile, Guid? PlaylistId = null, Guid? ItemId = null)
+{
+    public static ResolvedDecodeProfile Bypassed { get; } = new(new DecodeProfile()) { IsBypassed = true };
+    public bool IsBypassed { get; private init; }
+}
 
 public sealed record EqualizerPreset(string Name, ImmutableArray<double> Gains)
 {
@@ -49,6 +53,7 @@ public static class MixerOutput
 
 public sealed record DecodePreferences
 {
+    public bool EffectsEnabled { get; init; } = true;
     public ImmutableDictionary<string, HeadphoneCorrection> Corrections { get; init; } =
         ImmutableDictionary<string, HeadphoneCorrection>.Empty;
     public DecodeProfile Global { get; init; } = new();
