@@ -31,6 +31,7 @@
     <StreamGeometry x:Key="Icon.Reset">M3,5 V2.5 M3,5 H5.5 M3,5 A5.5,5.5 0 1 1 2.5,9</StreamGeometry>
     <StreamGeometry x:Key="Icon.Edit">M10.5,2.5 L13.5,5.5 M3,10 L2.5,13.5 L6,13 L13.5,5.5 Q14.5,4.5 13,3 Q11.5,1.5 10.5,2.5 Z</StreamGeometry>
     <StreamGeometry x:Key="Icon.Save">M3,2.5 H11 L13.5,5 V13.5 H2.5 V2.5 Z M5,2.5 V6 H10 V2.5 M5,13.5 V9 H11 V13.5</StreamGeometry>
+    <StreamGeometry x:Key="Icon.Mixer">M3,2 V7 M3,11 V14 M8,2 V4 M8,8 V14 M13,2 V9 M13,13 V14 M1.5,9 H4.5 M6.5,6 H9.5 M11.5,11 H14.5</StreamGeometry>
     <StreamGeometry x:Key="Icon.Add">M8,2.75 V13.25 M2.75,8 H13.25</StreamGeometry>
     <StreamGeometry x:Key="Icon.AddToPlaylist">M2,3.5 H12 M2,7 H7.5 M2,10.5 H5.5 M11.5,7.5 V12.5 M9,10 H14</StreamGeometry>
     <StreamGeometry x:Key="Icon.TrackDetails">M8,2 A6,6 0 1 1 8,14 A6,6 0 1 1 8,2 Z M8,7.5 V11 M8,5 V5.1</StreamGeometry>

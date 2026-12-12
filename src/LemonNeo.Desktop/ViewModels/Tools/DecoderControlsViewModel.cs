@@ -105,6 +105,7 @@ public sealed partial class DecoderControlsViewModel : ObservableObject, IDispos
     private void UpdateStatus(PlaybackSessionSnapshot snapshot)
     {
         var text = _context.Text;
+        var source = "";
         string status;
         if (snapshot.State == PlaybackState.Loading) status = text[LanguageManager.Keys.ProfilePending];
         else if (snapshot.State is not (PlaybackState.Playing or PlaybackState.Paused))
@@ -114,21 +115,22 @@ public sealed partial class DecoderControlsViewModel : ObservableObject, IDispos
         else
         {
             var list = _context.Playlists.FirstOrDefault(p => p.Id == applied.PlaylistId);
-            var entryName = QuickProfile.SelectedPlaylist?.Id == applied.PlaylistId && applied.ItemId.HasValue
-                ? QuickProfile.Songs.FirstOrDefault(s => s.Id == applied.ItemId)?.Name : null;
-            var source = applied.ItemId is not null
-                ? text.Format(LanguageManager.Keys.ProfileActiveSong, list?.Name, entryName ?? snapshot.CurrentTrack?.Title)
+            source = applied.ItemId is not null
+                ? text.Format(LanguageManager.Keys.ProfileActiveSong, snapshot.CurrentTrack?.Title)
                 : applied.PlaylistId is not null
                     ? text.Format(LanguageManager.Keys.ProfileActivePlaylist, list?.Name)
-                    : text[snapshot.CurrentPlaylistEntry is null ? LanguageManager.Keys.ProfileNoOrigin : LanguageManager.Keys.ProfileGlobal];
+                    : text[LanguageManager.Keys.ProfileGlobal];
             var gains = applied.Profile.Gains;
-            var eq = QuickProfile.Presets.FirstOrDefault(p => p.Gains.SequenceEqual(gains))?.Name
-                ?? string.Join(" / ", gains.Select(g => g.ToString("+0.##;-0.##;0", text.Culture))) + " dB";
-            status = text.Format(LanguageManager.Keys.ProfileActive, source, applied.Profile.Speed, eq);
+            var editor = EditorProfile.IsOpen ? EditorProfile : QuickProfile;
+            var eq = editor.SelectedPreset is { } selected && selected.Gains.SequenceEqual(gains)
+                ? selected.Name
+                : editor.Presets.FirstOrDefault(p => p.Gains.SequenceEqual(gains))?.Name ?? text[LanguageManager.Keys.EqCustom];
+            status = text.Format(LanguageManager.Keys.ProfileActive, applied.Profile.Speed, eq);
         }
-        QuickProfile.UpdatePlaybackStatus(status);
-        EditorProfile.UpdatePlaybackStatus(status);
-        DecoderToolTip = $"{text[LanguageManager.Keys.DecoderControls]}{Environment.NewLine}{status}";
+        QuickProfile.UpdatePlaybackStatus(status, source);
+        EditorProfile.UpdatePlaybackStatus(status, source);
+        DecoderToolTip = string.Join(Environment.NewLine, new[] { text[LanguageManager.Keys.DecoderControls], source, status }
+            .Where(line => !string.IsNullOrEmpty(line)));
         UsingScopedProfile = snapshot.AppliedProfile?.PlaylistId is not null;
     }
 

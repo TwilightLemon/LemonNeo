@@ -5,7 +5,9 @@ namespace LemonNeo.Core.Playback;
 /// <summary>Magnitude response of the overlapping constant-Q peaking filters in a decode profile.</summary>
 public sealed class EqualizerResponse
 {
-    public const float QualityFactor = 0.9f;
+    // Two-thirds-octave spacing, with slightly narrower peaks to limit adjacent-band interaction.
+    // BASS_BFX_PEAKEQ uses this same Q with bandwidth disabled.
+    public const float QualityFactor = 2.5f;
     public const int ReferenceSampleRate = 48000;
     private readonly int _sampleRate;
     private readonly Band[] _bands;

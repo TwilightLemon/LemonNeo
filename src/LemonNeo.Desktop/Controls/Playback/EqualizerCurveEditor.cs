@@ -11,7 +11,8 @@ namespace LemonNeo.Desktop.Controls.Playback;
 
 public sealed class EqualizerCurveEditor : TemplatedControl
 {
-    private const double LowHz = 20, HighHz = 20000, RangeDb = 18;
+    private const double RangeDb = 19;
+    public static Thickness PlotMargin { get; } = new(42, 14, 23, 27);
     public static readonly StyledProperty<ImmutableArray<double>> GainsProperty =
         AvaloniaProperty.Register<EqualizerCurveEditor, ImmutableArray<double>>(nameof(Gains), DecodeProfile.Flat,
             coerce: (_, gains) => !gains.IsDefault && gains.Length == DecodeProfile.BandFrequencies.Length ? gains : DecodeProfile.Flat);
@@ -20,6 +21,9 @@ public sealed class EqualizerCurveEditor : TemplatedControl
     public static readonly StyledProperty<int> SampleRateProperty =
         AvaloniaProperty.Register<EqualizerCurveEditor, int>(nameof(SampleRate), EqualizerResponse.ReferenceSampleRate,
             coerce: (_, rate) => rate > 0 ? rate : EqualizerResponse.ReferenceSampleRate);
+    public static readonly StyledProperty<IBrush?> PointFillProperty =
+        AvaloniaProperty.Register<EqualizerCurveEditor, IBrush?>(nameof(PointFill));
+    public IBrush? PointFill { get => GetValue(PointFillProperty); set => SetValue(PointFillProperty, value); }
     public static readonly StyledProperty<IBrush?> CurveBrushProperty =
         AvaloniaProperty.Register<EqualizerCurveEditor, IBrush?>(nameof(CurveBrush));
 
@@ -36,7 +40,7 @@ public sealed class EqualizerCurveEditor : TemplatedControl
     static EqualizerCurveEditor()
     {
         AffectsRender<EqualizerCurveEditor>(GainsProperty, SelectedIndexProperty, SampleRateProperty, CurveBrushProperty,
-            ForegroundProperty, BackgroundProperty, BorderBrushProperty);
+            ForegroundProperty, BackgroundProperty, PointFillProperty, BorderBrushProperty);
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -46,9 +50,8 @@ public sealed class EqualizerCurveEditor : TemplatedControl
             _response = new EqualizerResponse(Gains, SampleRate);
     }
 
-    private Rect Plot => new(42, 14, Math.Max(0, Bounds.Width - 65), Math.Max(0, Bounds.Height - 41));
-    private static double X(Rect plot, double hz) => plot.X + plot.Width * Math.Log(hz / LowHz, HighHz / LowHz);
-    private static double Hz(double fraction) => LowHz * Math.Pow(HighHz / LowHz, fraction);
+    private Rect Plot => new Rect(Bounds.Size).Deflate(PlotMargin);
+    private static double X(Rect plot, double hz) => plot.X + plot.Width * FrequencyAxis.Position(hz);
     private static double Y(Rect plot, double db) => plot.Center.Y - db * plot.Height / (2 * RangeDb);
 
     public override void Render(DrawingContext context)
@@ -66,24 +69,26 @@ public sealed class EqualizerCurveEditor : TemplatedControl
             context.DrawText(label, new Point(plot.X - label.Width - 7, y - label.Height / 2));
         }
 
-        DrawTick(context, plot, LowHz, "20 Hz", grid);
-        foreach (var hz in DecodeProfile.BandFrequencies)
-            DrawTick(context, plot, hz, hz >= 1000 ? $"{hz / 1000}k" : hz.ToString(), grid);
-        DrawTick(context, plot, HighHz, "20k", grid);
+        for (var i = 0; i < DecodeProfile.BandFrequencies.Length; i++)
+        {
+            var hz = DecodeProfile.BandFrequencies[i];
+            var label = hz >= 1000 ? $"{hz / 1000d:0.#}k" : hz.ToString();
+            DrawTick(context, plot, hz, plot.Width >= 530 || i % 2 == 0 ? label : null, grid);
+        }
 
-        var end = Math.Min(HighHz, SampleRate / 2d);
-        if (end > LowHz)
+        var end = Math.Min(FrequencyAxis.HighHz, SampleRate / 2d);
+        if (end > FrequencyAxis.LowHz)
         {
             var line = new StreamGeometry();
             var width = X(plot, end) - plot.X;
             var steps = Math.Max(1, (int)Math.Ceiling(width / 2));
             using (var path = line.Open())
             {
-                path.BeginFigure(new Point(plot.X, Y(plot, _response.GainAt(LowHz))), false);
+                path.BeginFigure(new Point(plot.X, Y(plot, _response.GainAt(FrequencyAxis.LowHz))), false);
                 for (var i = 1; i <= steps; i++)
                 {
                     var x = plot.X + width * i / steps;
-                    var hz = Hz((x - plot.X) / plot.Width);
+                    var hz = FrequencyAxis.Hertz((x - plot.X) / plot.Width);
                     path.LineTo(new Point(x, Y(plot, _response.GainAt(hz))));
                 }
                 path.EndFigure(false);
@@ -97,7 +102,7 @@ public sealed class EqualizerCurveEditor : TemplatedControl
             var audible = hz < SampleRate / 2d;
             var point = new Point(X(plot, hz), Y(plot, audible ? _response.GainAt(hz) : Gains[i]));
             var ink = audible ? CurveBrush : Foreground;
-            context.DrawEllipse(i == SelectedIndex ? ink : Background, new Pen(ink, 2), point, 4.5, 4.5);
+            context.DrawEllipse(i == SelectedIndex ? ink : PointFill, new Pen(ink, 2), point, 4.5, 4.5);
             if (i == SelectedIndex) context.DrawEllipse(null, new Pen(ink, 1), point, 8, 8);
         }
     }
@@ -105,10 +110,11 @@ public sealed class EqualizerCurveEditor : TemplatedControl
     private FormattedText Label(string value) => new(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
         new Typeface(FontFamily), 11, Foreground);
 
-    private void DrawTick(DrawingContext context, Rect plot, double hz, string text, Pen grid)
+    private void DrawTick(DrawingContext context, Rect plot, double hz, string? text, Pen grid)
     {
         var x = X(plot, hz);
         context.DrawLine(grid, new Point(x, plot.Y), new Point(x, plot.Bottom));
+        if (text is null) return;
         var label = Label(text);
         context.DrawText(label, new Point(x - label.Width / 2, plot.Bottom + 4));
     }
@@ -123,7 +129,6 @@ public sealed class EqualizerCurveEditor : TemplatedControl
             .MinBy(i => Math.Abs(X(plot, DecodeProfile.BandFrequencies[i]) - point.X));
         SetCurrentValue(SelectedIndexProperty, _dragBand);
         _pressGain = Gains[_dragBand];
-        // The first edit can remove an inheritance hint and reposition the chart inside the dialog.
         _pressY = e.GetPosition(TopLevel.GetTopLevel(this)).Y;
         _dragPointer = e.Pointer;
         e.Pointer.Capture(this);

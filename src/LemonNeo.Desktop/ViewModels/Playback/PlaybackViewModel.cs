@@ -142,6 +142,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
     public bool CanVisualizeAudio => CanInteract && Context.Settings.Get<VisualEffectsPreferences>()
         .AudioVisualizerEnabled && !Context.Appearance.Current.ReduceMotion && _session.CanReadFftData;
     public bool CanAnimateBackground => CanInteract && HasCurrentTrack && !Context.Appearance.Current.ReduceMotion;
+    public int FftSampleRate => _session.Snapshot.AudioInfo?.SampleRateHz ?? 48000;
     public int FftBinCount => _session.FftBinCount;
 
     public event EventHandler? ArtworkChanged;

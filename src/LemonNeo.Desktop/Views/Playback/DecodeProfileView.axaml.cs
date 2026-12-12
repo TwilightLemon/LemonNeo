@@ -10,7 +10,7 @@ public partial class DecodeProfileView : UserControl
 {
     public DecodeProfileView() => InitializeComponent();
 
-    private async void OnEqualizer(object? sender, RoutedEventArgs args)
+    private async void OnMixer(object? sender, RoutedEventArgs args)
     {
         var owner = TopLevel.GetTopLevel(this) as Window ?? this.FindLogicalAncestorOfType<Window>() ??
                     (Avalonia.Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.MainWindow;

@@ -11,6 +11,8 @@ internal sealed class AudioVisualizerProcessor : IDisposable
     private readonly Thread _thread;
     private float[] _back;
     private float[] _fft = [];
+    private int _sampleRate;
+    private int[] _edges = [];
     private float[] _front;
     private bool _sourceErrorReported;
 
@@ -57,7 +59,14 @@ internal sealed class AudioVisualizerProcessor : IDisposable
                 var binCount = _source.FftBinCount;
                 if (binCount is > 1 and <= 65536)
                 {
-                    if (_fft.Length != binCount) _fft = new float[binCount];
+                    var rate = _source.FftSampleRate;
+                    if (_fft.Length != binCount || _sampleRate != rate)
+                    {
+                        _sampleRate = rate;
+                        _fft = new float[binCount];
+                        _edges = BinEdges(binCount, rate, _front.Length);
+                        lock (_frameGate) Array.Clear(_front);
+                    }
                     hasData = _source.TryGetFftData(_fft);
                 }
             }
@@ -79,7 +88,7 @@ internal sealed class AudioVisualizerProcessor : IDisposable
             lock (_frameGate)
             {
                 var bars = _back.AsSpan();
-                if (hasData) DownsampleLog(_fft, bars);
+                if (hasData) DownsampleLog(_fft, _edges, bars);
                 else bars.Clear();
                 Smooth(bars, _front);
                 (_front, _back) = (_back, _front);
@@ -89,14 +98,28 @@ internal sealed class AudioVisualizerProcessor : IDisposable
         }
     }
 
-    private static void DownsampleLog(ReadOnlySpan<float> fft, Span<float> bars)
+    // Half-open ranges on the same log axis as the curve. Empty ranges stay silent:
+    // stretching the nearest bin across them would invent low-frequency detail.
+    internal static int[] BinEdges(int bins, int sampleRate, int count)
     {
-        const float scale = 40;
-        var step = Math.Log(fft.Length) / bars.Length;
+        var edges = new int[count + 1];
+        var hzPerBin = (sampleRate > 0 ? sampleRate : 48000) / (2d * bins);
+        for (var i = 0; i <= count; i++)
+        {
+            var hz = FrequencyAxis.Hertz((double)i / count);
+            edges[i] = (int)Math.Clamp(Math.Ceiling(hz / hzPerBin), 1, bins);
+        }
+        return edges;
+    }
+
+    internal static void DownsampleLog(ReadOnlySpan<float> fft, ReadOnlySpan<int> edges, Span<float> bars)
+    {
         for (var i = 0; i < bars.Length; i++)
         {
-            var index = Math.Min((int)Math.Exp(step * i), fft.Length - 1);
-            bars[i] = Math.Clamp(MathF.Log10(1 + scale * Math.Max(0, fft[index])), 0, 1);
+            float peak = 0;
+            for (var bin = edges[i]; bin < edges[i + 1]; bin++)
+                if (float.IsFinite(fft[bin])) peak = Math.Max(peak, fft[bin]);
+            bars[i] = Math.Clamp(MathF.Log10(1 + 60 * peak), 0, 1);
         }
     }
 

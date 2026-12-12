@@ -7,8 +7,9 @@ public sealed record DecodeProfile
 {
     public const double MinimumSpeed = 0.5;
     public const double MaximumSpeed = 2;
-    public static ImmutableArray<int> BandFrequencies { get; } = [100, 300, 1000, 3000, 10000];
-    public static ImmutableArray<double> Flat { get; } = [0, 0, 0, 0, 0];
+    public static ImmutableArray<int> BandFrequencies { get; } =
+        [25, 40, 63, 100, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 6300, 10000, 16000];
+    public static ImmutableArray<double> Flat { get; } = ImmutableArray.Create(new double[BandFrequencies.Length]);
     public double Speed { get; init; } = 1;
     public ImmutableArray<double> Gains { get; init; } = Flat;
 

@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Threading.Channels;
 using LemonNeo.Abstractions.Playback;
 using LemonNeo.Abstractions.Settings;
@@ -54,7 +55,9 @@ public sealed class PlaybackSessionService : IAsyncDisposable
     private readonly PlaylistService _playlists;
     private readonly PlaybackResolver _resolver;
     private readonly IPlaybackQueue _queue;
+    private readonly IAppSettingsService _settingsService;
     private readonly ISettingsScope _settings;
+    private ProfileDraft _preview = ProfileDraft.Empty;
     private readonly ILogger<PlaybackSessionService> _logger;
     private readonly object _gate = new();
     private readonly CancellationTokenSource _lifetime = new();
@@ -85,6 +88,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
         _playlists = playlists;
         _resolver = resolver;
         _queue = queue;
+        _settingsService = settings;
         _settings = settings.ForPackage(PackageNames.Application);
         _logger = logger;
         _notificationTask = Task.Run(NotifyAsync);
@@ -101,13 +105,11 @@ public sealed class PlaybackSessionService : IAsyncDisposable
     private Playlist? FindPlaylist(Guid? id) => id is null ? null :
         _library.Current.Playlists.FirstOrDefault(list => list.Id == id);
 
-    private ResolvedDecodeProfile EffectiveProfile(PlaylistEntryId? entry, DecodeProfile? global = null)
+    private ResolvedDecodeProfile EffectiveProfile(PlaylistEntryId? entry)
     {
         var playlist = FindPlaylist(entry?.PlaylistId);
         var item = playlist?.Items.FirstOrDefault(item => item.Id == entry?.ItemId);
-        if (item?.DecodeProfile is { } song) return new(song.Normalize(), playlist!.Id, item.Id);
-        if (playlist?.DecodeProfile is { } list) return new(list.Normalize(), playlist.Id);
-        return new((global ?? _settings.Get<DecodePreferences>().Global).Normalize());
+        return _preview.Resolve(_settings.Get<DecodePreferences>().Global, playlist, item);
     }
 
     public bool CurrentSupportsProfiles { get { lock (_gate) return _active?.SupportsProfiles ?? true; } }
@@ -120,45 +122,73 @@ public sealed class PlaybackSessionService : IAsyncDisposable
         }
     }
 
-    /// <summary>Omitting the item targets its playlist. Omitting both IDs targets global preferences.</summary>
-    public Task SetProfileAsync(Guid? playlistId, Guid? itemId, DecodeProfile? profile)
+    public void PreviewProfiles(ProfileDraft draft)
     {
         lock (_gate)
         {
-            EnsureReady();
-            var value = profile?.Normalize();
-            var playlist = FindPlaylist(playlistId);
-            var item = playlist?.Items.FirstOrDefault(candidate => candidate.Id == itemId);
-            if (playlistId.HasValue && playlist is null || itemId.HasValue && item is null)
-                throw new InvalidOperationException("The selected playlist or entry no longer exists.");
-
-            var current = _queue.CurrentItem?.PlaylistEntry;
-            if (playlist is null)
-            {
-                var global = value ?? new();
-                ApplyActiveProfile(EffectiveProfile(current, global));
-                _settings.Apply<DecodePreferences>(settings => settings with { Global = global });
-                return Task.CompletedTask;
-            }
-
-            var previous = item is null ? playlist.DecodeProfile : item.DecodeProfile;
-            if (item is null) playlist.DecodeProfile = value;
-            else item.DecodeProfile = value;
-            try
-            {
-                if (current is not null && current.PlaylistId == playlistId && (item is null || current.ItemId == item.Id))
-                    ApplyActiveProfile(EffectiveProfile(current));
-            }
+            var previous = _preview;
+            _preview = draft;
+            try { RefreshActiveProfile(); }
             catch
             {
-                if (item is null) playlist.DecodeProfile = previous;
-                else item.DecodeProfile = previous;
+                if (draft != ProfileDraft.Empty) _preview = previous;
                 throw;
             }
-            playlist.UpdatedAt = DateTimeOffset.UtcNow;
-            _library.Touch(playlist.Id);
         }
-        return _library.SaveAsync();
+    }
+
+    public async Task SaveProfilesAsync(ProfileDraft draft, ImmutableArray<EqualizerPreset> presets)
+    {
+        var changes = new List<(Playlist List, PlaylistItem? Item, DecodeProfile? Before, DecodeProfile? After)>();
+        var previous = _settings.Get<DecodePreferences>();
+        var savePreferences = draft.Global is not null || !presets.SequenceEqual(previous.Presets);
+        lock (_gate)
+        {
+            EnsureReady();
+            using var mutation = _library.BeginMutation();
+            foreach (var ((playlistId, itemId), value) in draft.Overrides)
+            {
+                var playlist = FindPlaylist(playlistId);
+                var item = playlist?.Items.FirstOrDefault(i => i.Id == itemId);
+                if (playlist is null || itemId.HasValue && item is null)
+                    throw new InvalidOperationException("The selected playlist or entry no longer exists.");
+                changes.Add((playlist, item, item is null ? playlist.DecodeProfile : item.DecodeProfile, value));
+            }
+            ApplyChanges(false);
+        }
+
+        try
+        {
+            if (savePreferences)
+            {
+                _settings.Apply<DecodePreferences>(prefs => prefs with { Global = draft.Global ?? prefs.Global, Presets = presets });
+                await _settingsService.SaveAsync();
+            }
+            if (changes.Count > 0) await _library.SaveAsync();
+        }
+        catch
+        {
+            ApplyChanges(true);
+            if (savePreferences)
+            {
+                _settings.Apply<DecodePreferences>(_ => previous);
+                await _settingsService.SaveAsync();
+            }
+            throw;
+        }
+
+        void ApplyChanges(bool restore)
+        {
+            using var mutation = _library.BeginMutation();
+            foreach (var (list, item, before, after) in changes)
+            {
+                var value = restore ? before : after;
+                if (item is null) list.DecodeProfile = value;
+                else item.DecodeProfile = value;
+                list.UpdatedAt = DateTimeOffset.UtcNow;
+                _library.Touch(list.Id);
+            }
+        }
     }
 
     private void ApplyActiveProfile(ResolvedDecodeProfile profile)
@@ -206,7 +236,13 @@ public sealed class PlaybackSessionService : IAsyncDisposable
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
         await _settings.RegisterAsync(nameof(DecodePreferences), new DecodePreferences(),
-            value => value with { Global = (value.Global ?? new()).Normalize(), Presets = value.Presets.IsDefault ? [] : value.Presets },
+            value => value with
+            {
+                Global = (value.Global ?? new()).Normalize(),
+                Presets = value.Presets.IsDefault ? [] : [.. value.Presets.Where(p => p is not null &&
+                    !string.IsNullOrWhiteSpace(p.Name) && !p.Gains.IsDefault &&
+                    p.Gains.Length == DecodeProfile.BandFrequencies.Length && p.Gains.All(g => g is >= -12 and <= 12))]
+            },
             cancellationToken);
         await _settings.RegisterAsync(nameof(PlaybackQueueState), new PlaybackQueueState(),
             cancellationToken: cancellationToken);

@@ -108,7 +108,7 @@ public sealed class BassPlayerPlugin : ILemonPlugin, IPlayerProvider, IAudioOutp
 
 internal sealed class BassPlayer : IPlayer, IStreamingPlayer, IAudioInfoPlayer, IFftPlayer, IAsyncDisposable
 {
-    private const int FftBinCountValue = 512;
+    private const int FftBinCountValue = 2048;
     private const int InvalidStream = 0;
     private readonly float[] _fftData = new float[FftBinCountValue];
     private readonly object _gate = new();
@@ -236,7 +236,7 @@ internal sealed class BassPlayer : IPlayer, IStreamingPlayer, IAudioInfoPlayer, 
         lock (_gate)
         {
             if (_disposed || _stream == InvalidStream || State != PlayerState.Playing) return false;
-            const int flags = (int)(BASSData.BASS_DATA_FFT1024 | BASSData.BASS_DATA_FFT_REMOVEDC);
+            const int flags = (int)(BASSData.BASS_DATA_FFT4096 | BASSData.BASS_DATA_FFT_REMOVEDC);
             var read = _windowsOutput?.ReadFft(_fftData, flags) ?? BassApi.BASS_ChannelGetData(_stream, _fftData, flags);
             if (read < 0) return false;
             _fftData.AsSpan().CopyTo(destination);
