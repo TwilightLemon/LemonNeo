@@ -1,4 +1,5 @@
 using Avalonia;
+using LemonNeo.Desktop.Views.Shell;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using LemonNeo.Desktop.ViewModels.Shared;
@@ -41,7 +42,7 @@ public partial class AddToPlaylistButton : UserControl
 
     private async void OnAdd(object? sender, RoutedEventArgs args)
     {
-        if (DataContext is TrackListViewModel vm && await vm.AddSelectedTracksAsync())
-            AddButton.Flyout?.Hide();
+        if (DataContext is TrackListViewModel vm && TopLevel.GetTopLevel(this) is MainWindow window)
+            await window.PickPlaylistsAsync(vm.ActionTracks.Select(row => row.Track).ToArray());
     }
 }

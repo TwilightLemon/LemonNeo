@@ -1,0 +1,91 @@
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Media;
+using LemonNeo.Core.Library;
+using LemonNeo.Core.Music;
+using LemonNeo.Desktop.Services;
+using LemonNeo.Desktop.ViewModels.Shell;
+
+namespace LemonNeo.Desktop.Views.Library;
+
+internal record PlaylistChoice(Playlist[] Targets, string? Create, bool AtStart);
+
+public partial class PlaylistPickerDialog : Window
+{
+    public PlaylistPickerDialog() => InitializeComponent();
+
+    internal PlaylistPickerDialog(MainViewModel shell, Track[] tracks) : this()
+    {
+        var text = shell.SharedContext.Text;
+        var preferences = shell.Preferences;
+        var selected = new HashSet<Playlist>();
+        var trackIds = tracks.Select(t => t.Id).ToHashSet();
+        var rows = new List<(Playlist Target, Grid Row, Button Heart)>();
+        AtStart.IsChecked = preferences.InsertAtStart;
+        var recent = preferences.RecentPlaylists;
+        foreach (var target in shell.EditablePlaylists.OrderBy(p =>
+                     Array.IndexOf(recent, p.Id) is var index && index >= 0 ? index : int.MaxValue))
+        {
+            var count = target.Items.Select(i => i.Track.Id).Distinct().Count(trackIds.Contains);
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto") };
+            var check = new CheckBox();
+            AutomationProperties.SetName(check, target.Name);
+            check.IsCheckedChanged += (_, _) =>
+            {
+                if (check.IsChecked == true) selected.Add(target);
+                else selected.Remove(target);
+                UpdateConfirm();
+            };
+            var name = new Button
+            {
+                Content = new TextBlock { Text = target.Name, TextTrimming = TextTrimming.CharacterEllipsis },
+                Classes = { "ghost" }, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch
+            };
+            name.Click += (_, _) =>
+            {
+                if (selected.Count == 0) Close(new PlaylistChoice([target], null, AtStart.IsChecked == true));
+                else check.IsChecked = check.IsChecked != true;
+            };
+            var hint = new TextBlock
+            {
+                Classes = { "caption" }, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+                Text = count > 0 ? text.Format(LanguageManager.Keys.AlreadyInList, count) :
+                    recent.Contains(target.Id) ? text[LanguageManager.Keys.RecentlyUsed] : target.Items.Count.ToString()
+            };
+            var heart = new Button { Content = preferences.FavoritePlaylistId == target.Id ? "♥" : "♡",
+                Classes = { "ghost", "compact" } };
+            ToolTip.SetTip(heart, text[LanguageManager.Keys.ChooseFavorite]);
+            heart.Click += async (_, _) =>
+            {
+                await shell.SetFavoriteAsync(target);
+                foreach (var pair in rows)
+                    pair.Heart.Content = shell.Preferences.FavoritePlaylistId == pair.Target.Id ? "♥" : "♡";
+            };
+            Grid.SetColumn(name, 1);
+            Grid.SetColumn(hint, 2);
+            Grid.SetColumn(heart, 3);
+            row.Children.AddRange([check, name, hint, heart]);
+            rows.Add((target, row, heart));
+            Rows.Children.Add(row);
+        }
+        void UpdateConfirm()
+        {
+            Confirm.IsEnabled = selected.Count > 0;
+            Confirm.Content = text.Format(LanguageManager.Keys.ChooseLists, selected.Count);
+        }
+        void Filter()
+        {
+            var query = Search.Text?.Trim() ?? "";
+            foreach (var pair in rows)
+                pair.Row.IsVisible = pair.Target.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase);
+            Create.IsEnabled = query.Length > 0;
+        }
+        CancelButton.Click += (_, _) => Close();
+        Confirm.Click += (_, _) => Close(new PlaylistChoice(selected.ToArray(), null, AtStart.IsChecked == true));
+        Create.Click += (_, _) => Close(new PlaylistChoice(selected.ToArray(), Search.Text!.Trim(), AtStart.IsChecked == true));
+        Search.TextChanged += (_, _) => Filter();
+        Opened += (_, _) => Search.Focus();
+        UpdateConfirm();
+        Filter();
+    }
+}

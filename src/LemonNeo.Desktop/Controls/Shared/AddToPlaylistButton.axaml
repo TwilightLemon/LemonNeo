@@ -12,7 +12,7 @@
         Classes.ghost="{Binding IsGhost, ElementName=Root}"
         Classes.icon="{Binding IsIconOnly, ElementName=Root}"
         IsEnabled="{Binding HasActionTracks}"
-        Name="AddButton">
+        Click="OnAdd">
         <Button.Styles>
             <Style Selector="Button.icon">
                 <Setter Property="ToolTip.Tip" Value="{Translate {x:Static i18n:LanguageManager+Keys.AddToPlaylist}}" />
@@ -27,46 +27,5 @@
                 Data="{StaticResource Icon.AddToPlaylist}"
                 IsVisible="{Binding IsIconOnly, ElementName=Root}" />
         </Panel>
-        <Button.Flyout>
-            <Flyout Placement="Bottom" VerticalOffset="-2">
-                <StackPanel Spacing="12" Width="300">
-                    <TextBlock FontWeight="SemiBold" Text="{Translate {x:Static i18n:LanguageManager+Keys.TargetPlaylist}}" />
-                    <ListBox
-                        AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.TargetPlaylist}}"
-                        Classes="playlistPicker"
-                        ItemTemplate="{StaticResource PlaylistOptionTemplate}"
-                        ItemsSource="{Binding EditablePlaylists}"
-                        MaxHeight="240"
-                        Name="PlaylistPicker"
-                        ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                        SelectedItem="{Binding TargetPlaylist}">
-                        <ListBox.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <StackPanel />
-                            </ItemsPanelTemplate>
-                        </ListBox.ItemsPanel>
-                    </ListBox>
-                    <TextBlock
-                        Classes="caption"
-                        IsVisible="{Binding !EditablePlaylists.Count}"
-                        Text="{Translate {x:Static i18n:LanguageManager+Keys.NoTargetPlaylists}}"
-                        TextWrapping="Wrap" />
-                    <Separator />
-                    <ToggleSwitch
-                        AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.InsertPosition}}"
-                        IsChecked="{Binding InsertAtStart}"
-                        Name="InsertPosition"
-                        OffContent="{Translate {x:Static i18n:LanguageManager+Keys.InsertAtEnd}}"
-                        OnContent="{Translate {x:Static i18n:LanguageManager+Keys.InsertAtStart}}" />
-                    <Button
-                        Classes="primary"
-                        Click="OnAdd"
-                        Content="{Translate {x:Static i18n:LanguageManager+Keys.AddToPlaylist}}"
-                        HorizontalAlignment="Stretch"
-                        IsEnabled="{Binding CanAddToPlaylist}"
-                        Name="ConfirmAdd" />
-                </StackPanel>
-            </Flyout>
-        </Button.Flyout>
     </Button>
 </UserControl>

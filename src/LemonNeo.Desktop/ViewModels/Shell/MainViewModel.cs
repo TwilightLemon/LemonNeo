@@ -19,7 +19,7 @@ using LemonNeo.Desktop.ViewModels.Tools;
 namespace LemonNeo.Desktop.ViewModels.Shell;
 
 /// <summary>The shell presents startup state and owns navigation; the controller owns startup execution.</summary>
-public sealed class MainViewModel : PageViewModel
+public sealed partial class MainViewModel : PageViewModel
 {
     private bool _isLyricsExpanded;
     private bool _isQueueOpen;
