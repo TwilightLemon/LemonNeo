@@ -172,6 +172,7 @@ public sealed class LibraryService(ILibraryRepository repository)
         {
             Id = playlist.Id,
             Name = playlist.Name,
+            IsDefaultImportPlaylist = playlist.IsDefaultImportPlaylist,
             Description = playlist.Description,
             ArtworkUri = playlist.ArtworkUri,
             DecodeProfile = playlist.DecodeProfile,

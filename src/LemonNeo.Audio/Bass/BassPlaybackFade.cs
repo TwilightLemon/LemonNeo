@@ -11,7 +11,7 @@ internal static class BassPlaybackFade
     private const BASSAttribute Volume = BASSAttribute.BASS_ATTRIB_VOL;
     private const BASSMIXEnvelope Envelope = BASSMIXEnvelope.BASS_MIXER_ENV_VOL;
 
-    // BASS applies this gain after its playback buffer. The Windows default
+    // BASS applies this gain after its playback buffer. The default
     // output uses the mixer for this, leaving the user's source volume intact.
     public static void In(int channel, float target, bool reverse = false)
     {

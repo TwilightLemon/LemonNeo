@@ -44,12 +44,12 @@ public sealed class PlaybackResolver(
     PlaybackAudioCache audioCache)
 {
     public async Task<PreparedPlayback> PrepareAsync(Track track, PlaybackRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, Task? allowNetwork = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!engine.IsAvailable)
             throw new PlaybackResolutionException($"Audio engine unavailable: {engine.InitializationError}");
-        var discovery = await sourceDiscovery.FindAsync(track, request, cancellationToken);
+        var discovery = await sourceDiscovery.FindAsync(track, request, cancellationToken, allowNetwork: allowNetwork);
         var candidate = FirstCandidate(discovery, track, request);
         try
         {
@@ -59,7 +59,7 @@ public sealed class PlaybackResolver(
         {
             audioCache.Invalidate(candidate.SourceId, candidate.Source.Quality!.Value);
             discovery = await sourceDiscovery.FindAsync(discovery.UpdatedTrack ?? track, request, cancellationToken,
-                !discovery.MetadataExpanded);
+                !discovery.MetadataExpanded, allowNetwork);
             candidate = FirstCandidate(discovery, track, request);
             return await PrepareSourceAsync(candidate, discovery.UpdatedTrack ?? track, cancellationToken);
         }

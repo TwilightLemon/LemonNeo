@@ -48,7 +48,7 @@ public sealed class PlaybackSessionChangedEventArgs(PlaybackSessionSnapshot snap
 }
 
 /// <summary>One authority for selection, request replacement, player activation and notifications.</summary>
-public sealed class PlaybackSessionService : IAsyncDisposable
+public sealed partial class PlaybackSessionService : IAsyncDisposable
 {
     private readonly LibraryService _library;
     private readonly PlaylistService _playlists;
@@ -112,9 +112,11 @@ public sealed class PlaybackSessionService : IAsyncDisposable
         lock (_gate)
         {
             EnsureReady();
+            CancelPreloadLocked();
             _engine.ChangeOutput(configuration);
             _settings.Apply<AudioOutputConfiguration>(_ => OutputConfiguration);
             RefreshActiveProfile();
+            MonitorPreloadLocked();
         }
     }
 
@@ -138,6 +140,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
         lock (_gate)
         {
             if (_active is not null) ApplyActiveProfile(EffectiveProfile(_queue.CurrentItem?.PlaylistEntry));
+            RefreshPreloadProfileLocked();
         }
     }
 
@@ -383,8 +386,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
 
     private static async Task<Track?> StopAtEndAsync(Task stop) { await stop; return null; }
 
-    private Task<Track?> BeginLocked(IReadOnlyList<PlaybackQueueItem> candidates, PlayOrigin origin,
-        CancellationToken token)
+    private PlayOperation StartOperationLocked(Guid itemId, PlayOrigin origin, TimeSpan resume, CancellationToken token)
     {
         _operation?.Cancel();
         for (var i = _operations.Count - 1; i >= 0; i--)
@@ -393,18 +395,26 @@ public sealed class PlaybackSessionService : IAsyncDisposable
                 _operations[i].Dispose();
                 _operations.RemoveAt(i);
             }
+        var operation = new PlayOperation(++_requestId, origin, EffectiveRequest(), resume,
+            itemId, CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token));
+        _operation = operation;
+        _operations.Add(operation);
+        _completionHandled = false;
+        return operation;
+    }
+
+    private Task<Track?> BeginLocked(IReadOnlyList<PlaybackQueueItem> candidates, PlayOrigin origin,
+        CancellationToken token)
+    {
+        var preload = TakePreloadLocked(candidates[0], origin);
         var previous = _active;
         _active = null;
         var first = _queue.Select(candidates[0].Id)!;
         var resume = _restoredItemId == first.Id ? _restoredPosition : TimeSpan.Zero;
         if (_restoredItemId != first.Id) ResetRestoredState();
-        var operation = new PlayOperation(++_requestId, origin, EffectiveRequest(), resume,
-            first.Id, CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token));
-        _operation = operation;
-        _operations.Add(operation);
-        _completionHandled = false;
+        var operation = StartOperationLocked(first.Id, origin, resume, token);
         SelectLoadingLocked(operation);
-        operation.Completion = Task.Run(() => RunPlaybackAsync(operation, candidates, previous));
+        operation.Completion = Task.Run(() => RunPlaybackAsync(operation, candidates, previous, preload));
         // The session owns failures even when an adapter only submits a request.
         _ = operation.Completion.ContinueWith(task => { _ = task.Exception; }, CancellationToken.None,
             TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
@@ -412,16 +422,24 @@ public sealed class PlaybackSessionService : IAsyncDisposable
     }
 
     private async Task<Track?> RunPlaybackAsync(PlayOperation operation,
-        IReadOnlyList<PlaybackQueueItem> candidates, PreparedPlayback? previous)
+        IReadOnlyList<PlaybackQueueItem> candidates, PreparedPlayback? previous, Preload? preload)
     {
         await ReleasePlaybackAsync(previous, operation.Origin == PlayOrigin.User && FadePlayback);
-        var skipped = 0;
+        var skipped = operation.Origin == PlayOrigin.AutoAdvance ? preload?.Skipped ?? 0 : 0;
         foreach (var candidate in candidates)
         {
             PreparedPlayback? prepared = null;
             Track original;
             try
             {
+                if (preload is not null)
+                {
+                    var taken = preload;
+                    preload = null;
+                    using (taken.Cancellation)
+                    using (operation.Token.Register(taken.Cancellation.Cancel))
+                        prepared = await taken.Preparation;
+                }
                 lock (_gate)
                 {
                     if (!Owns(operation)) return null;
@@ -431,7 +449,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
                     original = item.Track;
                     SelectLoadingLocked(operation);
                 }
-                prepared = await _resolver.PrepareAsync(original, operation.Request, operation.Token);
+                prepared ??= await _resolver.PrepareAsync(original, operation.Request, operation.Token);
                 var restore = operation.ResumePosition > TimeSpan.Zero && skipped == 0;
                 bool fade;
                 lock (_gate)
@@ -449,34 +467,11 @@ public sealed class PlaybackSessionService : IAsyncDisposable
                 {
                     if (!Owns(operation)) return null;
                     if (restore) prepared.Stream.Resume(fade);
-                    var current = _queue.CurrentItem!;
-                    ResetRestoredState();
-                    var ids = MusicCacheIdentity.GetIdentifiers(current.Track.ExternalIds.Concat(prepared.Track.ExternalIds));
-                    if (!current.Track.ExternalIds.SequenceEqual(ids))
-                        _queue.UpdateTrack(current.Id, current.Track with { ExternalIds = ids });
-                    // Library views read their track snapshots when they receive playback metadata changes.
-                    try { playlistsChanged = _playlists.EnrichExternalIds(original, prepared.Track); }
-                    catch (Exception exception) { _logger.LogWarning(exception, "Could not merge discovered music IDs."); }
-                    var timeline = prepared.Stream.Timeline;
-                    PublishLocked(WithQueue(_snapshot with
-                    {
-                        State = PlaybackState.Playing, Error = null,
-                        SourceDetails = prepared.SourceDetails,
-                        Quality = prepared.SourceDetails.Source.Quality,
-                        AudioInfo = prepared.Stream.AudioInfo,
-                        Timeline = new PlaybackTimelineInfo(timeline.Position,
-                            timeline.Duration ?? original.Duration)
-                    }));
-                    UpdateSettingsLocked();
+                    playlistsChanged = CommitPlayingLocked(operation, original, prepared);
                 }
                 var updated = prepared.Track;
                 prepared = null; // The session now owns the activated stream.
-                if (playlistsChanged)
-                {
-                    try { await _library.SaveAsync(_lifetime.Token); }
-                    catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
-                    catch (Exception exception) { _logger.LogWarning(exception, "Could not save discovered music IDs."); }
-                }
+                if (playlistsChanged) await SaveDiscoveredIdsAsync();
                 return updated;
             }
             catch (OperationCanceledException) when (operation.Token.IsCancellationRequested)
@@ -518,6 +513,39 @@ public sealed class PlaybackSessionService : IAsyncDisposable
         return null;
     }
 
+    private bool CommitPlayingLocked(PlayOperation operation, Track original, PreparedPlayback prepared)
+    {
+        var current = _queue.CurrentItem!;
+        ResetRestoredState();
+        var ids = MusicCacheIdentity.GetIdentifiers(current.Track.ExternalIds.Concat(prepared.Track.ExternalIds));
+        if (!current.Track.ExternalIds.SequenceEqual(ids))
+            _queue.UpdateTrack(current.Id, current.Track with { ExternalIds = ids });
+        // Library views read their track snapshots when they receive playback metadata changes.
+        var playlistsChanged = false;
+        try { playlistsChanged = _playlists.EnrichExternalIds(original, prepared.Track); }
+        catch (Exception exception) { _logger.LogWarning(exception, "Could not merge discovered music IDs."); }
+        var timeline = prepared.Stream.Timeline;
+        PublishLocked(WithQueue(_snapshot with
+        {
+            State = PlaybackState.Playing, RequestId = operation.Id, Error = null, RestoredStatus = null,
+            SourceDetails = prepared.SourceDetails,
+            Quality = prepared.SourceDetails.Source.Quality,
+            AudioInfo = prepared.Stream.AudioInfo,
+            Timeline = new PlaybackTimelineInfo(timeline.Position,
+                timeline.Duration ?? original.Duration)
+        }));
+        UpdateSettingsLocked();
+        MonitorPreloadLocked();
+        return playlistsChanged;
+    }
+
+    private async Task SaveDiscoveredIdsAsync()
+    {
+        try { await _library.SaveAsync(_lifetime.Token); }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception exception) { _logger.LogWarning(exception, "Could not save discovered music IDs."); }
+    }
+
     private void SelectLoadingLocked(PlayOperation operation)
     {
         PublishLocked(WithQueue(_snapshot with
@@ -544,6 +572,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
             EnsureReady();
             if (_snapshot.State == PlaybackState.Loading) return Task.CompletedTask;
             if (_active is null) return PlayCurrentCore(null, cancellationToken);
+            if (_snapshot.State == PlaybackState.Paused) RetainPreloadLocked(_snapshot.Timeline.Position);
         }
         return ChangeStreamAsync((active, token) =>
         {
@@ -564,6 +593,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
     private Task StopLocked(bool clearQueue, CancellationToken token, bool manual = true)
     {
         token.ThrowIfCancellationRequested();
+        CancelPreloadLocked(keepCurrent: false);
         _operation?.Cancel();
         _operation = null;
         var previous = _active;
@@ -577,18 +607,25 @@ public sealed class PlaybackSessionService : IAsyncDisposable
             Timeline = new PlaybackTimelineInfo(TimeSpan.Zero, _queue.CurrentItem?.Track.Duration)
         }));
         UpdateSettingsLocked();
-        _cleanups.RemoveAll(task => task.IsCompleted);
         if (previous is null) return Task.CompletedTask;
         var fade = manual && FadePlayback;
         var cleanup = Task.Run(() => ReleasePlaybackAsync(previous, fade));
-        _cleanups.Add(cleanup);
+        TrackCleanupLocked(cleanup);
         return cleanup;
     }
 
     public Task SeekAsync(TimeSpan position, CancellationToken cancellationToken = default)
     {
         if (position < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(position));
-        return ChangeStreamAsync((active, token) => active.Stream.SeekAsync(position, token), cancellationToken);
+        return ChangeStreamAsync((active, token) =>
+        {
+            lock (_gate)
+            {
+                if (!ReferenceEquals(active, _active)) return Task.CompletedTask;
+                RetainPreloadLocked(position);
+                return active.Stream.SeekAsync(position, token);
+            }
+        }, cancellationToken);
     }
 
     private async Task ChangeStreamAsync(Func<PreparedPlayback, CancellationToken, Task> change, CancellationToken token)
@@ -617,6 +654,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
             _completionHandled = false;
             PublishLocked(SampleLocked());
             UpdateSettingsLocked();
+            MonitorPreloadLocked();
         }
     }
 
@@ -637,8 +675,11 @@ public sealed class PlaybackSessionService : IAsyncDisposable
         lock (_gate)
         {
             EnsureReady(); cancellationToken.ThrowIfCancellationRequested();
+            if (_queue.Mode != mode) CancelPreloadLocked();
             _queue.SetMode(mode);
-            PublishLocked(WithQueue(_snapshot)); UpdateSettingsLocked();
+            PublishLocked(WithQueue(_snapshot));
+            UpdateSettingsLocked();
+            MonitorPreloadLocked();
         }
         return Task.CompletedTask;
     }
@@ -657,6 +698,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
             var wasCurrent = _queue.CurrentItem?.Id == itemId;
             if (!_queue.Remove(itemId)) return Task.CompletedTask;
 
+            CancelPreloadLocked(keepCurrent: !wasCurrent);
             if (wasCurrent)
             {
                 if (_snapshot.State is PlaybackState.Playing or PlaybackState.Loading && _queue.CurrentItem is { } next)
@@ -666,6 +708,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
 
             PublishLocked(WithQueue(_snapshot));
             UpdateSettingsLocked();
+            MonitorPreloadLocked();
             return Task.CompletedTask;
         }
     }
@@ -694,15 +737,21 @@ public sealed class PlaybackSessionService : IAsyncDisposable
                             _ = StopLocked(false, CancellationToken.None);
                             continue;
                         }
+                        TryAdvancePreloadLocked();
                         var timeline = _active?.Stream.Timeline;
                         if (_snapshot.State == PlaybackState.Playing && timeline is { HasEnded: true } && !_completionHandled)
                         {
                             _completionHandled = true;
-                            var candidates = _queue.GetNextCandidates();
+                            if (_preload is { } plan && !IsCurrentLocked(plan)) CancelPreloadLocked(keepCurrent: false);
+                            var candidates = _preload?.Remaining ?? _queue.GetNextCandidates();
                             if (candidates.Count > 0) _ = BeginLocked(candidates, PlayOrigin.AutoAdvance, _lifetime.Token);
                             else _ = StopLocked(false, CancellationToken.None, manual: false);
                         }
-                        else PublishLocked(WithQueue(SampleLocked(timeline)));
+                        else
+                        {
+                            PublishLocked(WithQueue(SampleLocked(timeline)));
+                            MonitorPreloadLocked();
+                        }
                         UpdateSettingsLocked();
                     }
                 }
@@ -850,6 +899,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
         lock (_gate)
         {
             _stopping = true;
+            CancelPreloadLocked(keepCurrent: false);
             if (_initialized) UpdateSettingsLocked();
             _operation?.Cancel();
             _operation = null;

@@ -7,11 +7,11 @@ using Xunit;
 
 namespace LemonNeo.Audio.Tests;
 
-internal sealed class WindowsFactAttribute : FactAttribute
+internal sealed class BassFactAttribute : FactAttribute
 {
-    public WindowsFactAttribute()
+    public BassFactAttribute()
     {
-        if (!BassWindowsOutput.IsSupported) Skip = "Requires the Windows BASSmix binaries.";
+        if (!File.Exists(BassRuntime.LibraryPath("bassmix"))) Skip = "Requires native BASSmix binaries.";
     }
 }
 
@@ -25,7 +25,7 @@ public sealed class AudioEngineTests
     private static readonly byte[] Flac =
         Convert.FromBase64String("ZkxhQ4AAACIQABAAAAAOAAAOCsRC8AAAEADOM4/miZd4qs/ChBTy2UmL//jJGADCAAAAAAAAuO4=");
 
-    [WindowsFact]
+    [BassFact]
     public async Task PreparedStreamsHaveIndependentLifetimesAndDecodeWithoutAnOutputDevice()
     {
         await using var engine = new AudioEngine(NullLogger<AudioEngine>.Instance, new WebProxy());
@@ -50,7 +50,7 @@ public sealed class AudioEngineTests
         finally { File.Delete(file); }
     }
 
-    [WindowsFact]
+    [BassFact]
     public async Task DirectHttpStreamForwardsTheSameEncodedBytesToTheCache()
     {
         await using var engine = new AudioEngine(NullLogger<AudioEngine>.Instance, new WebProxy());

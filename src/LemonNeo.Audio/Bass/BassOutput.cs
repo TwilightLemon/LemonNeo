@@ -9,16 +9,20 @@ using BassApi = Un4seen.Bass.Bass;
 
 namespace LemonNeo.Audio;
 
-/// <summary>Owns one active Windows output and its mixer. The prepared stream owns the decoder.</summary>
-internal sealed class BassWindowsOutput(AudioOutputBackend backend, int source) : IDisposable
+/// <summary>One output device and mixer shared by consecutive tracks. Each stream owns its decoder.</summary>
+internal sealed class BassOutput(AudioOutputBackend backend, int initialSource) : IDisposable
 {
     private const BASSWASAPIDeviceInfo WasapiFilter = BASSWASAPIDeviceInfo.BASS_DEVICE_ENABLED |
                                                      BASSWASAPIDeviceInfo.BASS_DEVICE_INPUT |
                                                      BASSWASAPIDeviceInfo.BASS_DEVICE_LOOPBACK;
     private int? _device;
     private int _mixer;
+    private int _source = initialSource;
     private BassPcmBuffer? _buffer;
-    private int MixerInput => _buffer?.Channel ?? source;
+    private int _queuedSource;
+    private BassPcmBuffer? _queuedBuffer;
+    private int QueuedInput => _queuedBuffer?.Channel ?? _queuedSource;
+    private int MixerInput => _buffer?.Channel ?? _source;
     private int _rate;
     private int _channels;
     private int _wasapiDevice;
@@ -28,7 +32,7 @@ internal sealed class BassWindowsOutput(AudioOutputBackend backend, int source) 
     private long? _pausedPosition;
     private long? _endedAt;
 
-    public static bool IsSupported => OperatingSystem.IsWindows() &&
+    public static bool SupportsDeviceSelection => OperatingSystem.IsWindows() &&
                                       RuntimeInformation.ProcessArchitecture is Architecture.X64 or Architecture.X86;
 
     public static IReadOnlyList<AudioOutputDevice> GetDevices(AudioOutputBackend backend)
@@ -36,10 +40,10 @@ internal sealed class BassWindowsOutput(AudioOutputBackend backend, int source) 
         return EnumerateDevices(backend).Select(device => device.Option).ToArray();
     }
 
-    public static BassWindowsOutput Start(int source, int decodeDevice, AudioOutputConfiguration configuration,
+    public static BassOutput Start(int source, int decodeDevice, AudioOutputConfiguration configuration,
         bool playing = true, bool fadeIn = false)
     {
-        var output = new BassWindowsOutput(configuration.Backend, source);
+        var output = new BassOutput(configuration.Backend, source);
         try
         {
             var info = BassApi.BASS_ChannelGetInfo(source)
@@ -58,7 +62,7 @@ internal sealed class BassWindowsOutput(AudioOutputBackend backend, int source) 
             var device = configuration.DeviceId is null ? -1 : EnumerateDevices(configuration.Backend)
                 .FirstOrDefault(device => string.Equals(device.Option.Id, configuration.DeviceId,
                     StringComparison.OrdinalIgnoreCase))?.Index
-                ?? throw new InvalidOperationException($"The configured {configuration.Backend} output device is unavailable. Select an available device in Tools → Decoders.");
+                ?? throw new InvalidOperationException($"The configured {configuration.Backend} output device is unavailable. Select an available device in Tools → Audio and output.");
 
             switch (configuration.Backend)
             {
@@ -93,6 +97,7 @@ internal sealed class BassWindowsOutput(AudioOutputBackend backend, int source) 
         if (backend == AudioOutputBackend.Wasapi && _device is null) InitializeWasapi();
         SelectDevice();
         _buffer?.Start();
+        _queuedBuffer?.Start();
         SetFadeIn(fadeIn);
         var started = backend switch
         {
@@ -104,6 +109,7 @@ internal sealed class BassWindowsOutput(AudioOutputBackend backend, int source) 
         {
             var error = Failure("start playback");
             _buffer?.Pause();
+            _queuedBuffer?.Pause();
             throw error;
         }
         _pausedPosition = null;
@@ -149,15 +155,14 @@ internal sealed class BassWindowsOutput(AudioOutputBackend backend, int source) 
         };
         if (!paused) throw Failure("pause playback");
         _buffer?.Pause();
+        _queuedBuffer?.Pause();
         _pausedPosition = position;
         _wasapiNeedsFlush = backend == AudioOutputBackend.Wasapi && !flush;
     }
 
     public bool Seek(long position)
     {
-        if (!(_buffer?.Seek(position, _mixer) ??
-              BassMix.BASS_Mixer_ChannelSetPosition(source, position, BASSMode.BASS_POS_BYTE | BASSMode.BASS_POS_MIXER_RESET)))
-            return false;
+        if (!(_buffer?.Seek(position, _mixer) ?? BassQueueMixer.Seek(_mixer, _source, position))) return false;
         if (_wasapiNeedsFlush)
         {
             // A stopped WASAPI session cannot flush a buffer retained by Pause.
@@ -181,10 +186,78 @@ internal sealed class BassWindowsOutput(AudioOutputBackend backend, int source) 
         return _buffer?.MediaPosition(output) ?? output;
     }
 
+    public bool IsQueued(int source) => source != 0 && source == _queuedSource;
+
+    // Only inspect this after pausing the device, so the queue cannot advance underneath us.
+    public int? MixedSuccessor => _queuedSource != 0 && !BassQueueMixer.IsWaiting(QueuedInput)
+        ? _queuedSource : null;
+
+    public bool Queue(int source, int decodeDevice, float volume)
+    {
+        if (_queuedSource != 0 || source == _source || _endedAt is not null) return false;
+        BassPcmBuffer? buffer = null;
+        try
+        {
+            if (_buffer is not null)
+            {
+                if (!BassApi.BASS_SetDevice(decodeDevice)) throw AudioEngine.BassFailure("select the decoding device");
+                var info = BassApi.BASS_ChannelGetInfo(source) ?? throw AudioEngine.BassFailure("read the next format");
+                buffer = new BassPcmBuffer(source, info.freq, info.chans);
+                buffer.Start();
+                if (_pausedPosition is not null) buffer.Pause();
+            }
+            var input = buffer?.Channel ?? source;
+            if (!BassApi.BASS_ChannelSetAttribute(input, BASSAttribute.BASS_ATTRIB_VOL, volume))
+                throw AudioEngine.BassFailure("set the next volume");
+            if (_pausedPosition is null && BassApi.BASS_ChannelIsActive(_mixer) == BASSActive.BASS_ACTIVE_STOPPED)
+                return false;
+            if (!BassQueueMixer.Add(_mixer, input)) throw AudioEngine.BassFailure("queue the next track");
+            _queuedSource = source;
+            _queuedBuffer = buffer;
+            buffer = null;
+            return true;
+        }
+        finally { buffer?.Dispose(); }
+    }
+
+    public bool TryPromote(int source)
+    {
+        if (!IsQueued(source) || _pausedPosition is not null) return false;
+        UpdateWasapiLatency();
+        // The decoder can be several hundred ms ahead. Wait for the latency-adjusted
+        // playback cursor, even if the mixer is already consuming the new input.
+        if (!BassQueueMixer.HasReachedOutput(QueuedInput)) return false;
+        var previous = _buffer;
+        _source = source;
+        _buffer = _queuedBuffer;
+        _queuedSource = 0;
+        _queuedBuffer = null;
+        _endedAt = null;
+        previous?.Dispose();
+        return true;
+    }
+
+    // Once the next input has been mixed, removing it cannot recall buffered samples.
+    // The caller must then flush the device and restore the current audible position.
+    public bool TryUnqueue()
+    {
+        if (_queuedSource == 0) return true;
+        if (!BassQueueMixer.TryRemove(_mixer, QueuedInput)) return false;
+        _queuedSource = 0;
+        _queuedBuffer?.Dispose();
+        _queuedBuffer = null;
+        return true;
+    }
+
     public void ReportBufferHealth(ILogger logger) => _buffer?.Report(logger);
 
     public void SetVolume(float volume)
     {
+        // Keep the decoder volume too. Opening another backend after promotion reads it back.
+        if (_queuedSource != 0 && !BassApi.BASS_ChannelSetAttribute(_queuedSource, BASSAttribute.BASS_ATTRIB_VOL, volume))
+            throw AudioEngine.BassFailure("set the queued volume");
+        if (_queuedBuffer is not null && !BassApi.BASS_ChannelSetAttribute(_queuedBuffer.Channel, BASSAttribute.BASS_ATTRIB_VOL, volume))
+            throw AudioEngine.BassFailure("set the queued buffer volume");
         if (_buffer is not null && !BassApi.BASS_ChannelSetAttribute(_buffer.Channel, BASSAttribute.BASS_ATTRIB_VOL, volume))
             throw AudioEngine.BassFailure("set the buffered output volume");
     }
@@ -213,19 +286,21 @@ internal sealed class BassWindowsOutput(AudioOutputBackend backend, int source) 
         }
         if (_mixer != 0) BassApi.BASS_StreamFree(_mixer);
         _buffer?.Dispose();
+        _queuedBuffer?.Dispose();
         if (backend == AudioOutputBackend.Default && _device is { } bassDevice && BassApi.BASS_SetDevice(bassDevice))
             BassApi.BASS_Free();
     }
 
     private void OpenDefault(int device, int? rate)
     {
-        if (!BassApi.BASS_Init(device, 44100, BASSInit.BASS_DEVICE_CPSPEAKERS, IntPtr.Zero))
+        var flags = OperatingSystem.IsWindows() ? BASSInit.BASS_DEVICE_CPSPEAKERS : BASSInit.BASS_DEVICE_DEFAULT;
+        if (!BassApi.BASS_Init(device, 44100, flags, IntPtr.Zero))
             throw Failure("open the output device");
         _device = BassApi.BASS_GetDevice();
         var info = BassApi.BASS_GetInfo() ?? throw Failure("read the output format");
         // Windows controls the hardware rate in BASS's built-in output. An explicit
         // rate here is the mixer rate, which Windows can resample to the device format.
-        CreateMixer(rate ?? info.freq, Math.Max(1, info.speakers));
+        CreateMixer(rate ?? info.freq, info.speakers > 0 ? info.speakers : 2);
     }
 
     private void OpenWasapi(int device, BASS_CHANNELINFO sourceInfo, AudioOutputConfiguration configuration)
@@ -294,12 +369,11 @@ internal sealed class BassWindowsOutput(AudioOutputBackend backend, int source) 
 
     private void CreateMixer(int rate, int channels)
     {
-        var flags = BASSFlag.BASS_SAMPLE_FLOAT | BASSFlag.BASS_MIXER_END;
+        var flags = BassQueueMixer.Flags;
         if (backend != AudioOutputBackend.Default)
             flags |= BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_MIXER_POSEX;
         _mixer = BassMix.BASS_Mixer_StreamCreate(rate, channels, flags);
-        if (_mixer == 0 || !BassMix.BASS_Mixer_StreamAddChannel(_mixer, MixerInput,
-                BASSFlag.BASS_MIXER_BUFFER | BASSFlag.BASS_MIXER_DOWNMIX | BASSFlag.BASS_MIXER_LIMIT))
+        if (_mixer == 0 || !BassQueueMixer.Add(_mixer, MixerInput))
             throw AudioEngine.BassFailure("configure the output mixer");
         _rate = rate;
         _channels = channels;

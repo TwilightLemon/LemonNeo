@@ -54,8 +54,6 @@ public sealed class FolderImportService(
 
         if (extensions.Count == 0)
             throw new InvalidOperationException("No audio formats are available to scan this folder.");
-        var tracks = new List<Track>();
-        var skipped = new List<string>();
         var enumerationOptions = new EnumerationOptions
         {
             RecurseSubdirectories = recursive,
@@ -65,11 +63,29 @@ public sealed class FolderImportService(
         };
 
         await Task.Yield();
-        foreach (var path in Directory.EnumerateFiles(directory, "*", enumerationOptions)
-                     .Order(StringComparer.OrdinalIgnoreCase))
+        var paths = Directory.EnumerateFiles(directory, "*", enumerationOptions)
+            .Where(IsSupportedFile).Order(StringComparer.OrdinalIgnoreCase);
+        var (tracks, skipped) = ScanFiles(paths, cancellationToken);
+        var suggestedName = new DirectoryInfo(directory).Name;
+        if (string.IsNullOrWhiteSpace(suggestedName)) suggestedName = "Local Music";
+        return new FolderScanResult(directory, suggestedName, tracks, skipped) { Recursive = recursive };
+    }
+
+    public bool IsSupportedFile(string path) => extensions.Contains(Path.GetExtension(path));
+
+    public (IReadOnlyList<Track> Tracks, IReadOnlyList<string> SkippedFiles) ScanFiles(
+        IEnumerable<string> paths, CancellationToken cancellationToken = default)
+    {
+        var tracks = new List<Track>();
+        var skipped = new List<string>();
+        foreach (var path in paths)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!extensions.Contains(Path.GetExtension(path))) continue;
+            if (!IsSupportedFile(path))
+            {
+                skipped.Add(path);
+                continue;
+            }
 
             try
             {
@@ -83,9 +99,7 @@ public sealed class FolderImportService(
             }
         }
 
-        var suggestedName = new DirectoryInfo(directory).Name;
-        if (string.IsNullOrWhiteSpace(suggestedName)) suggestedName = "Local Music";
-        return new FolderScanResult(directory, suggestedName, tracks, skipped) { Recursive = recursive };
+        return (tracks, skipped);
     }
 
     public FolderImportResult ImportScan(FolderScanResult scan, string? playlistName = null)
@@ -93,7 +107,7 @@ public sealed class FolderImportService(
         var playlist = playlists.Create(
             string.IsNullOrWhiteSpace(playlistName) ? scan.SuggestedPlaylistName : playlistName,
             $"Imported from {scan.DirectoryPath}");
-        foreach (var track in scan.Tracks) playlists.Add(playlist.Id, track);
+        playlists.AddRange(playlist.Id, scan.Tracks);
         return new FolderImportResult(playlist, scan.Tracks.Count, scan.SkippedFiles);
     }
 
@@ -109,7 +123,7 @@ public sealed class FolderImportService(
         var fallback = new Track
         {
             Id = new MusicItemId("local", id),
-            Title = title,
+            Title = string.IsNullOrWhiteSpace(title) ? Path.GetFileName(fullPath) : title,
             Artists = string.IsNullOrWhiteSpace(artist) ? [] : [new ArtistRef { Name = artist }],
             ExternalIds = [new ExternalMusicId(MusicIdNamespaces.File, fullPath, "path")]
         };

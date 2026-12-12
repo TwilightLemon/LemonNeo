@@ -1,4 +1,6 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -11,6 +13,7 @@ namespace LemonNeo.Desktop.Views.Library;
 
 public partial class LibraryView : UserControl
 {
+    private readonly ListReorderBehavior _reorder;
     private readonly DispatcherTimer _syncTimeTimer = new() { Interval = TimeSpan.FromSeconds(30) };
 
     public LibraryView()
@@ -27,7 +30,7 @@ public partial class LibraryView : UserControl
         // Composite the faded list before the floating button samples its backdrop.
         PageBottomFade.Attach(TrackList);
         CollapsibleListHeader.Attach(LibraryHeader, CompactTitle, LibraryTools, LibraryEmptyState, TrackList);
-        _ = new ListReorderBehavior(TrackList, () => DataContext is LibraryViewModel { CanReorderTracks: true },
+        _reorder = new ListReorderBehavior(TrackList, () => DataContext is LibraryViewModel { CanReorderTracks: true },
             (source, target, after) => DataContext is LibraryViewModel vm && source is TrackRow row &&
                                        target is TrackRow destination
                 ? vm.ReorderTracksAsync(row, destination, after)
@@ -35,6 +38,22 @@ public partial class LibraryView : UserControl
         TrackListInteraction.Attach(TrackList, row =>
             DataContext is LibraryViewModel vm && vm.CanRemoveTrack(row) ? () => vm.RemoveTrackAsync(row) : null);
     }
+
+    internal (Guid? ItemId, bool After) PreviewFileDrop(DragEventArgs args, Control playbackBar)
+    {
+        var position = args.GetPosition(TrackList);
+        var top = LibraryTools.TranslatePoint(new Point(0, LibraryTools.Bounds.Height), TrackList)?.Y ?? 0;
+        var bottom = playbackBar.TranslatePoint(default, TrackList)?.Y ?? TrackList.Bounds.Height;
+        if (position.Y < top)
+        {
+            EndFileDrop();
+            return default;
+        }
+        var (item, after) = _reorder.PreviewDrop(position, bottom);
+        return item is TrackRow row ? (row.PlaylistItemId, after) : default;
+    }
+
+    internal void EndFileDrop() => _reorder.EndPreview();
 
     private void OnLocatePlaying(object? sender, RoutedEventArgs args)
     {

@@ -37,6 +37,11 @@ public sealed partial class AudioEngine
         internal BassDownloadForwarder? Forwarder { get; }
         private bool Active => _disposed == 0 && _owner._stream == _stream && !_owner._disposed;
         public int FftBinCount => FftBinCountValue;
+        public bool IsQueued
+        {
+            get { lock (_owner._gate) return _disposed == 0 && _owner._output?.IsQueued(_stream) == true; }
+        }
+
         public PlayerState State
         {
             get { lock (_owner._gate) return Active ? _owner.State : PlayerState.Stopped; }
@@ -61,10 +66,9 @@ public sealed partial class AudioEngine
             lock (_owner._gate)
             {
                 if (!Active) return;
-                if ((_owner._windowsOutput is not null || _owner._pendingPause is null) &&
-                    !BassApi.BASS_ChannelSetAttribute(_stream, BASSAttribute.BASS_ATTRIB_VOL, (float)volume))
+                if (!BassApi.BASS_ChannelSetAttribute(_stream, BASSAttribute.BASS_ATTRIB_VOL, (float)volume))
                     throw BassFailure("set the stream volume");
-                _owner._windowsOutput?.SetVolume((float)volume);
+                _owner._output?.SetVolume((float)volume);
                 _owner._volume = (float)volume;
             }
         }
@@ -192,25 +196,64 @@ public sealed partial class AudioEngine
                     throw BassFailure("set the stream volume");
                 if (_owner._stream == _stream)
                 {
-                    _owner._windowsOutput?.SetVolume((float)volume);
+                    _owner._output?.SetVolume((float)volume);
                     _owner._volume = (float)volume;
                     if (_owner.State == PlayerState.Paused && !startPaused) _owner.ResumeOutput(fadeIn);
                     return;
                 }
 
                 _owner.StopOutput();
-                if (BassWindowsOutput.IsSupported)
-                    _owner._windowsOutput = BassWindowsOutput.Start(_stream, _owner._device,
-                        _owner.OutputConfiguration, !startPaused, fadeIn);
-                else if (!startPaused)
-                {
-                    if (fadeIn) BassPlaybackFade.In(_stream, (float)volume);
-                    if (!BassApi.BASS_ChannelPlay(_stream, false)) throw BassFailure("start playback");
-                }
+                _owner._output = BassOutput.Start(_stream, _owner._device,
+                    _owner.OutputConfiguration, !startPaused, fadeIn);
                 _owner._stream = _stream;
                 _owner._volume = (float)volume;
                 _owner.State = startPaused ? PlayerState.Paused : PlayerState.Playing;
                 _owner._logger.LogInformation("Now playing {Title}.", _track.Title);
+            }
+        }
+
+        /// <summary>The decoder stays owned by the caller until the audible handoff.</summary>
+        public bool QueueNext(PlaybackStream next)
+        {
+            lock (_owner._gate)
+            {
+                if (!Active || next._owner != _owner || next._disposed != 0 || next == this) return false;
+                if (!BassApi.BASS_ChannelSetAttribute(next._stream, BASSAttribute.BASS_ATTRIB_VOL, _owner._volume))
+                    throw BassFailure("set the next stream volume");
+                return _owner._output!.Queue(next._stream, _owner._device, _owner._volume);
+            }
+        }
+
+        /// <summary>Commit the logical switch only when the output has reached the next source.</summary>
+        public bool TryAdvanceTo(PlaybackStream next)
+        {
+            lock (_owner._gate)
+            {
+                if (!Active || next._owner != _owner || next._disposed != 0 || _owner.State != PlayerState.Playing ||
+                    !_owner._output!.TryPromote(next._stream)) return false;
+                _owner._stream = next._stream;
+                _owner._fftTimestamp = 0;
+                _owner._logger.LogInformation("Gapless playback advanced to {Title}.", next._track.Title);
+                return true;
+            }
+        }
+
+        /// <summary>Detach an upcoming input, optionally rewinding prefetched PCM for manual playback.</summary>
+        public bool Unqueue(bool keepCurrent, bool reuse)
+        {
+            lock (_owner._gate)
+            {
+                if (_disposed != 0 || _owner._output is not { } output || !output.IsQueued(_stream)) return false;
+                if (!output.TryUnqueue())
+                {
+                    if (keepCurrent) _owner.ReopenOutput(_owner.OutputConfiguration, _owner.OutputConfiguration);
+                    else _owner.StopOutput();
+                }
+                if (!reuse) return false;
+                if (BassApi.BASS_ChannelGetPosition(_stream) == 0) return true;
+                if (!BassApi.BASS_ChannelSetPosition(_stream, 0L)) return false;
+                ResetMixer();
+                return true;
             }
         }
 

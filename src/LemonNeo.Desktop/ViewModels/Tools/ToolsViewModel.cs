@@ -44,7 +44,11 @@ public sealed partial class ToolsViewModel : PageViewModel
         Synchronization.PropertyChanged += OnSynchronizationChanged;
         LibraryOverview.Refresh();
         _playbackSettings = _host.Settings.ForPackage(PackageNames.Application);
-        _playbackSubscription = _playbackSettings.Subscribe<PlaybackPreferences>(_ => OnPropertyChanged(nameof(FadePlayback)));
+        _playbackSubscription = _playbackSettings.Subscribe<PlaybackPreferences>(_ =>
+        {
+            OnPropertyChanged(nameof(FadePlayback));
+            OnPropertyChanged(nameof(GaplessPlayback));
+        });
         RefreshPluginInformation();
     }
 
@@ -85,6 +89,16 @@ public sealed partial class ToolsViewModel : PageViewModel
     public bool HasPlayableNamespaces => PlayableNamespaces.Count > 0;
     public bool HasProviderGroups => ProviderGroups.Count > 0;
     public bool HasPluginFailures => PluginFailures.Count > 0;
+
+    public bool GaplessPlayback
+    {
+        get => _playbackSettings.Get<PlaybackPreferences>().GaplessPlayback;
+        set
+        {
+            if (!_closing && value != GaplessPlayback)
+                _host.Get<PlaybackSessionService>().SetGaplessPlayback(value);
+        }
+    }
 
     public bool FadePlayback
     {

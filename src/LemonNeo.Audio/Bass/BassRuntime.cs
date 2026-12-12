@@ -6,7 +6,7 @@ namespace LemonNeo.Audio;
 
 internal static class BassRuntime
 {
-    // Both Bass.Net and BassWindowsOutput declare native imports.
+    // Both Bass.Net and BassOutput declare native imports.
     static BassRuntime()
     {
         NativeLibrary.SetDllImportResolver(typeof(BassApi).Assembly, Resolve);

@@ -24,15 +24,123 @@ public sealed class BassPcmBufferTests : IDisposable
 
     private static int Mixer(BassPcmBuffer buffer)
     {
-        var mixer = BassMix.BASS_Mixer_StreamCreate(Rate, 2, Decode | BASSFlag.BASS_MIXER_POSEX | BASSFlag.BASS_MIXER_END);
-        // Compare samples before the normal mixer fade-in.
-        Assert.True(BassMix.BASS_Mixer_StreamAddChannel(mixer, buffer.Channel,
-            BASSFlag.BASS_MIXER_NORAMPIN | BASSFlag.BASS_MIXER_BUFFER |
-            BASSFlag.BASS_MIXER_DOWNMIX | BASSFlag.BASS_MIXER_LIMIT));
+        var mixer = BassMix.BASS_Mixer_StreamCreate(Rate, 2, Decode | BASSFlag.BASS_MIXER_POSEX | BassQueueMixer.Flags);
+        Assert.True(BassQueueMixer.Add(mixer, buffer.Channel));
         return mixer;
     }
 
-    [WindowsFact]
+    [BassFact]
+    public void NativeQueueFillsAcrossBoundaryWithoutRampsAndTracksAudiblePosition()
+    {
+        var mixer = BassMix.BASS_Mixer_StreamCreate(Rate, 2,
+            BassQueueMixer.Flags | BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_MIXER_POSEX);
+        Assert.NotEqual(0, mixer);
+        Assert.True(BassApi.BASS_ChannelSetAttribute(mixer, BASSAttribute.BASS_ATTRIB_MIXER_LATENCY, .01f));
+        var random = new Random(242);
+        var expected = Enumerable.Range(0, 3400).Select(_ => random.NextSingle() - .5f).ToArray();
+        int Add(float[] samples)
+        {
+            var input = BassApi.BASS_StreamCreate(Rate, 2, Decode, BASSStreamProc.STREAMPROC_PUSH);
+            Assert.True(BassApi.BASS_StreamPutData(input, samples,
+                samples.Length * sizeof(float) | (int)BASSStreamProc.BASS_STREAMPROC_END) > 0);
+            Assert.True(BassQueueMixer.Add(mixer, input));
+            return input;
+        }
+
+        var first = Add(expected[..1400]);
+        var removed = Add(expected);
+        Assert.True(BassQueueMixer.TryRemove(mixer, removed));
+        var next = Add(expected[1400..]);
+        var result = new List<float>();
+        var block = new float[1024];
+        for (var i = 0; i < 4; i++)
+        {
+            var bytes = BassApi.BASS_ChannelGetData(mixer, block, block.Length * sizeof(float));
+            Assert.Equal(i == 3 ? 328 * sizeof(float) : 4096, bytes);
+            result.AddRange(block[..(bytes / sizeof(float))]);
+            Assert.Equal(i >= 2, BassQueueMixer.HasReachedOutput(next));
+            // Already mixed but not yet audible. A queue edit now requires a flush.
+            if (i == 1) Assert.False(BassQueueMixer.TryRemove(mixer, next));
+        }
+        Assert.Equal(expected, result.ToArray());
+        Assert.Equal(-1, BassApi.BASS_ChannelGetData(mixer, block, 4096));
+        foreach (var handle in new[] { mixer, first, removed, next }) BassApi.BASS_StreamFree(handle);
+    }
+
+    [BassFact]
+    public void SeekingCurrentInputPreservesTheEntirePrefetchedSuccessor()
+    {
+        var mixer = BassMix.BASS_Mixer_StreamCreate(Rate, 2, Decode | BASSFlag.BASS_MIXER_POSEX | BassQueueMixer.Flags);
+        var current = BassApi.BASS_StreamCreate(Rate, 2, Decode, BASSStreamProc.STREAMPROC_PUSH);
+        var next = BassApi.BASS_StreamCreate(Rate, 2, Decode, BASSStreamProc.STREAMPROC_PUSH);
+        var block = new float[Block / sizeof(float)];
+        var random = new Random(57);
+        var head = Enumerable.Range(0, block.Length * 2).Select(_ => random.NextSingle() - .5f).ToArray();
+        Assert.True(BassApi.BASS_StreamPutData(next, head,
+            head.Length * sizeof(float) | (int)BASSStreamProc.BASS_STREAMPROC_END) > 0);
+        using var prefetched = new BassPcmBuffer(next, Rate, 2);
+        prefetched.Start();
+        prefetched.Pause();
+        Assert.True(BassQueueMixer.Add(mixer, current));
+        Assert.True(BassQueueMixer.Add(mixer, prefetched.Channel));
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.True(BassApi.BASS_StreamPutData(current, block, Block) >= Block);
+            Assert.Equal(Block, BassApi.BASS_ChannelGetData(mixer, block, Block));
+            Assert.True(BassQueueMixer.IsWaiting(prefetched.Channel));
+            Assert.True(BassQueueMixer.Seek(mixer, current, 0));
+            Assert.True(BassQueueMixer.IsWaiting(prefetched.Channel));
+        }
+
+        // A very short tail and the next track's first samples belong to the same read.
+        float[] tail = [.25f, .25f];
+        Assert.True(BassApi.BASS_StreamPutData(current, tail,
+            tail.Length * sizeof(float) | (int)BASSStreamProc.BASS_STREAMPROC_END) > 0);
+        var output = new float[tail.Length + head.Length];
+        Assert.Equal(output.Length * sizeof(float), BassApi.BASS_ChannelGetData(mixer, output, output.Length * sizeof(float)));
+        Assert.Equal(tail, output[..tail.Length]);
+        Assert.Equal(head, output[tail.Length..]);
+        Assert.False(BassQueueMixer.IsWaiting(prefetched.Channel));
+        BassApi.BASS_StreamFree(mixer);
+        BassApi.BASS_StreamFree(current);
+        BassApi.BASS_StreamFree(next);
+    }
+
+    [BassFact]
+    public void NativeQueueNeverSkipsStarvedPcmAndConvertsNextRate()
+    {
+        var mixer = BassMix.BASS_Mixer_StreamCreate(Rate, 2,
+            BassQueueMixer.Flags | BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_MIXER_POSEX);
+        var first = BassApi.BASS_StreamCreate(Rate, 2, Decode, BASSStreamProc.STREAMPROC_PUSH);
+        var second = BassApi.BASS_StreamCreate(44100, 2, Decode, BASSStreamProc.STREAMPROC_PUSH);
+        var head = new float[2 * 4410];
+        Array.Fill(head, -.5f);
+        Assert.True(BassApi.BASS_StreamPutData(second, head,
+            head.Length * sizeof(float) | (int)BASSStreamProc.BASS_STREAMPROC_END) > 0);
+        using var a = new BassPcmBuffer(first, Rate, 2);
+        using var b = new BassPcmBuffer(second, 44100, 2);
+        b.Start();
+        Assert.True(BassQueueMixer.Add(mixer, a.Channel));
+        Assert.True(BassQueueMixer.Add(mixer, b.Channel));
+        var block = new float[Block / sizeof(float)];
+        Assert.Equal(0, BassApi.BASS_ChannelGetData(mixer, block, Block));
+        Assert.False(BassQueueMixer.HasReachedOutput(b.Channel));
+        var tail = new float[block.Length / 2];
+        Array.Fill(tail, .25f);
+        Assert.True(BassApi.BASS_StreamPutData(first, tail,
+            tail.Length * sizeof(float) | (int)BASSStreamProc.BASS_STREAMPROC_END) > 0);
+        a.Start();
+        a.Pause();
+        Assert.Equal(Block, BassApi.BASS_ChannelGetData(mixer, block, Block));
+        Assert.Equal(tail, block[..tail.Length]);
+        Assert.Equal(-.5f, block[^1], 3);
+        Assert.True(BassQueueMixer.HasReachedOutput(b.Channel));
+        BassApi.BASS_StreamFree(mixer);
+        BassApi.BASS_StreamFree(first);
+        BassApi.BASS_StreamFree(second);
+    }
+
+    [BassFact]
     public void OutputFadesAreContinuousAndDoNotOverwriteSourceVolume()
     {
         var input = BassApi.BASS_StreamCreate(Rate, 2, Decode, BASSStreamProc.STREAMPROC_PUSH);
@@ -71,7 +179,7 @@ public sealed class BassPcmBufferTests : IDisposable
         BassApi.BASS_StreamFree(input);
     }
 
-    [WindowsFact]
+    [BassFact]
     public void PauseRetainsTheQueueAndShortFinalBlockDrainsExactlyOnce()
     {
         var source = BassApi.BASS_StreamCreate(Rate, 2, Decode, BASSStreamProc.STREAMPROC_PUSH);
@@ -100,7 +208,7 @@ public sealed class BassPcmBufferTests : IDisposable
         BassApi.BASS_StreamFree(mixer);
     }
 
-    [WindowsFact]
+    [BassFact]
     public void TemporaryStarvationDoesNotEndTheStream()
     {
         var source = BassApi.BASS_StreamCreate(Rate, 2, Decode, BASSStreamProc.STREAMPROC_PUSH);
@@ -118,7 +226,7 @@ public sealed class BassPcmBufferTests : IDisposable
         BassApi.BASS_StreamFree(mixer);
     }
 
-    [WindowsFact]
+    [BassFact]
     public void VolumeAppliesOnceAtConsumptionEvenToAlreadyQueuedAudio()
     {
         var source = BassApi.BASS_StreamCreate(Rate, 2, Decode, BASSStreamProc.STREAMPROC_PUSH);
@@ -139,7 +247,7 @@ public sealed class BassPcmBufferTests : IDisposable
         BassApi.BASS_StreamFree(mixer);
     }
 
-    [WindowsFact]
+    [BassFact]
     public void AudiblePositionTracksTempoAndSeekingFlushesEvenAfterEnd()
     {
         var path = Path.GetTempFileName();

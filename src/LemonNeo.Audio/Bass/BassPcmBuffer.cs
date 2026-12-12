@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Un4seen.Bass;
-using Un4seen.Bass.AddOn.Mix;
 using BassApi = Un4seen.Bass.Bass;
 
 namespace LemonNeo.Audio;
@@ -74,8 +73,7 @@ internal sealed class BassPcmBuffer : IDisposable
         // The device and producer are stopped. Preserve the native seek error
         // for the caller's HTTP buffering/retry logic.
         if (!BassApi.BASS_ChannelSetPosition(_source, position, BASSMode.BASS_POS_BYTE)) return false;
-        if (!BassMix.BASS_Mixer_ChannelSetPosition(Channel, 0L, BASSMode.BASS_POS_BYTE | BASSMode.BASS_POS_MIXER_RESET)
-            || !BassApi.BASS_ChannelSetPosition(mixer, 0L, BASSMode.BASS_POS_BYTE))
+        if (!BassQueueMixer.Seek(mixer, Channel, 0))
             throw AudioEngine.BassFailure("flush queued PCM after seeking");
         _positions[0] = (0, position);
         _last = 0;

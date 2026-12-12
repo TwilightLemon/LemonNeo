@@ -15,11 +15,11 @@ public sealed partial class AudioEngine(ILogger<AudioEngine> logger, IWebProxy n
     public bool IsAvailable { get; private set; }
     public string? InitializationError { get; private set; }
     public AudioOutputConfiguration OutputConfiguration { get; private set; } = new();
-    public IReadOnlyList<AudioOutputBackend> OutputBackends { get; } = BassWindowsOutput.IsSupported
+    public IReadOnlyList<AudioOutputBackend> OutputBackends { get; } = BassOutput.SupportsDeviceSelection
         ? Array.AsReadOnly(Enum.GetValues<AudioOutputBackend>()) : [];
 
     public IReadOnlyList<AudioOutputDevice> GetOutputDevices(AudioOutputBackend backend) =>
-        IsAvailable && OutputBackends.Contains(backend) ? BassWindowsOutput.GetDevices(backend) : [];
+        IsAvailable && OutputBackends.Contains(backend) ? BassOutput.GetDevices(backend) : [];
 
     private const int FftBinCountValue = 2048;
     private const int InvalidStream = 0;
@@ -34,7 +34,7 @@ public sealed partial class AudioEngine(ILogger<AudioEngine> logger, IWebProxy n
     private readonly List<Task<PlaybackStream>> _preparations = [];
     private int _flacPlugin;
     private int _stream;
-    private BassWindowsOutput? _windowsOutput;
+    private BassOutput? _output;
     private float _volume = 1;
     private Task? _pendingPause;
     private int _fadeRevision;
@@ -45,7 +45,8 @@ public sealed partial class AudioEngine(ILogger<AudioEngine> logger, IWebProxy n
         {
             ThrowIfDisposed();
             if (IsAvailable) return;
-            OutputConfiguration = AudioOutputConfiguration.Normalize(configuration);
+            OutputConfiguration = BassOutput.SupportsDeviceSelection
+                ? AudioOutputConfiguration.Normalize(configuration) : new();
             try
             {
                 InitializeNative();
@@ -64,14 +65,9 @@ public sealed partial class AudioEngine(ILogger<AudioEngine> logger, IWebProxy n
     {
         BassRuntime.EnsureLoaded();
         BassNet.Registration("lemon.app@qq.com", "2X52325160022");
-        // Windows prepares decoding streams without opening hardware. Only an
-        // activated stream opens the configured device, including in exclusive mode.
-        var decodeOnly = BassWindowsOutput.IsSupported;
-        var initFlags = !decodeOnly && OperatingSystem.IsWindows()
-            ? BASSInit.BASS_DEVICE_CPSPEAKERS
-            : BASSInit.BASS_DEVICE_DEFAULT;
-        if (!BassApi.BASS_Init(decodeOnly ? 0 : -1, 44100, initFlags, IntPtr.Zero))
-            throw BassFailure(decodeOnly ? "initialize audio decoding" : "initialize the default audio device");
+        // Every platform opens decode-only sources. The output session owns the real device.
+        if (!BassApi.BASS_Init(0, 44100, BASSInit.BASS_DEVICE_DEFAULT, IntPtr.Zero))
+            throw BassFailure("initialize audio decoding");
         _device = BassApi.BASS_GetDevice();
 
         try
@@ -122,12 +118,10 @@ public sealed partial class AudioEngine(ILogger<AudioEngine> logger, IWebProxy n
 
     private PlayerTimeline ReadTimeline(TimeSpan? fallbackDuration)
     {
-        _windowsOutput?.ReportBufferHealth(_logger);
-        var position = ChannelTime(_windowsOutput?.GetPosition() ?? BassApi.BASS_ChannelGetPosition(_stream))
-                       ?? TimeSpan.Zero;
+        _output!.ReportBufferHealth(_logger);
+        var position = ChannelTime(_output.GetPosition()) ?? TimeSpan.Zero;
         var duration = ChannelTime(BassApi.BASS_ChannelGetLength(_stream)) ?? fallbackDuration;
-        var hasEnded = State == PlayerState.Playing && (_windowsOutput?.HasEnded() ??
-            BassApi.BASS_ChannelIsActive(_stream) == BASSActive.BASS_ACTIVE_STOPPED);
+        var hasEnded = State == PlayerState.Playing && _output.HasEnded();
         return new PlayerTimeline(position, duration, hasEnded);
     }
 
@@ -138,7 +132,7 @@ public sealed partial class AudioEngine(ILogger<AudioEngine> logger, IWebProxy n
         if (_fftTimestamp == 0 || Stopwatch.GetElapsedTime(_fftTimestamp).TotalMilliseconds >= 12)
         {
             const int flags = (int)(BASSData.BASS_DATA_FFT4096 | BASSData.BASS_DATA_FFT_REMOVEDC);
-            var read = _windowsOutput?.ReadFft(_fftData, flags) ?? BassApi.BASS_ChannelGetData(_stream, _fftData, flags);
+            var read = _output!.ReadFft(_fftData, flags);
             if (read <= 0) return false;
             _fftTimestamp = Stopwatch.GetTimestamp();
         }
@@ -165,6 +159,19 @@ public sealed partial class AudioEngine(ILogger<AudioEngine> logger, IWebProxy n
 
             resumeAfterSeeking = State == PlayerState.Playing;
             if (resumeAfterSeeking || _pendingPause is not null) PauseOutput(flush: true);
+
+            // Leave an untouched successor and its prefetched PCM in the queue. If the
+            // device already buffered its first frames, flush and rewind it before
+            // restarting. A failed rewind leaves it detached for the session to replace.
+            if (_output!.MixedSuccessor is { } handle)
+            {
+                var next = _streams[handle];
+                if (next.Unqueue(keepCurrent: true, reuse: true))
+                {
+                    try { expected.QueueNext(next); }
+                    catch (Exception error) { _logger.LogWarning(error, "Could not requeue audio during seek."); }
+                }
+            }
         }
 
         var wait = Stopwatch.StartNew();
@@ -179,7 +186,7 @@ public sealed partial class AudioEngine(ILogger<AudioEngine> logger, IWebProxy n
                     throw new InvalidOperationException(
                         "The audio stream changed while restoring the playback position.");
 
-                if (_windowsOutput?.Seek(bytes) ?? BassApi.BASS_ChannelSetPosition(stream, bytes, BASSMode.BASS_POS_BYTE))
+                if (_output!.Seek(bytes))
                 {
                     _streams[stream].ResetMixer();
                     if (resumeAfterSeeking && State == PlayerState.Paused) ResumeOutput();
@@ -252,8 +259,7 @@ public sealed partial class AudioEngine(ILogger<AudioEngine> logger, IWebProxy n
             token.ThrowIfCancellationRequested();
             var decodedSource = stream;
             forwarder?.SetStream(decodedSource);
-            var flags = BASSFlag.BASS_FX_FREESOURCE | BASSFlag.BASS_SAMPLE_FLOAT;
-            if (BassWindowsOutput.IsSupported) flags |= BASSFlag.BASS_STREAM_DECODE;
+            const BASSFlag flags = BASSFlag.BASS_FX_FREESOURCE | StreamFlags;
             var tempo = BassFx.BASS_FX_TempoCreate(decodedSource, flags);
             if (tempo == 0) throw BassFailure("create the tempo stream");
             stream = tempo; // Freeing this handle also releases the original download/decoder.
@@ -346,6 +352,7 @@ public sealed partial class AudioEngine(ILogger<AudioEngine> logger, IWebProxy n
         lock (_gate)
         {
             if (!_streams.TryGetValue(stream, out owned) || expected is not null && !ReferenceEquals(owned, expected)) return;
+            if (_output?.IsQueued(stream) == true && !_output.TryUnqueue()) StopOutput();
             _streams.Remove(stream);
             forwarder = owned.Forwarder;
             if (_stream == stream) StopOutput();
@@ -366,43 +373,48 @@ public sealed partial class AudioEngine(ILogger<AudioEngine> logger, IWebProxy n
             next = AudioOutputConfiguration.Normalize(next);
             var previous = OutputConfiguration;
             if (previous == next) return;
-            if (_windowsOutput is { } old)
+            ReopenOutput(next, previous);
+            OutputConfiguration = next;
+        }
+    }
+
+    private void ReopenOutput(AudioOutputConfiguration next, AudioOutputConfiguration previous)
+    {
+        if (_output is { } old)
+        {
+            var playing = State == PlayerState.Playing;
+            if (playing || _pendingPause is not null) old.Pause(flush: true);
+            _pendingPause = null;
+            var position = old.GetPosition();
+            old.Dispose();
+            _output = null;
+            _fftTimestamp = 0;
+            // Seekable streams resume at the audible position. Live streams continue at the decoding head.
+            void RestorePosition()
             {
-                var playing = State == PlayerState.Playing;
-                if (playing || _pendingPause is not null) old.Pause(flush: true);
-                _pendingPause = null;
-                var position = old.GetPosition();
-                old.Dispose();
-                _windowsOutput = null;
-                _fftTimestamp = 0;
-                // Seekable streams resume at the audible position. Live streams continue at the decoding head.
-                void RestorePosition()
-                {
-                    if (position >= 0 && BassApi.BASS_ChannelSetPosition(_stream, position))
-                        _streams[_stream].ResetMixer();
-                }
-                RestorePosition();
+                if (position >= 0 && BassApi.BASS_ChannelSetPosition(_stream, position))
+                    _streams[_stream].ResetMixer();
+            }
+            RestorePosition();
+            try
+            {
+                _output = BassOutput.Start(_stream, _device, next, playing);
+            }
+            catch (Exception failure)
+            {
                 try
                 {
-                    _windowsOutput = BassWindowsOutput.Start(_stream, _device, next, playing);
+                    // A failed device start may already have prefetched PCM.
+                    RestorePosition();
+                    _output = BassOutput.Start(_stream, _device, previous, playing);
                 }
-                catch (Exception failure)
+                catch (Exception restore)
                 {
-                    try
-                    {
-                        // A failed device start may already have prefetched PCM.
-                        RestorePosition();
-                        _windowsOutput = BassWindowsOutput.Start(_stream, _device, previous, playing);
-                    }
-                    catch (Exception restore)
-                    {
-                        StopOutput();
-                        throw new AggregateException("Could not switch or restore the audio output.", failure, restore);
-                    }
-                    throw;
+                    StopOutput();
+                    throw new AggregateException("Could not switch or restore the audio output.", failure, restore);
                 }
+                throw;
             }
-            OutputConfiguration = next;
         }
     }
 
@@ -410,7 +422,7 @@ public sealed partial class AudioEngine(ILogger<AudioEngine> logger, IWebProxy n
     {
         if (_pendingPause is not null) return _pendingPause;
         if (State != PlayerState.Playing) return Task.CompletedTask;
-        var delay = _volume == 0 ? 0 : _windowsOutput?.FadeOut() ?? BassPlaybackFade.Out(_stream);
+        var delay = _volume == 0 ? 0 : _output!.FadeOut();
         if (delay <= 0)
         {
             PauseOutput();
@@ -433,8 +445,7 @@ public sealed partial class AudioEngine(ILogger<AudioEngine> logger, IWebProxy n
             catch
             {
                 State = PlayerState.Playing;
-                if (_windowsOutput is { } output) output.SetFadeIn(false);
-                else BassPlaybackFade.Reset(_stream, _volume);
+                _output!.SetFadeIn(false);
                 throw;
             }
         }
@@ -443,8 +454,7 @@ public sealed partial class AudioEngine(ILogger<AudioEngine> logger, IWebProxy n
     private void PauseOutput(bool flush = false)
     {
         _pendingPause = null;
-        if (_windowsOutput is { } output) output.Pause(flush);
-        else if (!BassApi.BASS_ChannelPause(_stream)) throw BassFailure("pause playback");
+        _output!.Pause(flush);
         State = PlayerState.Paused;
     }
 
@@ -453,17 +463,8 @@ public sealed partial class AudioEngine(ILogger<AudioEngine> logger, IWebProxy n
         _fftTimestamp = 0;
         var reverse = _pendingPause is not null;
         _pendingPause = null;
-        if (_windowsOutput is { } output)
-        {
-            if (reverse) output.SetFadeIn(fadeIn, reverse: true);
-            else output.Play(fadeIn);
-        }
-        else
-        {
-            if (fadeIn) BassPlaybackFade.In(_stream, _volume, reverse);
-            else BassPlaybackFade.Reset(_stream, _volume);
-            if (!reverse && !BassApi.BASS_ChannelPlay(_stream, false)) throw BassFailure("resume playback");
-        }
+        if (reverse) _output!.SetFadeIn(fadeIn, reverse: true);
+        else _output!.Play(fadeIn);
         State = PlayerState.Playing;
     }
 
@@ -471,15 +472,8 @@ public sealed partial class AudioEngine(ILogger<AudioEngine> logger, IWebProxy n
     {
         _pendingPause = null;
         _fftTimestamp = 0;
-        if (_windowsOutput is { } output)
-        {
-            output.Dispose();
-            _windowsOutput = null;
-        }
-        else if (_stream != InvalidStream)
-        {
-            BassApi.BASS_ChannelStop(_stream);
-        }
+        _output?.Dispose();
+        _output = null;
         _stream = InvalidStream;
         State = PlayerState.Stopped;
     }

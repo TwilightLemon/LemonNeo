@@ -85,6 +85,8 @@ A track is not tied to one service: it carries its own identity plus the externa
 
 The playback details panel shows the source, decoder, quality, and cache state actually in use.
 
+**Gapless playback** is on by default. Lemon Neo preloads the next track, which can use data before the current track ends. You can turn it off in **Tools & information → Audio and output**.
+
 ### Cross-namespace metadata matching
 
 Metadata is not tied to whichever service a track came from:

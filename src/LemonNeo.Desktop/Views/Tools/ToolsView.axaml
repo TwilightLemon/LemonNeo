@@ -309,6 +309,16 @@
                                     <TextBlock Classes="section" Text="{Translate {x:Static i18n:LanguageManager+Keys.ProfileEffects}}" />
                                     <playbackViews:DecodeProfileView DataContext="{Binding Controls.EditorProfile}" />
                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                        <StackPanel Spacing="4" VerticalAlignment="Center">
+                                            <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.GaplessPlayback}}" />
+                                            <TextBlock Classes="muted" TextWrapping="Wrap"
+                                                       Text="{Translate {x:Static i18n:LanguageManager+Keys.GaplessDescription}}" />
+                                        </StackPanel>
+                                        <ToggleSwitch Grid.Column="1" VerticalAlignment="Center"
+                                                      AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.GaplessPlayback}}"
+                                                      IsChecked="{Binding GaplessPlayback, Mode=TwoWay}" />
+                                    </Grid>
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                                         <TextBlock VerticalAlignment="Center" Text="{Translate {x:Static i18n:LanguageManager+Keys.FadePlayback}}" />
                                         <ToggleSwitch Grid.Column="1" VerticalAlignment="Center"
                                                       AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.FadePlayback}}"

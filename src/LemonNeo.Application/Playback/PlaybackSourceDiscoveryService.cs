@@ -57,10 +57,10 @@ public sealed class PlaybackSourceDiscoveryService(
     // An explicit local file is the preferred recording; quality ranks the alternatives only.
     public async Task<PlaybackSourceDiscoveryResult> FindAsync(
         Track track, PlaybackRequest? request = null, CancellationToken cancellationToken = default,
-        bool expandMetadata = true)
+        bool expandMetadata = true, Task? allowNetwork = null)
     {
         request ??= new PlaybackRequest();
-        var search = new Search(this, request, cancellationToken);
+        var search = new Search(this, request, cancellationToken, allowNetwork);
         var known = GetIdentities(track).Where(identity => request.RequiredSourceId is null ||
                                                            MusicCacheIdentity.GetKey(identity.Id) ==
                                                            MusicCacheIdentity.GetKey(request.RequiredSourceId))
@@ -95,6 +95,7 @@ public sealed class PlaybackSourceDiscoveryService(
                 if (namespaces.Length > 0)
                 {
                     metadataExpanded = true;
+                    if (allowNetwork is not null) await allowNetwork.WaitAsync(cancellationToken);
                     var lookup = await metadataService.LookupAsync(track, namespaces, 2,
                         MinimumMetadataConfidence, cancellationToken: cancellationToken);
                     foreach (var error in lookup.SourceErrors) search.Errors[$"metadata/{error.Key}"] = error.Value;
@@ -168,7 +169,8 @@ public sealed class PlaybackSourceDiscoveryService(
     private sealed class Search(
         PlaybackSourceDiscoveryService owner,
         PlaybackRequest request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Task? allowNetwork = null)
     {
         private readonly Dictionary<(string Identity, string Provider, AudioQuality Quality), PlaybackSource?>
             _attempts = [];
@@ -257,6 +259,7 @@ public sealed class PlaybackSourceDiscoveryService(
             {
                 try
                 {
+                    if (allowNetwork is not null) await allowNetwork.WaitAsync(cancellationToken);
                     var qualityRequest = request.Quality == quality ? request : request with { Quality = quality };
                     source = await provider.PlaybackProvider.ResolvePlaybackAsync(
                         new MusicItemId(provider.ProviderId, identity.Id.Value), qualityRequest, cancellationToken);

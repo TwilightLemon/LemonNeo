@@ -25,6 +25,7 @@ public sealed record PlaybackPreferences(
     AudioQuality Quality = AudioQuality.Automatic)
 {
     public bool PreferCachedResources { get; init; }
+    public bool GaplessPlayback { get; init; } = true;
     public bool FadePlayback { get; init; } = true;
 }
 
