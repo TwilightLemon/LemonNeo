@@ -4,25 +4,19 @@ using Un4seen.Bass.AddOn.Mix;
 using Xunit;
 using BassApi = Un4seen.Bass.Bass;
 
-namespace LemonNeo.Plugin.Bass.Tests;
+namespace LemonNeo.Audio.Tests;
 
 // Exercise the native decoder and BASSmix without opening an audio device.
+[Collection("BASS")]
 public sealed class BassPcmBufferTests : IDisposable
 {
     private const BASSFlag Decode = BASSFlag.BASS_STREAM_DECODE | BASSFlag.BASS_SAMPLE_FLOAT;
     private const int Rate = 48000;
     private const int Block = Rate / 100 * 2 * sizeof(float);
 
-    private sealed class WindowsFactAttribute : FactAttribute
-    {
-        public WindowsFactAttribute()
-        {
-            if (!BassWindowsOutput.IsSupported) Skip = "Requires the Windows BASSmix binaries.";
-        }
-    }
-
     public BassPcmBufferTests()
     {
+        BassRuntime.EnsureLoaded();
         Assert.True(BassApi.BASS_Init(0, Rate, BASSInit.BASS_DEVICE_DEFAULT, IntPtr.Zero));
     }
 

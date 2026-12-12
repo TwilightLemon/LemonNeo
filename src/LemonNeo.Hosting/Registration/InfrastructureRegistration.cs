@@ -1,5 +1,4 @@
 using System.Net;
-using LemonNeo.Abstractions.Playback;
 using LemonNeo.Abstractions.Plugins;
 using LemonNeo.Abstractions.Providers;
 using LemonNeo.Abstractions.Settings;
@@ -32,8 +31,6 @@ internal static class InfrastructureRegistration
         services.AddSingleton<IProviderRegistry>(provider => provider.GetRequiredService<ProviderRegistry>());
         services.AddSingleton<IPlaybackSourceProviderRegistry>(provider =>
             provider.GetRequiredService<ProviderRegistry>());
-        services.AddSingleton<PlayerRegistry>();
-        services.AddSingleton<IPlayerRegistry>(provider => provider.GetRequiredService<PlayerRegistry>());
         services.AddSingleton<ILibraryRepository>(new JsonLibraryRepository(() => storage.LibraryDirectory));
         services.AddSingleton<PluginLoader>();
         services.AddSingleton<IPluginDiagnostics>(provider => provider.GetRequiredService<PluginLoader>());

@@ -1,7 +1,7 @@
 using LemonNeo.Core.Playback;
 using Un4seen.Bass;
 
-namespace LemonNeo.Plugin.Bass;
+namespace LemonNeo.Audio;
 
 internal static class BassAudioInfo
 {

@@ -2,7 +2,7 @@ using Un4seen.Bass;
 using Un4seen.Bass.AddOn.Mix;
 using BassApi = Un4seen.Bass.Bass;
 
-namespace LemonNeo.Plugin.Bass;
+namespace LemonNeo.Audio;
 
 internal static class BassPlaybackFade
 {

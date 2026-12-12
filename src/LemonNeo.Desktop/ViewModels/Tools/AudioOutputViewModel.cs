@@ -1,13 +1,14 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using LemonNeo.Abstractions.Playback;
+using LemonNeo.Audio;
+using LemonNeo.Application.Playback;
 using LemonNeo.Desktop.Services;
 
 namespace LemonNeo.Desktop.ViewModels.Tools;
 
 public sealed partial class AudioOutputViewModel : ObservableObject
 {
-    private readonly IAudioOutputConfigurable _provider;
+    private readonly PlaybackSessionService _session;
     private readonly LocalizationService _text;
     private readonly DesktopNotificationService _notifications;
 
@@ -21,13 +22,13 @@ public sealed partial class AudioOutputViewModel : ObservableObject
     [ObservableProperty] private bool _canRestoreSelection;
     private bool _loading;
 
-    public AudioOutputViewModel(string playerName, IAudioOutputConfigurable provider, DesktopContext context)
+    public AudioOutputViewModel(string playerName, PlaybackSessionService session, DesktopContext context)
     {
-        _provider = provider;
+        _session = session;
         _text = context.Text;
         _notifications = context.Notifications;
         Title = _text.Format(LanguageManager.Keys.AudioOutputTitle, playerName);
-        Backends = provider.OutputBackends.Select(backend => new BackendOption(backend, backend switch
+        Backends = session.OutputBackends.Select(backend => new BackendOption(backend, backend switch
         {
             AudioOutputBackend.Wasapi => "WASAPI",
             AudioOutputBackend.Asio => "ASIO",
@@ -35,7 +36,7 @@ public sealed partial class AudioOutputViewModel : ObservableObject
         })).ToArray();
 
         _loading = true;
-        var configuration = provider.OutputConfiguration;
+        var configuration = session.OutputConfiguration;
         _selectedBackend = Backends.FirstOrDefault(option => option.Backend == configuration.Backend) ?? Backends[0];
         _exclusive = configuration.Exclusive;
         _automaticRate = configuration.SampleRate is null;
@@ -86,7 +87,7 @@ public sealed partial class AudioOutputViewModel : ObservableObject
             return;
         try
         {
-            _provider.SetOutputConfiguration(new AudioOutputConfiguration(SelectedBackend.Backend, SelectedDevice.Id,
+            _session.SetOutputConfiguration(new AudioOutputConfiguration(SelectedBackend.Backend, SelectedDevice.Id,
                 AutomaticRate ? null : (int)SampleRate!.Value, IsWasapi && Exclusive));
             CanRestoreSelection = false;
             OutputChanged?.Invoke();
@@ -106,7 +107,7 @@ public sealed partial class AudioOutputViewModel : ObservableObject
         _loading = true;
         try
         {
-            var saved = _provider.OutputConfiguration;
+            var saved = _session.OutputConfiguration;
             SelectedBackend = Backends.First(option => option.Backend == saved.Backend);
             AutomaticRate = saved.SampleRate is null;
             SampleRate = saved.SampleRate ?? 48000;
@@ -129,7 +130,7 @@ public sealed partial class AudioOutputViewModel : ObservableObject
         DeviceStatus = null;
         try
         {
-            var devices = _provider.GetOutputDevices(backend);
+            var devices = _session.GetOutputDevices(backend);
             options.AddRange(devices.Select(device => new DeviceOption(device.Id, device.Name)));
             if (devices.Count == 0)
                 DeviceStatus = _text[asio ? LanguageManager.Keys.AudioOutputNoAsio : LanguageManager.Keys.AudioOutputNoDevices];

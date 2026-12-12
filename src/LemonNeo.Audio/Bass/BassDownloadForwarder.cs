@@ -1,9 +1,8 @@
 using System.Runtime.InteropServices;
-using LemonNeo.Abstractions.Playback;
 using Un4seen.Bass;
 using BassApi = Un4seen.Bass.Bass;
 
-namespace LemonNeo.Plugin.Bass;
+namespace LemonNeo.Audio;
 
 /// <summary>
 ///     Native callback adapter only: it forwards the same bytes BASS is playing to

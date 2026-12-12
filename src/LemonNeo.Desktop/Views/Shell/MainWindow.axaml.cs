@@ -236,10 +236,9 @@ public partial class MainWindow : Window
         VolumePopup.IsOpen = !VolumePopup.IsOpen;
     }
 
-    private async void OnVolumeOpened(object? sender, EventArgs args)
+    private void OnVolumeOpened(object? sender, EventArgs args)
     {
         VolumeSlider.Focus();
-        if (DataContext is MainViewModel vm) await vm.Playback.RefreshVolumeAsync();
     }
 
     private void OnVolumeClosed(object? sender, EventArgs args)

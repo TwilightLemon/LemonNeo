@@ -1,5 +1,8 @@
 # Playback requests and notifications
 
+Desktop and Console share the [built-in BASS engine](builtin-audio-engine.md) (in Chinese).
+Playback sources and system media controls remain plugin capabilities.
+
 `PlaybackSessionService` owns selection, request cancellation, activation and the current
 immutable snapshot. `CurrentTrack` is the logical queue track, even while loading or after
 failure. The actual source identity belongs to `SourceDetails`. `CurrentQueueItemId`
@@ -49,7 +52,7 @@ values are normalized to Stopped when reading or saving a resume record.
 Natural completion traverses candidates according to the current mode. Every queue item is
 tried at most once in that advance: sequential playback stops at the end; repeat-all wraps
 once; shuffle produces a finite list of distinct items. Source unavailability is skipped.
-Host configuration errors, such as a missing decoder, fail the advance. Cancellation is
+Host configuration errors, such as an unavailable audio engine, fail the advance. Cancellation is
 neither an error nor a reason to skip. A user selection replaces the whole automatic advance.
 
 ## Lyrics

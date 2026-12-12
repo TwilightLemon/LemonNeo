@@ -1,5 +1,5 @@
 using System.Text;
-using LemonNeo.Abstractions.Playback;
+using LemonNeo.Audio;
 using LemonNeo.Abstractions.Plugins;
 using LemonNeo.Abstractions.Providers;
 using LemonNeo.Abstractions.Settings;
@@ -19,7 +19,6 @@ internal sealed partial class CommandProcessor(
     IPluginDiagnostics plugins,
     IProviderRegistry providers,
     IPlaybackSourceProviderRegistry playbackSources,
-    IPlayerRegistry playersRegistry,
     IAppPathProvider appPaths,
     ConsoleOptions options,
     LibraryService library,
@@ -412,15 +411,6 @@ internal sealed partial class CommandProcessor(
                 if (provider is ILyricsProvider lyricsProvider && lyricsProvider.AcceptedIdSchemes.Count > 0)
                     _output.WriteLine($"    Lyrics IDs: {string.Join(", ", lyricsProvider.AcceptedIdSchemes.Select(scheme => $"{scheme.Namespace}:{scheme.Kind ?? "-"}"))}");
             }
-
-            foreach (var player in plugin.PlayerIds.Select(playersRegistry.Get).OfType<IPlayerProvider>())
-            {
-                _output.WriteLine($"  Player: {player.Id} | {player.Descriptor.Name}");
-                _output.WriteLine($"    {player.Descriptor.Description}");
-                if (player.SupportedExtensions.Count > 0)
-                    _output.WriteLine(
-                        $"    Formats: {string.Join(", ", player.SupportedExtensions.Order(StringComparer.OrdinalIgnoreCase))}");
-            }
         }
 
         foreach (var failure in plugins.LastReport.Failures)
@@ -438,14 +428,8 @@ internal sealed partial class CommandProcessor(
 
     private void PrintPlayers()
     {
-        foreach (var player in playersRegistry.Players)
-        {
-            _output.WriteLine($"{player.Id} | {player.Descriptor.Name}");
-            _output.WriteLine($"  {player.Descriptor.Description}");
-            if (player.SupportedExtensions.Count > 0)
-                _output.WriteLine(
-                    $"  Formats: {string.Join(", ", player.SupportedExtensions.Order(StringComparer.OrdinalIgnoreCase))}");
-        }
+        _output.WriteLine($"{AudioEngine.Name} | {playback.AudioError ?? "Ready"}");
+        _output.WriteLine($"Formats: {string.Join(", ", AudioFormats.Extensions.Order(StringComparer.OrdinalIgnoreCase))}");
     }
 
     private void PrintPaths()
@@ -1084,7 +1068,7 @@ internal sealed partial class CommandProcessor(
             (snapshot.Timeline.Duration is { } duration ? FormatTime(duration) : "unknown"));
         _output.WriteLine(
             $"Queue: {snapshot.CurrentIndex + 1}/{snapshot.QueueCount} | " +
-            $"Player: {snapshot.PlayerId ?? "none"} | " +
+            $"Player: {AudioEngine.Name} | " +
             $"Source: {snapshot.RequiredSourceProviderId ?? "automatic"}");
     }
 

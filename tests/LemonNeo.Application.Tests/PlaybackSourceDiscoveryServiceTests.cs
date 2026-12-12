@@ -41,6 +41,8 @@ public sealed class PlaybackSourceDiscoveryServiceTests
             download.SetExpectedLength(audio.Length);
             download.Write(audio);
             download.Complete();
+            Assert.Null(await cache.TryGetAsync(onlineId, AudioQuality.Lossless));
+            download.SetAudioInfo(null);
             var cached = Assert.IsType<FilePlaybackSource>(await cache.TryGetAsync(onlineId, AudioQuality.Lossless));
 
             var registry = new ProviderRegistry();

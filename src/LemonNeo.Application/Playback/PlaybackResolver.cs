@@ -1,4 +1,4 @@
-using LemonNeo.Abstractions.Playback;
+using LemonNeo.Audio;
 using LemonNeo.Abstractions.Providers;
 using LemonNeo.Core.Exceptions;
 using LemonNeo.Core.Music;
@@ -8,37 +8,29 @@ namespace LemonNeo.Application.Playback;
 
 /// <summary>All resources belong to this preparation, never to a later request.</summary>
 public sealed class PreparedPlayback(
-    IPlayerProvider player,
-    IPreparedPlayback stream,
+    AudioEngine.PlaybackStream stream,
     Track track,
     PlaybackSourceDetails sourceDetails,
     IPlaybackDownloadSink? download) : IDisposable
 {
     private int _disposed;
-    public IPlayerProvider Player { get; } = player;
+    public AudioEngine.PlaybackStream Stream { get; } = stream;
     public Track Track { get; } = track;
     public PlaybackSourceDetails SourceDetails { get; } = sourceDetails;
     public ResolvedDecodeProfile? AppliedProfile { get; private set; }
-    public double PlaybackSpeed => AppliedProfile?.Profile.Speed ?? 1;
-    public bool SupportsProfiles => stream is IProfiledPlayback;
-    internal IFadingPlayback? Fades => stream as IFadingPlayback;
-
-    public void ApplyProfile(DecodeProfile profile) => ApplyResolvedProfile(new(profile));
 
     internal void ApplyResolvedProfile(ResolvedDecodeProfile profile)
     {
-        if (stream is not IProfiledPlayback configurable || profile == AppliedProfile) return;
+        if (profile == AppliedProfile) return;
         if (AppliedProfile?.Profile != profile.Profile)
-            configurable.ApplyProfile(profile.Profile);
+            Stream.ApplyProfile(profile.Profile);
         AppliedProfile = profile;
     }
-
-    public void Activate(double volume) => stream.Activate(volume);
 
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-        try { stream.Dispose(); }
+        try { Stream.Dispose(); }
         finally { download?.Dispose(); }
     }
 }
@@ -47,20 +39,21 @@ public sealed class PreparedPlayback(
 public sealed class PlaybackResolver(
     IProviderRegistry registry,
     IPlaybackSourceProviderRegistry playbackSources,
-    IPlayerRegistry players,
+    AudioEngine engine,
     PlaybackSourceDiscoveryService sourceDiscovery,
     PlaybackAudioCache audioCache)
 {
-    public bool CanAdjustVolume => players.Players.Count > 0;
-
     public async Task<PreparedPlayback> PrepareAsync(Track track, PlaybackRequest request,
         CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!engine.IsAvailable)
+            throw new PlaybackResolutionException($"Audio engine unavailable: {engine.InitializationError}");
         var discovery = await sourceDiscovery.FindAsync(track, request, cancellationToken);
         var candidate = FirstCandidate(discovery, track, request);
         try
         {
-            return await PrepareSourceAsync(candidate, discovery.UpdatedTrack ?? track, request, cancellationToken);
+            return await PrepareSourceAsync(candidate, discovery.UpdatedTrack ?? track, cancellationToken);
         }
         catch (PlaybackSourceUnavailableException) when (candidate.IsCached)
         {
@@ -68,7 +61,7 @@ public sealed class PlaybackResolver(
             discovery = await sourceDiscovery.FindAsync(discovery.UpdatedTrack ?? track, request, cancellationToken,
                 !discovery.MetadataExpanded);
             candidate = FirstCandidate(discovery, track, request);
-            return await PrepareSourceAsync(candidate, discovery.UpdatedTrack ?? track, request, cancellationToken);
+            return await PrepareSourceAsync(candidate, discovery.UpdatedTrack ?? track, cancellationToken);
         }
     }
 
@@ -84,23 +77,21 @@ public sealed class PlaybackResolver(
     }
 
     private async Task<PreparedPlayback> PrepareSourceAsync(PlaybackSourceCandidate candidate, Track queueTrack,
-        PlaybackRequest request, CancellationToken cancellationToken)
+        CancellationToken cancellationToken)
     {
-        // A missing decoder is a host configuration error, not an unavailable track.
-        var player = players.GetRequiredPlayer(candidate.Source, request.PreferredPlayerId);
-        IPlaybackDownloadSink? download = null;
-        IPreparedPlayback? stream = null;
+        PlaybackAudioCache.DownloadWriter? download = null;
+        AudioEngine.PlaybackStream? stream = null;
         try
         {
-            if (candidate.Source is HttpPlaybackSource { IsDirectAudio: true } http &&
-                player.Player is IStreamingPlayer)
-                download = audioCache.Start(candidate.SourceId, http, player.Player is IAudioInfoPlayer);
-            stream = await player.Player.PrepareAsync(candidate.Track, candidate.Source, download, cancellationToken);
+            if (candidate.Source is HttpPlaybackSource { IsDirectAudio: true } http)
+                download = audioCache.Start(candidate.SourceId, http);
+            stream = await engine.PrepareAsync(candidate.Track, candidate.Source, download, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             var source = candidate.Source;
-            if (stream.AudioInfo is { } info)
+            var info = stream.AudioInfo;
+            download?.SetAudioInfo(info);
+            if (info is not null)
             {
-                if (download is not null) audioCache.SetAudioInfo(download, info);
                 if (candidate.IsCached && source is FilePlaybackSource cached)
                     await audioCache.RefreshAudioInfoAsync(candidate.SourceId, cached, info, cancellationToken);
                 source = source with
@@ -109,16 +100,17 @@ public sealed class PlaybackResolver(
                     BitrateKbps = info.BitrateKbps is > 0 ? info.BitrateKbps : source.BitrateKbps
                 };
             }
-            return new PreparedPlayback(player, stream, queueTrack,
+            return new PreparedPlayback(stream, queueTrack,
                 new PlaybackSourceDetails(source, candidate.IsCached ? null : candidate.ProviderId,
                     candidate.SourceId, candidate.IsCached), download);
         }
         catch (Exception exception)
         {
-            stream?.Dispose();
-            download?.Dispose();
+            try { stream?.Dispose(); }
+            finally { download?.Dispose(); }
             if (exception is OperationCanceledException) throw;
-            if (exception is ObjectDisposedException or NotSupportedException or OutOfMemoryException)
+            if (exception is ObjectDisposedException or NotSupportedException or OutOfMemoryException
+                or DllNotFoundException or BadImageFormatException or EntryPointNotFoundException or TypeInitializationException)
                 throw new PlaybackResolutionException($"Could not prepare the audio player for '{queueTrack.Title}'.", exception);
             throw new PlaybackSourceUnavailableException($"Could not open audio for '{queueTrack.Title}'.", exception);
         }

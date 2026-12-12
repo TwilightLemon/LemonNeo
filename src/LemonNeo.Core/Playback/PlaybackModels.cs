@@ -85,8 +85,7 @@ public sealed record PlaybackRequest(
     string? RequiredSourceProviderId = null,
     ExternalMusicId? RequiredSourceId = null,
     // Host-only: resolve saved playback preferences at each queue playback; explicit Auto still means highest.
-    bool UseQualityPreference = false,
-    string? PreferredPlayerId = null)
+    bool UseQualityPreference = false)
 {
     public bool PreferCachedResources { get; init; }
 }

@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <ItemGroup>
         <ProjectReference Include="../LemonNeo.Core/LemonNeo.Core.csproj"/>
+        <ProjectReference Include="../LemonNeo.Audio/LemonNeo.Audio.csproj" />
         <ProjectReference Include="../LemonNeo.Abstractions/LemonNeo.Abstractions.csproj"/>
         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.13"/>
         <PackageReference Include="Microsoft.Extensions.Caching.Memory" Version="10.0.13"/>

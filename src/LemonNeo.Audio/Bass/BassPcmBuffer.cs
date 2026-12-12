@@ -4,12 +4,12 @@ using Un4seen.Bass;
 using Un4seen.Bass.AddOn.Mix;
 using BassApi = Un4seen.Bass.Bass;
 
-namespace LemonNeo.Plugin.Bass;
+namespace LemonNeo.Audio;
 
 /// <summary>
 /// Keeps decoding and managed DSP off the WASAPI/ASIO device thread. Only the
 /// producer touches the decoder during playback. BASSmix reads a native FIFO.
-/// Control operations are serialized by BassPlayer, never by the device thread.
+/// Control operations are serialized by AudioEngine, never by the device thread.
 /// </summary>
 internal sealed class BassPcmBuffer : IDisposable
 {
@@ -42,7 +42,7 @@ internal sealed class BassPcmBuffer : IDisposable
         _positions[0] = (0, Math.Max(0, BassApi.BASS_ChannelGetPosition(source)));
         Channel = BassApi.BASS_StreamCreate(rate, channels, BASSFlag.BASS_SAMPLE_FLOAT | BASSFlag.BASS_STREAM_DECODE,
             BASSStreamProc.STREAMPROC_PUSH);
-        if (Channel == 0) throw BassPlayer.BassFailure("create the PCM queue");
+        if (Channel == 0) throw AudioEngine.BassFailure("create the PCM queue");
     }
 
     public void Start()
@@ -76,7 +76,7 @@ internal sealed class BassPcmBuffer : IDisposable
         if (!BassApi.BASS_ChannelSetPosition(_source, position, BASSMode.BASS_POS_BYTE)) return false;
         if (!BassMix.BASS_Mixer_ChannelSetPosition(Channel, 0L, BASSMode.BASS_POS_BYTE | BASSMode.BASS_POS_MIXER_RESET)
             || !BassApi.BASS_ChannelSetPosition(mixer, 0L, BASSMode.BASS_POS_BYTE))
-            throw BassPlayer.BassFailure("flush queued PCM after seeking");
+            throw AudioEngine.BassFailure("flush queued PCM after seeking");
         _positions[0] = (0, position);
         _last = 0;
         _count = 1;
@@ -113,7 +113,7 @@ internal sealed class BassPcmBuffer : IDisposable
             while (!_stop.IsSet)
             {
                 var queued = BassApi.BASS_StreamPutData(Channel, IntPtr.Zero, 0);
-                if (queued < 0) throw BassPlayer.BassFailure("measure the PCM queue");
+                if (queued < 0) throw AudioEngine.BassFailure("measure the PCM queue");
                 if (queued >= target)
                 {
                     _ready.Set();
@@ -141,7 +141,7 @@ internal sealed class BassPcmBuffer : IDisposable
                 if (read <= 0)
                 {
                     if (read < 0 && BassApi.BASS_ErrorGetCode() != BASSError.BASS_ERROR_ENDED)
-                        throw BassPlayer.BassFailure("decode PCM");
+                        throw AudioEngine.BassFailure("decode PCM");
                     if (read < 0 || BassApi.BASS_ChannelIsActive(_source) == BASSActive.BASS_ACTIVE_STOPPED)
                     {
                         Finish();
@@ -163,7 +163,7 @@ internal sealed class BassPcmBuffer : IDisposable
                 }
                 var remaining = BassApi.BASS_StreamPutData(Channel, _pcm, read);
                 if (remaining < 0)
-                    throw BassPlayer.BassFailure("queue decoded PCM");
+                    throw AudioEngine.BassFailure("queue decoded PCM");
                 var now = Stopwatch.GetTimestamp();
                 if (lastWrite != 0)
                 {

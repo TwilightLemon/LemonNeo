@@ -116,8 +116,7 @@ public sealed partial class ProfileEditorViewModel : ObservableObject, IAudioVis
     public bool HasOverride => ScopeIndex switch { 1 => HasListProfile, 2 => HasSongProfile, _ => false };
     public bool CanCreateOverride => !HasOverride && (ScopeIndex == 1 && _playlist is not null || ScopeIndex == 2 && _item is not null);
     public bool CanFollowPlayback => !Quick && _manualTarget && _latestEntry is not null;
-    public bool SupportsLiveProfile => _session.CurrentSupportsProfiles;
-    public bool CanEditProfile => EffectsEnabled && (!Quick || SupportsLiveProfile) && (ScopeIndex < 1 || _playlist is not null)
+    public bool CanEditProfile => EffectsEnabled && (ScopeIndex < 1 || _playlist is not null)
         && (ScopeIndex != 2 || _item is not null);
     public string? ScopeHint => ScopeIndex switch
     {
@@ -245,7 +244,7 @@ public sealed partial class ProfileEditorViewModel : ObservableObject, IAudioVis
             MatchPreset();
             foreach (var property in new[] { nameof(ShowPlaylist), nameof(ShowSong), nameof(ShowQuickTarget),
                          nameof(ScopeHint), nameof(EditImpactHint), nameof(HasOverride), nameof(CanCreateOverride), nameof(CanFollowPlayback), nameof(TargetName),
-                         nameof(SupportsLiveProfile), nameof(CanEditProfile), nameof(CanEditPreset) }) OnPropertyChanged(property);
+                         nameof(CanEditProfile), nameof(CanEditPreset) }) OnPropertyChanged(property);
         }
         finally { _reading = false; }
     }

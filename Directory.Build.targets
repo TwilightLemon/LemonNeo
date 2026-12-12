@@ -5,6 +5,19 @@
               CopyToOutputDirectory="PreserveNewest"
               CopyToPublishDirectory="PreserveNewest"/>
     </ItemGroup>
+    <!-- The .NET SDK can strip RuntimeIdentifier on referenced class libraries.
+         Select BASS assets at the executable boundary, independently of plugin deployment. -->
+    <ItemGroup Condition="'$(IsLemonNeoHost)' == 'true' or '$(MSBuildProjectName)' == 'LemonNeo.Audio.Tests'">
+        <None Include="$(MSBuildThisFileDirectory)src/LemonNeo.Audio/lib/**/*"
+              Exclude="$(MSBuildThisFileDirectory)src/LemonNeo.Audio/lib/Bass.Net.dll"
+              Condition="'$(RuntimeIdentifier)' == ''"
+              Link="runtimes/%(RecursiveDir)native/%(Filename)%(Extension)"
+              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+        <None Include="$(MSBuildThisFileDirectory)src/LemonNeo.Audio/lib/$(RuntimeIdentifier)/*"
+              Condition="'$(RuntimeIdentifier)' != ''"
+              Link="runtimes/$(RuntimeIdentifier)/native/%(Filename)%(Extension)"
+              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
     <ItemGroup Condition="Exists('$(MSBuildProjectDirectory)/plugin.json') and Exists('$(MSBuildProjectDirectory)/THIRD-PARTY.md')">
         <None Update="THIRD-PARTY.md"
               CopyToOutputDirectory="PreserveNewest"

@@ -39,5 +39,4 @@ public interface IPluginContext
     IPlaybackInteraction Playback => throw new NotSupportedException("This host does not expose playback interaction.");
 
     void RegisterProvider(IMusicProvider provider);
-    void RegisterPlayer(IPlayerProvider player);
 }

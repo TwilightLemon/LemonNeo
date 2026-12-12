@@ -1,7 +1,6 @@
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
-using LemonNeo.Abstractions.Playback;
-using LemonNeo.Abstractions.Settings;
+using LemonNeo.Audio;
 using LemonNeo.Application.Playback;
 using LemonNeo.Desktop.Services;
 using LemonNeo.Core.Playback;
@@ -12,13 +11,9 @@ public sealed partial class DecoderControlsViewModel : ObservableObject, IDispos
 {
     private readonly DesktopContext _context;
     private readonly PlaybackSessionService _session;
-    private readonly ISettingsScope _settings;
-    private Dictionary<string, AudioOutputViewModel> _outputs = new(StringComparer.OrdinalIgnoreCase);
-    private IDisposable? _preferences;
+    private bool _initialized;
     private Guid? _queueItemId;
-    private bool? _profileSupport;
     [ObservableProperty] private AudioOutputViewModel? _quickOutput;
-    [ObservableProperty] private IReadOnlyList<AudioOutputViewModel> _outputsList = [];
     [ObservableProperty] private string _decoderToolTip = "";
     [ObservableProperty] private bool _usingScopedProfile;
     public ProfileEditorViewModel QuickProfile { get; }
@@ -28,39 +23,31 @@ public sealed partial class DecoderControlsViewModel : ObservableObject, IDispos
     {
         _context = context;
         _session = context.Host.Get<PlaybackSessionService>();
-        _settings = context.Host.Settings.ForPackage(PackageNames.Application);
         QuickProfile = new(context, true, RefreshProfiles);
         EditorProfile = new(context, false, RefreshProfiles);
     }
 
     public void Initialize()
     {
-        _preferences = _settings.Subscribe<PlaybackPreferences>(_ => Dispatcher.UIThread.Post(RefreshCurrent));
+        if (_initialized) return;
+        _initialized = true;
         _session.ProfileChanged += OnPlaybackChanged;
         _session.MetadataChanged += OnPlaybackChanged;
         _session.StateChanged += OnPlaybackChanged;
         _context.LibraryChanged += OnLibraryChanged;
         _context.Text.Changed += OnLanguageChanged;
-        ReloadOutputs();
+        ReloadOutput();
     }
 
-    private void OnLanguageChanged(object? sender, EventArgs args) => ReloadOutputs();
+    private void OnLanguageChanged(object? sender, EventArgs args) => ReloadOutput();
 
-    private void ReloadOutputs()
+    private void ReloadOutput()
     {
-        var players = _context.Host.Get<IPlayerRegistry>().Players;
-        _outputs = players.Where(p => p is IAudioOutputConfigurable { OutputBackends.Count: > 0 })
-            .ToDictionary(p => p.Id, p => new AudioOutputViewModel(p.Descriptor.Name,
-                (IAudioOutputConfigurable)p, _context), StringComparer.OrdinalIgnoreCase);
-        OutputsList = _outputs.Values.ToArray();
-        foreach (var output in OutputsList) output.OutputChanged += OnOutputChanged;
+        if (QuickOutput is not null) QuickOutput.OutputChanged -= RefreshCurrent;
+        QuickOutput = _session.OutputBackends.Count > 0 && _session.AudioError is null
+            ? new AudioOutputViewModel(AudioEngine.Name, _session, _context) : null;
+        if (QuickOutput is not null) QuickOutput.OutputChanged += RefreshCurrent;
         RefreshCurrent(true);
-    }
-
-    private void OnOutputChanged()
-    {
-        _session.RefreshActiveProfile();
-        RefreshCurrent();
     }
 
     private void OnLibraryChanged(object? sender, EventArgs args)
@@ -73,6 +60,7 @@ public sealed partial class DecoderControlsViewModel : ObservableObject, IDispos
         }
         RefreshCurrent(true);
     }
+
     private void OnPlaybackChanged(object? sender, PlaybackSessionChangedEventArgs args) =>
         Dispatcher.UIThread.Post(RefreshCurrent);
 
@@ -80,31 +68,23 @@ public sealed partial class DecoderControlsViewModel : ObservableObject, IDispos
 
     private void RefreshCurrent(bool refreshTargets)
     {
-        if (_preferences is null) return;
+        if (!_initialized) return;
         var snapshot = _session.Snapshot;
         var rate = snapshot.AudioInfo?.SampleRateHz;
         QuickProfile.Stereo = EditorProfile.Stereo = snapshot.AudioInfo?.Channels is null or 2;
         QuickProfile.PreviewSampleRate = EditorProfile.PreviewSampleRate = rate is > 0 ? rate.Value : EqualizerResponse.ReferenceSampleRate;
-        var preferred = _settings.Get<PlaybackPreferences>().PreferredPlayerId;
-        var registry = _context.Host.Get<IPlayerRegistry>();
-        var playerId = snapshot.PlayerId ?? (preferred is null ? null : registry.Get(preferred)?.Id)
-            ?? registry.Players.FirstOrDefault()?.Id;
-        QuickOutput = playerId is null ? null : _outputs.GetValueOrDefault(playerId);
-        var provider = playerId is null ? null : registry.Get(playerId);
-        var key = provider is null ? null : MixerOutput.Key(provider);
+        var key = _session.OutputKey;
         var device = QuickOutput is { } output
             ? $"{output.SelectedBackend.Label} · {output.SelectedDevice?.Label}"
             : _context.Text[LanguageManager.Keys.AudioOutputDefaultDevice];
         QuickProfile.SetOutput(key, device);
         EditorProfile.SetOutput(key, device);
-        var supports = _session.CurrentSupportsProfiles;
-        if (!refreshTargets && _queueItemId == snapshot.CurrentQueueItemId && _profileSupport == supports)
+        if (!refreshTargets && _queueItemId == snapshot.CurrentQueueItemId)
         {
             UpdateStatus(snapshot);
             return;
         }
         _queueItemId = snapshot.CurrentQueueItemId;
-        _profileSupport = supports;
         QuickProfile.RefreshTargets(snapshot.CurrentPlaylistEntry);
         EditorProfile.RefreshTargets(snapshot.CurrentPlaylistEntry);
         UpdateStatus(snapshot);
@@ -157,7 +137,7 @@ public sealed partial class DecoderControlsViewModel : ObservableObject, IDispos
         _session.StateChanged -= OnPlaybackChanged;
         _context.LibraryChanged -= OnLibraryChanged;
         _context.Text.Changed -= OnLanguageChanged;
-        _preferences?.Dispose();
-        _preferences = null;
+        if (QuickOutput is not null) QuickOutput.OutputChanged -= RefreshCurrent;
+        _initialized = false;
     }
 }

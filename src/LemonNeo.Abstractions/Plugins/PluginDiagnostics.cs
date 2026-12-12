@@ -31,8 +31,7 @@ public sealed record PluginLoadReport(
 public sealed record PluginInfo(
     PluginManifest Manifest,
     bool IsInteractive,
-    IReadOnlyList<string> ProviderIds,
-    IReadOnlyList<string> PlayerIds);
+    IReadOnlyList<string> ProviderIds);
 
 public interface IPluginDiagnostics
 {

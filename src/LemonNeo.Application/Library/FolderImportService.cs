@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using LemonNeo.Abstractions.Playback;
 using LemonNeo.Core.Library;
 using LemonNeo.Core.Music;
 using LemonNeo.Core.Playback;
@@ -26,7 +25,7 @@ public sealed record FolderImportResult(
     IReadOnlyList<string> SkippedFiles);
 
 public sealed class FolderImportService(
-    IPlayerRegistry players,
+    IReadOnlySet<string> extensions,
     PlaylistService playlists,
     Func<string> getCacheDirectory,
     ILogger<FolderImportService> logger)
@@ -53,13 +52,8 @@ public sealed class FolderImportService(
         if (!Directory.Exists(directory))
             throw new DirectoryNotFoundException($"Music folder was not found: {directory}");
 
-        var decoders = players.Players
-            .SelectMany(player => player.SupportedExtensions.Select(extension =>
-                (Extension: NormalizeExtension(extension), Player: player)))
-            .Where(item => item.Extension is not null)
-            .GroupBy(item => item.Extension!, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.Select(item => item.Player).Distinct().ToArray(),
-                StringComparer.OrdinalIgnoreCase);
+        if (extensions.Count == 0)
+            throw new InvalidOperationException("No audio formats are available to scan this folder.");
         var tracks = new List<Track>();
         var skipped = new List<string>();
         var enumerationOptions = new EnumerationOptions
@@ -75,15 +69,10 @@ public sealed class FolderImportService(
                      .Order(StringComparer.OrdinalIgnoreCase))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!decoders.TryGetValue(Path.GetExtension(path), out var candidates)) continue;
+            if (!extensions.Contains(Path.GetExtension(path))) continue;
 
             try
             {
-                if (!candidates.Any(player => player.CanPlay(new FilePlaybackSource(path))))
-                {
-                    skipped.Add(path);
-                    continue;
-                }
                 tracks.Add(CreateTrack(path));
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
@@ -96,8 +85,6 @@ public sealed class FolderImportService(
 
         var suggestedName = new DirectoryInfo(directory).Name;
         if (string.IsNullOrWhiteSpace(suggestedName)) suggestedName = "Local Music";
-        if (decoders.Count == 0)
-            throw new InvalidOperationException("No audio decoders are available to scan this folder.");
         return new FolderScanResult(directory, suggestedName, tracks, skipped) { Recursive = recursive };
     }
 
@@ -193,13 +180,6 @@ public sealed class FolderImportService(
         }
 
         return null;
-    }
-
-    private static string? NormalizeExtension(string? extension)
-    {
-        if (string.IsNullOrWhiteSpace(extension)) return null;
-        var value = extension.Trim();
-        return value[0] == '.' ? value : "." + value;
     }
 
     private static string? CleanText(string? value)

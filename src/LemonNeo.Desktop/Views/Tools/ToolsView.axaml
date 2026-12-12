@@ -289,34 +289,21 @@
                         <StackPanel Margin="0,16,12,16" Spacing="18">
                             <Border Classes="card">
                                 <StackPanel Spacing="10">
-                                    <TextBlock Classes="section" Text="{Translate {x:Static i18n:LanguageManager+Keys.PreferredDecoder}}" />
-                                    <TextBlock
-                                        Classes="muted"
-                                        Text="{Translate {x:Static i18n:LanguageManager+Keys.PreferredDecoderDescription}}"
-                                        TextWrapping="Wrap" />
-                                    <ComboBox
-                                        HorizontalAlignment="Stretch"
-                                        ItemsSource="{Binding DecoderOptions}"
-                                        SelectedIndex="{Binding SelectedDecoderIndex}" />
+                                    <TextBlock Classes="section" Text="{Binding EngineName}" />
+                                    <TextBlock Text="{Binding AudioError}" TextWrapping="Wrap"
+                                               IsVisible="{Binding AudioError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                    <TextBlock Classes="caption" Text="{Translate {x:Static i18n:LanguageManager+Keys.SupportedFormats}}" />
+                                    <ItemsControl ItemTemplate="{StaticResource PluginNamespaceTemplate}"
+                                                  ItemsPanel="{StaticResource PluginTagsPanel}"
+                                                  ItemsSource="{Binding SupportedExtensions}" />
                                 </StackPanel>
                             </Border>
-                            <TextBlock
-                                Classes="muted"
-                                IsVisible="{Binding !HasDecoders}"
-                                Text="{Translate {x:Static i18n:LanguageManager+Keys.NoDecoders}}"
-                                TextWrapping="Wrap" />
-                            <ItemsControl ItemsSource="{Binding Controls.OutputsList}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="toolsVm:AudioOutputViewModel">
-                                        <Border Classes="card" Margin="0,0,0,12">
-                                            <StackPanel Spacing="10">
-                                                <TextBlock Classes="section" Text="{Binding Title}" />
-                                                <playbackViews:AudioOutputView />
-                                            </StackPanel>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
+                            <Border Classes="card" IsVisible="{Binding Controls.QuickOutput, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                <StackPanel Spacing="10">
+                                    <TextBlock Classes="section" Text="{Binding Controls.QuickOutput.Title}" />
+                                    <playbackViews:AudioOutputView DataContext="{Binding Controls.QuickOutput}" />
+                                </StackPanel>
+                            </Border>
                             <Border Classes="card">
                                 <StackPanel Spacing="10">
                                     <TextBlock Classes="section" Text="{Translate {x:Static i18n:LanguageManager+Keys.ProfileEffects}}" />
@@ -329,45 +316,6 @@
                                     </Grid>
                                 </StackPanel>
                             </Border>
-                            <ItemsControl ItemsSource="{Binding Decoders}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="toolsVm:DecoderInformation">
-                                        <Border Classes="card" Margin="0,0,0,12">
-                                            <StackPanel Spacing="10">
-                                                <StackPanel Orientation="Horizontal" Spacing="10">
-                                                    <TextBlock
-                                                        Classes="section"
-                                                        Text="{Binding Name}"
-                                                        TextWrapping="Wrap" />
-                                                    <Border Classes="capabilityTag" IsVisible="{Binding IsPreferred}">
-                                                        <TextBlock Classes="caption" Text="{Translate {x:Static i18n:LanguageManager+Keys.Preferred}}" />
-                                                    </Border>
-                                                </StackPanel>
-                                                <SelectableTextBlock
-                                                    FontSize="12"
-                                                    Foreground="{DynamicResource Brush.TextSecondary}"
-                                                    Text="{Binding Id}" />
-                                                <TextBlock
-                                                    Classes="muted"
-                                                    IsVisible="{Binding HasDescription}"
-                                                    Text="{Binding Description}"
-                                                    TextWrapping="Wrap" />
-                                                <StackPanel Spacing="6">
-                                                    <TextBlock Classes="caption" Text="{Translate {x:Static i18n:LanguageManager+Keys.SupportedFormats}}" />
-                                                    <ItemsControl
-                                                        ItemTemplate="{StaticResource PluginNamespaceTemplate}"
-                                                        ItemsPanel="{StaticResource PluginTagsPanel}"
-                                                        ItemsSource="{Binding SupportedExtensions}" />
-                                                    <TextBlock
-                                                        Classes="caption"
-                                                        IsVisible="{Binding !HasSupportedExtensions}"
-                                                        Text="{Translate {x:Static i18n:LanguageManager+Keys.NoSupportedFormats}}" />
-                                                </StackPanel>
-                                            </StackPanel>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
                         </StackPanel>
                     </ScrollViewer>
                 </TabItem>

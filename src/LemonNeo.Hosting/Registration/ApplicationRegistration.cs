@@ -1,4 +1,5 @@
 using LemonNeo.Abstractions.Playback;
+using LemonNeo.Audio;
 using LemonNeo.Application;
 using LemonNeo.Application.Library;
 using LemonNeo.Application.Lyrics;
@@ -17,7 +18,7 @@ internal static class ApplicationRegistration
         services.AddSingleton<IPlaylistOrderingService, FractionalPlaylistOrderingService>();
         services.AddSingleton<PlaylistService>();
         services.AddSingleton(provider => new FolderImportService(
-            provider.GetRequiredService<IPlayerRegistry>(),
+            AudioFormats.Extensions,
             provider.GetRequiredService<PlaylistService>(),
             () => storage.CacheDirectory,
             provider.GetRequiredService<ILogger<FolderImportService>>()));
@@ -41,6 +42,7 @@ internal static class ApplicationRegistration
             provider.GetRequiredService<LyricsService>(),
             provider.GetRequiredService<ImageCache>(),
             provider.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(TrackExportService))));
+        services.AddSingleton<AudioEngine>();
         services.AddSingleton<PlaybackResolver>();
         services.AddSingleton<PlaybackSessionService>();
         services.AddSingleton<PlaybackLyricsService>();

@@ -1,6 +1,6 @@
 using System.Collections.Immutable;
 using System.Threading.Channels;
-using LemonNeo.Abstractions.Playback;
+using LemonNeo.Audio;
 using LemonNeo.Abstractions.Settings;
 using LemonNeo.Application.Library;
 using LemonNeo.Core.Library;
@@ -24,7 +24,6 @@ public sealed record PlaybackSessionSnapshot(
     PlaybackMode Mode,
     int CurrentIndex,
     int QueueCount,
-    string? PlayerId,
     string? RequiredSourceProviderId,
     PlaybackState? RestoredStatus = null,
     AudioQuality? Quality = null,
@@ -53,6 +52,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
 {
     private readonly LibraryService _library;
     private readonly PlaylistService _playlists;
+    private readonly AudioEngine _engine;
     private readonly PlaybackResolver _resolver;
     private readonly IPlaybackQueue _queue;
     private readonly IAppSettingsService _settingsService;
@@ -79,13 +79,14 @@ public sealed class PlaybackSessionService : IAsyncDisposable
     private TimeSpan _restoredPosition;
     private PlaybackState? _restoredStatus;
     private PlaybackSessionSnapshot _snapshot = new(PlaybackState.Stopped, null,
-        new PlaybackTimelineInfo(TimeSpan.Zero, null), PlaybackMode.RepeatOne, -1, 0, null, null);
+        new PlaybackTimelineInfo(TimeSpan.Zero, null), PlaybackMode.RepeatOne, -1, 0, null);
 
     public PlaybackSessionService(LibraryService library, PlaylistService playlists, PlaybackResolver resolver,
-        IPlaybackQueue queue, IAppSettingsService settings, ILogger<PlaybackSessionService> logger)
+        IPlaybackQueue queue, AudioEngine engine, IAppSettingsService settings, ILogger<PlaybackSessionService> logger)
     {
         _library = library;
         _playlists = playlists;
+        _engine = engine;
         _resolver = resolver;
         _queue = queue;
         _settingsService = settings;
@@ -98,29 +99,45 @@ public sealed class PlaybackSessionService : IAsyncDisposable
     public PlaybackSessionSnapshot Snapshot { get { lock (_gate) return _snapshot; } }
     public double Volume => Snapshot.Volume;
     private bool FadePlayback => _settings.Get<PlaybackPreferences>().FadePlayback;
-    public bool CanAdjustVolume => _resolver.CanAdjustVolume;
+    public bool CanAdjustVolume => _engine.IsAvailable;
+    public string? AudioError => _engine.InitializationError;
+    public IReadOnlyList<AudioOutputBackend> OutputBackends => _engine.OutputBackends;
+    public AudioOutputConfiguration OutputConfiguration => _engine.OutputConfiguration;
+    public string OutputKey => $"{OutputConfiguration.Backend}/{OutputConfiguration.DeviceId}";
+    public IReadOnlyList<AudioOutputDevice> GetOutputDevices(AudioOutputBackend backend) =>
+        _engine.GetOutputDevices(backend);
+
+    public void SetOutputConfiguration(AudioOutputConfiguration configuration)
+    {
+        lock (_gate)
+        {
+            EnsureReady();
+            _engine.ChangeOutput(configuration);
+            _settings.Apply<AudioOutputConfiguration>(_ => OutputConfiguration);
+            RefreshActiveProfile();
+        }
+    }
+
     public bool CanSeek => Snapshot.State is PlaybackState.Playing or PlaybackState.Paused;
     public bool CanReadFftData => FftBinCount > 1;
-    public int FftBinCount { get { lock (_gate) return (_active?.Player.Player as IFftPlayer)?.FftBinCount ?? 0; } }
+    public int FftBinCount { get { lock (_gate) return _active?.Stream.FftBinCount ?? 0; } }
 
     private Playlist? FindPlaylist(Guid? id) => id is null ? null :
         _library.Current.Playlists.FirstOrDefault(list => list.Id == id);
 
-    private ResolvedDecodeProfile EffectiveProfile(PlaylistEntryId? entry, IPlayerProvider provider)
+    private ResolvedDecodeProfile EffectiveProfile(PlaylistEntryId? entry)
     {
         var playlist = FindPlaylist(entry?.PlaylistId);
         var item = playlist?.Items.FirstOrDefault(item => item.Id == entry?.ItemId);
         var preferences = _settings.Get<DecodePreferences>();
-        return _preview.ResolvePlayback(preferences, playlist, item, MixerOutput.Key(provider));
+        return _preview.ResolvePlayback(preferences, playlist, item, OutputKey);
     }
-
-    public bool CurrentSupportsProfiles { get { lock (_gate) return _active?.SupportsProfiles ?? true; } }
 
     public void RefreshActiveProfile()
     {
         lock (_gate)
         {
-            if (_active is not null) ApplyActiveProfile(EffectiveProfile(_queue.CurrentItem?.PlaylistEntry, _active.Player));
+            if (_active is not null) ApplyActiveProfile(EffectiveProfile(_queue.CurrentItem?.PlaylistEntry));
         }
     }
 
@@ -209,7 +226,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
     public bool TryGetFftData(Span<float> destination)
     {
         lock (_gate)
-            return _active?.Player.Player is IFftPlayer player && player.TryGetFftData(destination);
+            return _active?.Stream.TryGetFftData(destination) ?? false;
     }
 
     public event EventHandler<PlaybackSessionChangedEventArgs>? MetadataChanged;
@@ -225,15 +242,15 @@ public sealed class PlaybackSessionService : IAsyncDisposable
         PreparedPlayback? active;
         lock (_gate) { snapshot = _snapshot; active = _active; }
         if (active is null || snapshot.State is not (PlaybackState.Playing or PlaybackState.Paused)) return snapshot;
-        var player = active.Player.Player;
-        var timeline = player.Timeline;
-        var info = (player as IAudioInfoPlayer)?.AudioInfo;
+        var stream = active.Stream;
+        var timeline = stream.Timeline;
+        var info = stream.AudioInfo;
         lock (_gate)
         {
             if (!ReferenceEquals(active, _active) || snapshot.Revision != _snapshot.Revision) return _snapshot;
             return snapshot with
             {
-                State = ToSessionState(player.State),
+                State = ToSessionState(stream.State),
                 Timeline = new PlaybackTimelineInfo(timeline.Position, timeline.Duration ?? snapshot.Timeline.Duration),
                 AudioInfo = info,
                 Quality = AudioQualities.Resolve(info, active.SourceDetails.Source.Quality)
@@ -243,6 +260,9 @@ public sealed class PlaybackSessionService : IAsyncDisposable
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
+        await _settings.RegisterAsync("AudioOutput", new AudioOutputConfiguration(),
+            AudioOutputConfiguration.Normalize, cancellationToken);
+        _engine.Initialize(_settings.Get<AudioOutputConfiguration>());
         await _settings.RegisterAsync(nameof(DecodePreferences), new DecodePreferences(),
             value => value with
             {
@@ -266,8 +286,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
         await _settings.RegisterAsync(nameof(PlaybackPreferences), new PlaybackPreferences(), value => value with
         {
             Volume = double.IsFinite(value.Volume) ? Math.Clamp(value.Volume, 0, 1) : 1,
-            Quality = Enum.IsDefined(value.Quality) ? value.Quality : AudioQuality.Automatic,
-            PreferredPlayerId = string.IsNullOrWhiteSpace(value.PreferredPlayerId) ? null : value.PreferredPlayerId.Trim()
+            Quality = Enum.IsDefined(value.Quality) ? value.Quality : AudioQuality.Automatic
         }, cancellationToken);
         lock (_gate)
         {
@@ -414,23 +433,22 @@ public sealed class PlaybackSessionService : IAsyncDisposable
                 }
                 prepared = await _resolver.PrepareAsync(original, operation.Request, operation.Token);
                 var restore = operation.ResumePosition > TimeSpan.Zero && skipped == 0;
-                IFadingPlayback? fades;
+                bool fade;
                 lock (_gate)
                 {
                     if (!Owns(operation)) return null;
-                    prepared.ApplyResolvedProfile(EffectiveProfile(candidate.PlaylistEntry, prepared.Player));
-                    fades = operation.Origin == PlayOrigin.User && FadePlayback ? prepared.Fades : null;
-                    if (fades is null) prepared.Activate(_snapshot.Volume);
-                    else fades.ActivateWithFade(_snapshot.Volume, startPaused: restore);
+                    prepared.ApplyResolvedProfile(EffectiveProfile(candidate.PlaylistEntry));
+                    fade = operation.Origin == PlayOrigin.User && FadePlayback;
+                    prepared.Stream.Activate(_snapshot.Volume, fade, startPaused: restore);
                     _active = prepared;
                 }
                 if (restore)
-                    await prepared.Player.Player.SeekAsync(operation.ResumePosition, operation.Token);
+                    await prepared.Stream.SeekAsync(operation.ResumePosition, operation.Token);
                 var playlistsChanged = false;
                 lock (_gate)
                 {
                     if (!Owns(operation)) return null;
-                    if (restore) fades?.ResumeWithFade();
+                    if (restore) prepared.Stream.Resume(fade);
                     var current = _queue.CurrentItem!;
                     ResetRestoredState();
                     var ids = MusicCacheIdentity.GetIdentifiers(current.Track.ExternalIds.Concat(prepared.Track.ExternalIds));
@@ -439,14 +457,15 @@ public sealed class PlaybackSessionService : IAsyncDisposable
                     // Library views read their track snapshots when they receive playback metadata changes.
                     try { playlistsChanged = _playlists.EnrichExternalIds(original, prepared.Track); }
                     catch (Exception exception) { _logger.LogWarning(exception, "Could not merge discovered music IDs."); }
+                    var timeline = prepared.Stream.Timeline;
                     PublishLocked(WithQueue(_snapshot with
                     {
                         State = PlaybackState.Playing, Error = null,
-                        PlayerId = prepared.Player.Id, SourceDetails = prepared.SourceDetails,
+                        SourceDetails = prepared.SourceDetails,
                         Quality = prepared.SourceDetails.Source.Quality,
-                        AudioInfo = (prepared.Player.Player as IAudioInfoPlayer)?.AudioInfo,
-                        Timeline = new PlaybackTimelineInfo(prepared.Player.Player.Timeline.Position,
-                            prepared.Player.Player.Timeline.Duration ?? original.Duration)
+                        AudioInfo = prepared.Stream.AudioInfo,
+                        Timeline = new PlaybackTimelineInfo(timeline.Position,
+                            timeline.Duration ?? original.Duration)
                     }));
                     UpdateSettingsLocked();
                 }
@@ -504,7 +523,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
         PublishLocked(WithQueue(_snapshot with
         {
             RequestId = operation.Id, State = PlaybackState.Loading, Error = null, RestoredStatus = null,
-            PlayerId = null, SourceDetails = null, Quality = null, AudioInfo = null,
+            SourceDetails = null, Quality = null, AudioInfo = null,
             Timeline = new PlaybackTimelineInfo(_restoredItemId == _queue.CurrentItem?.Id ? _restoredPosition : TimeSpan.Zero,
                 _queue.CurrentItem?.Track.Duration)
         }));
@@ -516,8 +535,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
         !operation.Token.IsCancellationRequested && !_stopping;
 
     public Task PauseAsync(CancellationToken cancellationToken = default) =>
-        ChangePlayerAsync((active, token) => FadePlayback && active.Fades is { } fades
-            ? fades.PauseWithFadeAsync() : active.Player.Player.PauseAsync(token), cancellationToken);
+        ChangeStreamAsync((active, _) => active.Stream.PauseAsync(FadePlayback), cancellationToken);
 
     public Task ResumeAsync(CancellationToken cancellationToken = default)
     {
@@ -527,10 +545,9 @@ public sealed class PlaybackSessionService : IAsyncDisposable
             if (_snapshot.State == PlaybackState.Loading) return Task.CompletedTask;
             if (_active is null) return PlayCurrentCore(null, cancellationToken);
         }
-        return ChangePlayerAsync((active, token) =>
+        return ChangeStreamAsync((active, token) =>
         {
-            if (!FadePlayback || active.Fades is not { } fades) return active.Player.Player.ResumeAsync(token);
-            fades.ResumeWithFade();
+            active.Stream.Resume(FadePlayback);
             return Task.CompletedTask;
         }, cancellationToken);
     }
@@ -555,7 +572,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
         ResetRestoredState();
         PublishLocked(WithQueue(_snapshot with
         {
-            State = PlaybackState.Stopped, Error = null, SourceDetails = null, PlayerId = null,
+            State = PlaybackState.Stopped, Error = null, SourceDetails = null,
             Quality = null, AudioInfo = null, RestoredStatus = null,
             Timeline = new PlaybackTimelineInfo(TimeSpan.Zero, _queue.CurrentItem?.Track.Duration)
         }));
@@ -571,10 +588,10 @@ public sealed class PlaybackSessionService : IAsyncDisposable
     public Task SeekAsync(TimeSpan position, CancellationToken cancellationToken = default)
     {
         if (position < TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(position));
-        return ChangePlayerAsync((active, token) => active.Player.Player.SeekAsync(position, token), cancellationToken);
+        return ChangeStreamAsync((active, token) => active.Stream.SeekAsync(position, token), cancellationToken);
     }
 
-    private async Task ChangePlayerAsync(Func<PreparedPlayback, CancellationToken, Task> change, CancellationToken token)
+    private async Task ChangeStreamAsync(Func<PreparedPlayback, CancellationToken, Task> change, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         PreparedPlayback? active;
@@ -603,30 +620,16 @@ public sealed class PlaybackSessionService : IAsyncDisposable
         }
     }
 
-    public async Task<double> GetVolumeAsync(CancellationToken cancellationToken = default)
-    {
-        PreparedPlayback? active;
-        lock (_gate) { EnsureReady(); active = _active; }
-        if (active is null) return Volume;
-        var volume = await active.Player.Player.GetVolumeAsync(cancellationToken);
-        lock (_gate)
-            if (ReferenceEquals(active, _active)) PublishLocked(_snapshot with { Volume = volume });
-        return Volume;
-    }
-
-    public async Task SetVolumeAsync(double volume, CancellationToken cancellationToken = default)
+    public void SetVolume(double volume)
     {
         if (!double.IsFinite(volume) || volume is < 0 or > 1) throw new ArgumentOutOfRangeException(nameof(volume));
-        PreparedPlayback? active;
         lock (_gate)
         {
             EnsureReady();
-            cancellationToken.ThrowIfCancellationRequested();
+            _active?.Stream.SetVolume(volume);
             PublishLocked(_snapshot with { Volume = volume });
             UpdateSettingsLocked();
-            active = _active;
         }
-        if (active is not null) await active.Player.Player.SetVolumeAsync(volume, cancellationToken);
     }
 
     public Task SetModeAsync(PlaybackMode mode, CancellationToken cancellationToken = default)
@@ -691,7 +694,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
                             _ = StopLocked(false, CancellationToken.None);
                             continue;
                         }
-                        var timeline = _active?.Player.Player.Timeline;
+                        var timeline = _active?.Stream.Timeline;
                         if (_snapshot.State == PlaybackState.Playing && timeline is { HasEnded: true } && !_completionHandled)
                         {
                             _completionHandled = true;
@@ -711,12 +714,12 @@ public sealed class PlaybackSessionService : IAsyncDisposable
     private PlaybackSessionSnapshot SampleLocked(PlayerTimeline? sampled = null)
     {
         if (_active is null || _snapshot.State == PlaybackState.Loading) return _snapshot;
-        var player = _active.Player.Player;
-        var timeline = sampled ?? player.Timeline;
-        var info = (player as IAudioInfoPlayer)?.AudioInfo;
+        var stream = _active.Stream;
+        var timeline = sampled ?? stream.Timeline;
+        var info = stream.AudioInfo;
         return _snapshot with
         {
-            State = ToSessionState(player.State), AudioInfo = info,
+            State = ToSessionState(stream.State), AudioInfo = info,
             Quality = AudioQualities.Resolve(info, _active.SourceDetails.Source.Quality),
             Timeline = new PlaybackTimelineInfo(timeline.Position, timeline.Duration ?? _snapshot.CurrentTrack?.Duration)
         };
@@ -758,7 +761,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
             var args = new PlaybackSessionChangedEventArgs(current);
             if (previous.RequestId != current.RequestId || previous.CurrentTrack != current.CurrentTrack ||
                 previous.CurrentQueueItemId != current.CurrentQueueItemId || previous.SourceDetails != current.SourceDetails ||
-                previous.AudioInfo != current.AudioInfo || previous.Quality != current.Quality || previous.PlayerId != current.PlayerId)
+                previous.AudioInfo != current.AudioInfo || previous.Quality != current.Quality)
                 Raise(MetadataChanged, args);
             if (previous.Mode != current.Mode || previous.CurrentQueueItemId != current.CurrentQueueItemId ||
                 !ReferenceEquals(previous.QueueItems, current.QueueItems)) Raise(QueueChanged, args);
@@ -785,7 +788,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
         request = request with { PreferCachedResources = request.PreferCachedResources || preferences.PreferCachedResources };
         return request.UseQualityPreference ? request with
         {
-            Quality = preferences.Quality, PreferredPlayerId = preferences.PreferredPlayerId, UseQualityPreference = false
+            Quality = preferences.Quality, UseQualityPreference = false
         } : request;
     }
 
@@ -828,8 +831,8 @@ public sealed class PlaybackSessionService : IAsyncDisposable
     {
         try
         {
-            if (fade && playback?.Fades is { } fades)
-                await fades.PauseWithFadeAsync().ConfigureAwait(false);
+            if (fade && playback is not null)
+                await playback.Stream.PauseAsync(fadeOut: true).ConfigureAwait(false);
         }
         catch (Exception exception) { _logger.LogWarning(exception, "Could not fade out the audio stream."); }
         finally { DisposePlayback(playback); }

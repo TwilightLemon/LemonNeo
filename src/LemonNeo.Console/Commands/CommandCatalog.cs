@@ -23,7 +23,7 @@ internal static class CommandCatalog
         new("library", "library", "Show playlist, unique track, and item counts."),
         new("startup", "startup [show|set <file>|reset]", "Inspect or configure startup commands."),
         new("providers", "providers", "List music providers and capabilities."),
-        new("players", "players", "List playback engines."),
+        new("players", "players", "Show the built-in audio engine and formats."),
         new("paths", "paths", "Show configuration and library paths."),
         new("auth", "auth <auth-provider>", "Show provider authentication state."),
         new("login", "login <auth-provider> [cookie]", "Sign in to a provider."),

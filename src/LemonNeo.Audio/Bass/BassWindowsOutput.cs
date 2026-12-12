@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using LemonNeo.Abstractions.Playback;
 using Microsoft.Extensions.Logging;
 using Un4seen.Bass;
 using Un4seen.Bass.AddOn.Mix;
@@ -8,7 +7,7 @@ using Un4seen.BassAsio;
 using Un4seen.BassWasapi;
 using BassApi = Un4seen.Bass.Bass;
 
-namespace LemonNeo.Plugin.Bass;
+namespace LemonNeo.Audio;
 
 /// <summary>Owns one active Windows output and its mixer. The prepared stream owns the decoder.</summary>
 internal sealed class BassWindowsOutput(AudioOutputBackend backend, int source) : IDisposable
@@ -44,8 +43,8 @@ internal sealed class BassWindowsOutput(AudioOutputBackend backend, int source) 
         try
         {
             var info = BassApi.BASS_ChannelGetInfo(source)
-                       ?? throw BassPlayer.BassFailure("read the decoded audio format");
-            if (!BassApi.BASS_SetDevice(decodeDevice)) throw BassPlayer.BassFailure("select the decoding device");
+                       ?? throw AudioEngine.BassFailure("read the decoded audio format");
+            if (!BassApi.BASS_SetDevice(decodeDevice)) throw AudioEngine.BassFailure("select the decoding device");
             // Default BASS playback already has its own asynchronous playback buffer.
             // WASAPI and ASIO pull from a decode-only mixer on the device thread.
             if (configuration.Backend != AudioOutputBackend.Default)
@@ -53,7 +52,7 @@ internal sealed class BassWindowsOutput(AudioOutputBackend backend, int source) 
                 output._buffer = new BassPcmBuffer(source, info.freq, info.chans);
                 float volume = 1;
                 if (!BassApi.BASS_ChannelGetAttribute(source, BASSAttribute.BASS_ATTRIB_VOL, ref volume))
-                    throw BassPlayer.BassFailure("read the decoder volume");
+                    throw AudioEngine.BassFailure("read the decoder volume");
                 output.SetVolume(volume);
             }
             var device = configuration.DeviceId is null ? -1 : EnumerateDevices(configuration.Backend)
@@ -187,7 +186,7 @@ internal sealed class BassWindowsOutput(AudioOutputBackend backend, int source) 
     public void SetVolume(float volume)
     {
         if (_buffer is not null && !BassApi.BASS_ChannelSetAttribute(_buffer.Channel, BASSAttribute.BASS_ATTRIB_VOL, volume))
-            throw BassPlayer.BassFailure("set the buffered output volume");
+            throw AudioEngine.BassFailure("set the buffered output volume");
     }
 
     public int ReadFft(float[] buffer, int flags)
@@ -301,7 +300,7 @@ internal sealed class BassWindowsOutput(AudioOutputBackend backend, int source) 
         _mixer = BassMix.BASS_Mixer_StreamCreate(rate, channels, flags);
         if (_mixer == 0 || !BassMix.BASS_Mixer_StreamAddChannel(_mixer, MixerInput,
                 BASSFlag.BASS_MIXER_BUFFER | BASSFlag.BASS_MIXER_DOWNMIX | BASSFlag.BASS_MIXER_LIMIT))
-            throw BassPlayer.BassFailure("configure the output mixer");
+            throw AudioEngine.BassFailure("configure the output mixer");
         _rate = rate;
         _channels = channels;
     }

@@ -23,7 +23,7 @@ English | [简体中文](README.zh-CN.md)
 
 Lemon Neo gathers your music into one library. Bring local files, sign in to the online services you already use, and keep playlists, queue, lyrics, and artwork together on your own machine — nothing is locked to a single provider.
 
-Everything beyond the library itself comes from plugins: sources, decoders, lyrics and metadata, account sign-in, and operating-system integration. Add or remove any of them by dropping a folder into `plugins/`, so the app stays small and no music service is built into it.
+Lemon Neo includes the BASS audio engine for local playback. Plugins supply music sources, lyrics, metadata, account sign-in and operating-system integration.
 
 A desktop app and a terminal client share the same core, library, and settings. Lemon Neo is a free software under the GPL-3.0 and currently in preview — expect rough edges and changing behavior.
 
@@ -70,7 +70,7 @@ The same app, library, and features on Windows and macOS:
 
 ### Pluggable services
 
-Everything beyond your library is a plugin: sources, decoders, lyrics, metadata, accounts, and system integration. Run it entirely local with a folder of files and a decoder, or stack online services on top — and uninstall any of it by removing a folder. A plugin that is incompatible or fails to start is reported with the reason and skipped, so the rest of the app keeps working.
+Import a folder and play local music with no plugins installed. Add online services and system controls by placing their folders in `plugins/`. Remove a folder to uninstall the plugin. The app skips incompatible plugins and reports startup failures.
 
 → Capability reference and authoring guide: [docs/plugins.md](docs/plugins.md)
 
@@ -97,7 +97,7 @@ Metadata is not tied to whichever service a track came from:
 
 - **Appearance** — light, dark, or system; accent palettes or colors derived from the track's artwork; the mesh background and visualizer tuned with presets or turned off; a reduced-motion option.
 - **Lyrics** — font size, bold, alignment, translation and romanization toggles, one or two lines, and a floating desktop lyrics window you can place anywhere.
-- **Playback** — preferred audio quality and decoder, playback modes, and source choice when several plugins can play the same track.
+- **Playback** — preferred audio quality, playback modes, and source choice when several plugins can play the same track.
 - **Library** — drag-and-drop playlists, folder import with embedded covers and tags, remote playlist import and export, and moving your library or cache without restarting. Optional [one-way source sync](docs/playlist-sync.md) supports manual sync and automatic-sync pauses for one or all playlists. Metadata matching and external ID edits remain available in synced playlists. Create an editable copy or convert to a local playlist to change membership.
 
 ---
@@ -106,7 +106,6 @@ Metadata is not tied to whichever service a track came from:
 
 | Plugin | Role | Platforms |
 | --- | --- | --- |
-| `LemonNeo.Plugin.Bass` | Playback engine on BASS + BASSFLAC | all |
 | `LemonNeo.Plugin.WindowsSmtc` | System Media Transport Controls | Windows |
 | `LemonNeo.Plugin.MacNowPlaying` | macOS Now Playing | macOS |
 | `LemonNeo.Plugin.Netease` | Netease Cloud Music user library | all |

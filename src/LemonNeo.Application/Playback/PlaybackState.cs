@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using LemonNeo.Core.Playback;
-using LemonNeo.Abstractions.Playback;
 
 namespace LemonNeo.Application.Playback;
 
@@ -23,8 +22,7 @@ public sealed record PlaybackResumeState(
 
 public sealed record PlaybackPreferences(
     double Volume = 1,
-    AudioQuality Quality = AudioQuality.Automatic,
-    string? PreferredPlayerId = null)
+    AudioQuality Quality = AudioQuality.Automatic)
 {
     public bool PreferCachedResources { get; init; }
     public bool FadePlayback { get; init; } = true;
@@ -41,15 +39,6 @@ public sealed record EqualizerPreset(string Name, ImmutableArray<double> Gains)
 {
     public ImmutableArray<EqBand> Bands { get; init; } = [];
     public bool Parametric { get; init; }
-}
-
-public static class MixerOutput
-{
-    public static string Key(IPlayerProvider player)
-    {
-        var output = (player as IAudioOutputConfigurable)?.OutputConfiguration;
-        return $"{player.Id}/{output?.Backend ?? AudioOutputBackend.Default}/{output?.DeviceId}";
-    }
 }
 
 public sealed record DecodePreferences
