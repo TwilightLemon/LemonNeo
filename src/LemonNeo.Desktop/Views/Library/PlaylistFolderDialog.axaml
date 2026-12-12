@@ -1,0 +1,20 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:i18n="using:LemonNeo.Desktop.Services"
+        x:Class="LemonNeo.Desktop.Views.Library.PlaylistFolderDialog"
+        Classes="acrylicDialog" Width="420" SizeToContent="Height" CanResize="False"
+        Title="{Translate {x:Static i18n:LanguageManager+Keys.PlaylistFolder}}" WindowStartupLocation="CenterOwner">
+    <StackPanel Margin="24" Spacing="14">
+        <TextBlock Classes="section" Text="{Translate {x:Static i18n:LanguageManager+Keys.PlaylistFolder}}" />
+        <TextBox Name="FolderName" PlaceholderText="{Translate {x:Static i18n:LanguageManager+Keys.FolderExample}}" />
+        <ListBox Name="Options" MaxHeight="240" />
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+            <Button Name="CancelButton" IsCancel="True" Content="{Translate {x:Static i18n:LanguageManager+Keys.Cancel}}" />
+            <Button Name="SaveButton" Classes="primary" IsDefault="True">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <Path Classes="icon small" Data="{StaticResource Icon.Done}" />
+                    <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.Save}}" />
+                </StackPanel>
+            </Button>
+        </StackPanel>
+    </StackPanel>
+</Window>

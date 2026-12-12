@@ -10,10 +10,17 @@ public sealed partial class MainViewModel
 {
     internal LibraryPreferences Preferences => Context.Settings.Get<LibraryPreferences>();
 
+    public bool IsFavorite => Playback.Snapshot.CurrentTrack is { } track &&
+        Context.Playlists.FirstOrDefault(p => p.Id == Preferences.FavoritePlaylistId)?
+            .Items.Any(i => i.Track.Id == track.Id) == true;
+
+    private void RefreshFavorite(object? sender, EventArgs e) => OnPropertyChanged(nameof(IsFavorite));
+
     internal Task SetFavoriteAsync(Playlist target) => ExecuteAsync(async ct =>
     {
         Context.Settings.Apply<LibraryPreferences>(p => p with { FavoritePlaylistId = target.Id });
         await _host.Settings.SaveAsync(ct);
+        OnPropertyChanged(nameof(IsFavorite));
         Notify(NotificationLevel.Success, LanguageManager.Keys.FavoriteSet, target.Name);
     });
 
@@ -29,7 +36,7 @@ public sealed partial class MainViewModel
     });
 
     internal Task AddToListsAsync(Track[] tracks, Playlist[] targets, string? create, bool atStart,
-        Func<string, Track[], Task<Track[]?>> filter, bool favorite = false) => ExecuteAsync(async ct =>
+        Func<string, Track[], Track[], Task<Track[]?>> filter, bool favorite = false) => ExecuteAsync(async ct =>
     {
         var service = _host.Get<PlaylistService>();
         var library = _host.Get<LibraryService>();
@@ -37,11 +44,11 @@ public sealed partial class MainViewModel
         var batches = new Dictionary<Playlist, Track[]>();
         foreach (var target in targets)
         {
-            var filtered = await filter(target.Name, target.Items.Select(i => i.Track).ToArray());
+            var filtered = await filter(target.Name, target.Items.Select(i => i.Track).ToArray(), tracks);
             if (filtered is null) return;
             if (filtered.Length > 0) batches.Add(target, filtered);
         }
-        var fresh = create is null ? null : await filter(create, []);
+        var fresh = create is null ? null : await filter(create, [], tracks);
         if (create is not null && fresh is null || create is null && batches.Count == 0) return;
         if (targets.Any(p => !EditablePlaylists.Contains(p))) return;
         var added = new List<(Guid Playlist, Guid Item)>();

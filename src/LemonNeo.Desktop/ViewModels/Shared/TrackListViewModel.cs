@@ -17,7 +17,7 @@ public abstract class TrackListViewModel : PageViewModel
     private readonly TrackCollection<TrackRow> _tracks = [];
     private TrackRow[] _rows = [];
     private string _filter = "";
-    private string _appliedFilter = "";
+    private string? _appliedFilter = "";
     private bool _hasPlayingTrack;
     private bool _isSelectionMode;
     private bool _needsRefresh;
@@ -166,6 +166,12 @@ public abstract class TrackListViewModel : PageViewModel
         SelectedTrack = saved.SelectedKey is { } key ? Tracks.FirstOrDefault(row => RowKey(row) == key) : null;
     }
 
+
+    protected void RefreshProjection()
+    {
+        _appliedFilter = null; // Sorting can move every row. Publish a single collection reset.
+        RefreshTracks();
+    }
 
     protected virtual void RefreshTracks()
     {

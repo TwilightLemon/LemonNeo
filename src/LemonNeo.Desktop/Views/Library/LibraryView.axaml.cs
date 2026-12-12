@@ -1,15 +1,15 @@
 using Avalonia;
-using LemonNeo.Application.Library;
-using LemonNeo.Desktop.ViewModels.Shell;
-using LemonNeo.Desktop.Services;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using LemonNeo.Application.Library;
 using LemonNeo.Desktop.Controls.Shared;
+using LemonNeo.Desktop.Services;
 using LemonNeo.Desktop.ViewModels.Library;
 using LemonNeo.Desktop.ViewModels.Shared;
+using LemonNeo.Desktop.ViewModels.Shell;
 using LemonNeo.Desktop.Views.Shell;
 
 namespace LemonNeo.Desktop.Views.Library;
@@ -44,6 +44,7 @@ public partial class LibraryView : UserControl
 
     internal (Guid? ItemId, bool After) PreviewFileDrop(DragEventArgs args, Control playbackBar)
     {
+        if (DataContext is LibraryViewModel { IsSorted: true }) return default;
         var position = args.GetPosition(TrackList);
         var top = LibraryTools.TranslatePoint(new Point(0, LibraryTools.Bounds.Height), TrackList)?.Y ?? 0;
         var bottom = playbackBar.TranslatePoint(default, TrackList)?.Y ?? TrackList.Bounds.Height;
@@ -66,6 +67,26 @@ public partial class LibraryView : UserControl
                 TrackList.ScrollIntoView(row);
                 TrackList.Focus();
             }, DispatcherPriority.Loaded);
+    }
+
+    private void OnSort(object? sender, RoutedEventArgs args)
+    {
+        if (sender is not Button button || DataContext is not LibraryViewModel vm ||
+            TopLevel.GetTopLevel(this)?.DataContext is not MainViewModel shell) return;
+        var menu = new MenuFlyout();
+        var text = shell.SharedContext.Text;
+        foreach (var option in Enum.GetValues<TrackSort>())
+            menu.Items.Add(PlaylistMenu.Item(button, text["Sort" + option], vm.Sort == option ? "Done" : null, () =>
+            {
+                vm.SortBy(option);
+                return Task.CompletedTask;
+            }));
+        if (vm.IsSorted && vm.CanEditPlaylist)
+        {
+            menu.Items.Add(new Separator());
+            menu.Items.Add(PlaylistMenu.Item(button, text[LanguageManager.Keys.SaveOrder], "Save", vm.SaveOrderAsync));
+        }
+        menu.ShowAt(button);
     }
 
     private async void OnMoveToPlaylist(object? sender, RoutedEventArgs args)

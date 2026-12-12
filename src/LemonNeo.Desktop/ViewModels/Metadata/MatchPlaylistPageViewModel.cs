@@ -7,6 +7,7 @@ using LemonNeo.Application.Library;
 using LemonNeo.Application.Providers;
 using LemonNeo.Core.Library;
 using LemonNeo.Desktop.Services;
+using LemonNeo.Desktop.ViewModels.Library;
 using LemonNeo.Desktop.ViewModels.Shared;
 
 namespace LemonNeo.Desktop.ViewModels.Metadata;
@@ -63,7 +64,7 @@ public sealed partial class MatchPlaylistPageViewModel : PageViewModel
             Results.Clear();
             OnPropertyChanged(nameof(HasResults));
             var playlists = _host.Get<PlaylistService>();
-            var tracks = playlists.GetRequired(_playlistId).Items
+            var tracks = TrackSorting.Order(playlists.GetRequired(_playlistId), TrackSort.Manual)
                 .Select((item, index) => (Item: item, Number: index + 1))
                 .DistinctBy(entry => entry.Item.Track.Id)
                 .ToArray();
@@ -118,7 +119,7 @@ public sealed partial class MatchPlaylistPageViewModel : PageViewModel
         var item = playlist.Items.FirstOrDefault(candidate => candidate.Id == row.PlaylistItemId)
                    ?? playlist.Items.FirstOrDefault(candidate => candidate.Track.Id == row.Original.Id);
         if (item is null) return Task.CompletedTask;
-        var number = playlist.Items.IndexOf(item) + 1;
+        var number = TrackSorting.Order(playlist, TrackSort.Manual).ToList().IndexOf(item) + 1;
         return _navigation.OpenEditorAsync(new TrackRow(item.Track, number, _text, PlaylistId: _playlistId,
             PlaylistItemId: item.Id));
     }

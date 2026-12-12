@@ -22,6 +22,7 @@ public partial class PlaylistPickerDialog : Window
         {
             Title = Heading.Text = text[LanguageManager.Keys.MoveToPlaylist];
             Confirm.IsVisible = Create.IsVisible = false;
+            Search.PlaceholderText = text[LanguageManager.Keys.PlaylistSearch];
         }
         var preferences = shell.Preferences;
         var selected = new HashSet<Playlist>();
@@ -35,7 +36,7 @@ public partial class PlaylistPickerDialog : Window
             if (target.Id == moveFrom) continue;
             var count = target.Items.Select(i => i.Track.Id).Distinct().Count(trackIds.Contains);
             var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto") };
-            var check = new CheckBox { IsVisible = moveFrom is null };
+            var check = new CheckBox { MinWidth = 24, IsVisible = moveFrom is null };
             AutomationProperties.SetName(check, target.Name);
             check.IsCheckedChanged += (_, _) =>
             {
@@ -46,8 +47,11 @@ public partial class PlaylistPickerDialog : Window
             var name = new Button
             {
                 Content = new TextBlock { Text = target.Name, TextTrimming = TextTrimming.CharacterEllipsis },
-                Classes = { "ghost" }, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch
+                Classes = { "ghost" }, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Left,
+                Padding = new Thickness(8, 4)
             };
+            ToolTip.SetTip(name, target.Name);
             name.Click += (_, _) =>
             {
                 if (selected.Count == 0) Close(new PlaylistChoice([target], null, AtStart.IsChecked == true));
@@ -65,9 +69,10 @@ public partial class PlaylistPickerDialog : Window
                 {
                     Data = (Geometry)this.FindResource("Icon.Heart")!, Classes = { "icon", "small" }
                 },
-                Classes = { "ghost", "compact", "icon" }
+                Classes = { "ghost", "compact", "icon", "favorite" }, IsVisible = moveFrom is null
             };
             heart.Classes.Set("active", preferences.FavoritePlaylistId == target.Id);
+            AutomationProperties.SetName(heart, text[LanguageManager.Keys.ChooseFavorite]);
             ToolTip.SetTip(heart, text[LanguageManager.Keys.ChooseFavorite]);
             heart.Click += async (_, _) =>
             {
@@ -85,6 +90,7 @@ public partial class PlaylistPickerDialog : Window
         void UpdateConfirm()
         {
             Confirm.IsEnabled = selected.Count > 0;
+            Confirm.IsVisible = selected.Count > 0 && moveFrom is null;
             ConfirmLabel.Text = text.Format(LanguageManager.Keys.ChooseLists, selected.Count);
         }
         void Filter()
@@ -93,6 +99,8 @@ public partial class PlaylistPickerDialog : Window
             foreach (var pair in rows)
                 pair.Row.IsVisible = pair.Target.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase);
             Create.IsEnabled = query.Length > 0;
+            Empty.IsVisible = rows.All(r => !r.Row.IsVisible);
+            Empty.Text = text[rows.Count == 0 && moveFrom is not null ? "NoTargetPlaylists" : "NoResults"];
         }
         CancelButton.Click += (_, _) => Close();
         Confirm.Click += (_, _) => Close(new PlaylistChoice(selected.ToArray(), null, AtStart.IsChecked == true));

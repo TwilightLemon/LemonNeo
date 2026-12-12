@@ -18,6 +18,24 @@ public sealed class PlaylistMenuItemViewModel : ObservableObject
     }
 
     public Guid Id { get; }
+    public string? Heading { get; private set; }
+    public bool HasHeading => Heading is not null;
+    public bool IsPinned { get; private set; }
+    public bool IsFolder { get; private set; }
+    public bool IsRemote { get; private set; }
+    public bool HasError { get; private set; }
+    public string? SourceHint { get; private set; }
+
+    internal void SetGroup(string? heading, bool pinned, PlaylistMirror? mirror, string source)
+    {
+        Heading = heading;
+        IsPinned = pinned;
+        HasError = mirror?.LastError is not null;
+        IsFolder = !HasError && mirror?.SourceKind == PlaylistSourceKind.Folder;
+        IsRemote = !HasError && mirror?.SourceKind == PlaylistSourceKind.Provider;
+        SourceHint = mirror?.LastError ?? mirror?.DirectoryPath ?? source;
+        OnPropertyChanged(string.Empty);
+    }
     public ArtworkService ArtworkLoader { get; }
 
     public Uri? ArtworkUri

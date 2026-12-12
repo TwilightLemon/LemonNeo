@@ -1,10 +1,47 @@
+using LemonNeo.Core.Library;
+using LemonNeo.Core.Music;
 using LemonNeo.Desktop.Config;
+using LemonNeo.Desktop.ViewModels.Library;
 using Xunit;
 
 namespace LemonNeo.Desktop.Tests;
 
 public class PlaylistPreferencesTests
 {
+    [Fact]
+    public void FolderAssignmentsAreIndependentAndNormalizeNestedPaths()
+    {
+        var id = Guid.NewGuid();
+        var original = new LibraryPreferences();
+        var changed = original.WithFolder(id, "  Travel / / Car / ");
+        Assert.Empty(original.PlaylistFolders);
+        Assert.Equal("Travel / Car", changed.PlaylistFolders[id]);
+        Assert.Equal(PlaylistGrouping.Folder, changed.Grouping);
+        Assert.Empty(changed.WithFolder(id, "").PlaylistFolders);
+    }
+
+    [Theory]
+    [InlineData(TrackSort.Manual, "BAC")]
+    [InlineData(TrackSort.Newest, "CBA")]
+    [InlineData(TrackSort.Oldest, "ABC")]
+    [InlineData(TrackSort.Title, "ABC")]
+    [InlineData(TrackSort.Artist, "CBA")]
+    [InlineData(TrackSort.Album, "BAC")]
+    [InlineData(TrackSort.Duration, "ABC")]
+    public void SortingLeavesSourceIntactAndKeepsManualOrderOnTies(TrackSort sort, string expected)
+    {
+        PlaylistItem Item(string name, int day, string key, string artist, int? seconds) => new()
+        {
+            AddedAt = DateTimeOffset.UnixEpoch.AddDays(day), SortKey = key,
+            Track = new Track { Title = name, Id = new("test", name), Artists = [new ArtistRef { Name = artist }],
+                Duration = seconds is { } duration ? TimeSpan.FromSeconds(duration) : null }
+        };
+        var p = new Playlist { Name = "test", Items = [Item("A", 1, "20", "Z", 5),
+            Item("B", 2, "10", "Y", 6), Item("C", 3, "30", "X", null)] };
+        Assert.Equal(expected, string.Concat(TrackSorting.Order(p, sort).Select(i => i.Track.Title)));
+        Assert.Equal(["20", "10", "30"], p.Items.Select(i => i.SortKey));
+    }
+
     [Fact]
     public void RecentDestinationsMoveToFrontAndStayUniqueAndBounded()
     {

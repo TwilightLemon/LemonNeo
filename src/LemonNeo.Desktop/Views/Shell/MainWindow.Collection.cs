@@ -15,7 +15,7 @@ public partial class MainWindow
         var choice = await new PlaylistPickerDialog(shell, tracks).ShowDialog<PlaylistChoice?>(this);
         if (choice is not null)
             await shell.AddToListsAsync(tracks, choice.Targets, choice.Create, choice.AtStart,
-                (name, existing) => ReviewIncomingAsync(shell, name, existing, tracks));
+                (name, existing, batch) => ReviewIncomingAsync(shell, name, existing, batch));
     }
 
     private async Task<Track[]?> ReviewIncomingAsync(MainViewModel shell, string name, Track[] existing, Track[] incoming)
@@ -50,6 +50,7 @@ public partial class MainWindow
         var target = shell.EditablePlaylists.FirstOrDefault(p => p.Id == preferences.FavoritePlaylistId);
         await shell.AddToListsAsync([track], target is null ? [] : [target],
             target is null ? shell.SharedContext.Text[LanguageManager.Keys.FavoriteName] : null,
-            preferences.InsertAtStart, (name, existing) => ReviewIncomingAsync(shell, name, existing, [track]), favorite: true);
+            preferences.InsertAtStart, (name, existing, batch) => ReviewIncomingAsync(shell, name, existing, batch),
+            favorite: true);
     }
 }

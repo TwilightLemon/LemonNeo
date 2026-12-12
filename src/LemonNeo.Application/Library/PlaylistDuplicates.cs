@@ -67,7 +67,14 @@ public static class PlaylistDuplicates
             else if (Signature(t) is { } key && similar.TryGetValue(key, out var group) &&
                      group.FirstOrDefault(x => Math.Abs((x.Duration!.Value - t.Duration!.Value).TotalSeconds) <= 3) is { } near)
                 matches.Add(new(index, t, near, DuplicateKind.Similar));
-            else Remember(t); // Never recommend removing both sides of a comparison.
+            else
+            {
+                Remember(t);
+                continue;
+            }
+            // A similar version remains a separate native identity. Later copies of this
+            // exact version should be checked even if the first comparison is only a hint.
+            native.TryAdd(t.Id, t);
         }
         return matches;
     }

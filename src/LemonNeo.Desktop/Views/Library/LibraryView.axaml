@@ -43,6 +43,12 @@
                             <TextBlock Text="{Binding PlayLabel}" />
                         </StackPanel>
                     </Button>
+                    <Button Classes="ghost icon" Classes.active="{Binding IsSorted}" Click="OnSort"
+                            AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.SortTracks}}"
+                            ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.SortTracks}}"
+                            IsVisible="{Binding HasSelectedPlaylist}" IsEnabled="{Binding CanInteract}">
+                        <Path Classes="icon" Data="{StaticResource Icon.Sort}" />
+                    </Button>
                     <Button
                         AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.PlaylistMore}}"
                         Classes="ghost icon"

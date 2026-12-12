@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LemonNeo.Application.Library;
+using LemonNeo.Abstractions.Providers;
 using LemonNeo.Core.Library;
 using LemonNeo.Core.Music;
 using LemonNeo.Desktop.Config;
@@ -45,6 +46,8 @@ public sealed partial class MainViewModel : PageViewModel
         Navigation.PropertyChanged += OnNavigationChanged;
         Navigation.Initialize();
         Context.LibraryChanged += OnLibraryChanged;
+        Playback.MetadataChanged += RefreshFavorite;
+        Context.LibraryChanged += RefreshFavorite;
     }
 
     public DesktopContext SharedContext => Context;
@@ -66,7 +69,8 @@ public sealed partial class MainViewModel : PageViewModel
     }
 
     public LibraryViewModel Library =>
-        Navigation.GetPage<LibraryViewModel>(DesktopRoutes.Library, _selectedPlaylist?.Id);
+        Navigation.Current is LibraryViewModel { IsLibrary: true } current ? current :
+            Navigation.GetPage<LibraryViewModel>(DesktopRoutes.Library, _selectedPlaylist?.Id);
 
     internal Playlist? FileDropPlaylist => Navigation.Current is LibraryViewModel { CanEditPlaylist: true } page
         ? page.SelectedPlaylist
@@ -239,15 +243,42 @@ public sealed partial class MainViewModel : PageViewModel
 
     private void OnLibraryChanged(object? sender, EventArgs args)
     {
-        var values = Context.Playlists;
-        for (var i = Playlists.Count - 1; i >= 0; i--)
-            if (!values.Any(p => p.Id == Playlists[i].Id))
-                Playlists.RemoveAt(i);
-        for (var i = 0; i < values.Count; i++)
+        var preferences = Preferences;
+        var mirrors = _host.Get<LibraryService>().Current.Mirrors.ToDictionary(m => m.PlaylistId);
+        var providers = _host.Get<IProviderRegistry>();
+        var pinned = preferences.PinnedPlaylists.ToHashSet();
+        var query = PlaylistQuery.Trim();
+        var entries = Context.Playlists.Select(playlist =>
         {
-            var playlist = values[i];
+            var mirror = mirrors.GetValueOrDefault(playlist.Id);
+            var source = mirror switch
+            {
+                null => _text[LanguageManager.Keys.LocalLists],
+                { SourceKind: PlaylistSourceKind.Folder } => _text[LanguageManager.Keys.FolderLists],
+                _ => providers.Get(mirror.ProviderId)?.Descriptor.Name ?? mirror.ProviderId
+            };
+            var folder = preferences.PlaylistFolders.GetValueOrDefault(playlist.Id);
+            var group = preferences.Grouping switch
+            {
+                PlaylistGrouping.Source => source,
+                PlaylistGrouping.Folder => folder ?? _text[LanguageManager.Keys.NoFolder],
+                _ => ""
+            };
+            return (playlist, mirror, source, folder, group, pin: pinned.Contains(playlist.Id));
+        }).Where(e => e.playlist.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
+                      e.folder?.Contains(query, StringComparison.CurrentCultureIgnoreCase) == true)
+          .OrderByDescending(e => e.pin).ThenBy(e => e.pin ? "" : e.group, StringComparer.CurrentCultureIgnoreCase)
+          .ToList();
+        var visible = entries.Select(e => e.playlist.Id).ToHashSet();
+        for (var i = Playlists.Count - 1; i >= 0; i--)
+            if (!visible.Contains(Playlists[i].Id))
+                Playlists.RemoveAt(i);
+        var items = Playlists.ToDictionary(p => p.Id);
+        for (var i = 0; i < entries.Count; i++)
+        {
+            var playlist = entries[i].playlist;
             var artworkUri = PlaylistArtworkFiles.Resolve(_host.StorageLocations.LibraryDirectory, playlist.ArtworkUri);
-            var existing = Playlists.FirstOrDefault(p => p.Id == playlist.Id);
+            var existing = items.GetValueOrDefault(playlist.Id);
             if (existing is null)
             {
                 Playlists.Insert(i, new PlaylistMenuItemViewModel(playlist, artworkUri, _host.Get<ArtworkService>()));
@@ -255,17 +286,46 @@ public sealed partial class MainViewModel : PageViewModel
             else
             {
                 existing.Update(playlist, artworkUri);
-                var index = Playlists.IndexOf(existing);
-                if (index != i) Playlists.Move(index, i);
+                if (Playlists[i] != existing) Playlists.Move(Playlists.IndexOf(existing), i);
             }
+            var entry = entries[i];
+            var heading = !entry.pin && entry.group.Length > 0 &&
+                (i == 0 || entries[i - 1].pin || entries[i - 1].group != entry.group) ? entry.group : null;
+            Playlists[i].SetGroup(heading, entry.pin, entry.mirror, entry.source);
         }
 
         SyncPlaylistSelection();
     }
 
+    private string _playlistQuery = "";
+    public string PlaylistQuery
+    {
+        get => _playlistQuery;
+        set
+        {
+            if (SetProperty(ref _playlistQuery, value ?? "")) OnLibraryChanged(this, EventArgs.Empty);
+        }
+    }
+
+    internal bool CanArrange => CanInteract && Preferences.Grouping == PlaylistGrouping.Manual &&
+                                string.IsNullOrWhiteSpace(PlaylistQuery);
+
+    internal Task OrganizeAsync(Func<LibraryPreferences, LibraryPreferences> update) => ExecuteAsync(async ct =>
+    {
+        Context.Settings.Apply(update);
+        await _host.Settings.SaveAsync(ct);
+        OnLibraryChanged(this, EventArgs.Empty);
+    });
+
+    protected override void RefreshLocalizedProperties()
+    {
+        base.RefreshLocalizedProperties();
+        if (Context.IsInitialized) OnLibraryChanged(this, EventArgs.Empty);
+    }
+
     public Task ReorderPlaylistsAsync(PlaylistMenuItemViewModel source, PlaylistMenuItemViewModel target, bool after)
     {
-        if (!CanInteract || source.Id == target.Id) return Task.CompletedTask;
+        if (!CanArrange || source.IsPinned != target.IsPinned || source.Id == target.Id) return Task.CompletedTask;
         return ExecuteAsync(async ct =>
         {
             var ids = Context.Playlists.Select(p => p.Id).ToList();
@@ -312,6 +372,8 @@ public sealed partial class MainViewModel : PageViewModel
     {
         await Context.Synchronization.DisposeAsync();
         Context.LibraryChanged -= OnLibraryChanged;
+        Playback.MetadataChanged -= RefreshFavorite;
+        Context.LibraryChanged -= RefreshFavorite;
         Navigation.PropertyChanged -= OnNavigationChanged;
         _visualEffectsSubscription.Dispose();
         Context.DecoderControls.Dispose();

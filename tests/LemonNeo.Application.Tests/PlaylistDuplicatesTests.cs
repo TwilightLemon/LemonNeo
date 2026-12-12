@@ -26,6 +26,15 @@ public class PlaylistDuplicatesTests
         Assert.Equal(4, matches.Last().Index);
     }
 
+    [Fact]
+    public void ExactCopiesOfSimilarVersionsAreStillIdentified()
+    {
+        var other = Song("other");
+        var matches = PlaylistDuplicates.Incoming([Song("original")], [other, other]);
+        Assert.Equal([DuplicateKind.Similar, DuplicateKind.Native], matches.Select(m => m.Kind));
+        Assert.Same(other, matches[1].Existing);
+    }
+
     [Theory]
     [InlineData(KeepTrack.Oldest, 1)]
     [InlineData(KeepTrack.Newest, 0)]

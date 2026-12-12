@@ -72,6 +72,22 @@ public sealed class LocalMusicImportServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task SaveOrderRequiresCompleteEditableList()
+    {
+        var p = (await _import.ImportAsync([Write("a.wav"), Write("b.wav")], [], "Default")).Destination!;
+        var ids = p.Items.Select(i => i.Id).Reverse().ToArray();
+        Assert.Throws<ArgumentException>(() => _playlists.SaveOrder(p.Id, [ids[0], ids[0]]));
+        Assert.Throws<ArgumentException>(() => _playlists.SaveOrder(p.Id, [ids[0]]));
+        _playlists.SaveOrder(p.Id, ids);
+        await _library.SaveAsync();
+        await _library.LoadAsync();
+        Assert.Equal(["b", "a"], Titles(_playlists.GetRequired(p.Id)));
+        var folder = Directory.CreateDirectory(Path.Combine(_root, "Album")).FullName;
+        var synced = (await _import.ImportAsync([], [folder], "Default")).Destination!;
+        Assert.Throws<InvalidOperationException>(() => _playlists.SaveOrder(synced.Id, []));
+    }
+
+    [Fact]
     public async Task TransferPreservesOccurrenceAndRequestedOrderAcrossReload()
     {
         var source = (await _import.ImportAsync([Write("a.wav"), Write("b.wav")], [], "First")).Destination!;

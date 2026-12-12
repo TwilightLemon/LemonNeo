@@ -104,7 +104,9 @@ public sealed class LibraryViewModel : TrackListViewModel
                                 !_host.Get<PlaylistService>().IsReadOnly(SelectedTrack.PlaylistId.Value);
 
     public bool CanRemoveTracks => CanEditPlaylist && HasActionTracks;
-    public bool CanReorderTracks => CanEditPlaylist && IsSelectionMode && string.IsNullOrWhiteSpace(Filter);
+    public TrackSort Sort { get; private set; }
+    public bool IsSorted => Sort != TrackSort.Manual;
+    public bool CanReorderTracks => CanEditPlaylist && !IsSorted && IsSelectionMode && string.IsNullOrWhiteSpace(Filter);
     public bool CanMoveUp => CanEditTrack && SelectedTrack!.Number > 1;
     public bool CanMoveDown => CanEditTrack && SelectedTrack!.Number < SelectedPlaylist?.Items.Count;
     public override string PageTitle => SelectedPlaylist?.Name ?? base.PageTitle;
@@ -139,7 +141,7 @@ public sealed class LibraryViewModel : TrackListViewModel
             ? _host.Get<PlaybackSessionService>().Queue.Items
                 .Select((i, index) => new TrackRow(i.Track, index + 1, _text, i.Id, playbackEntry: i.PlaylistEntry))
             : SelectedPlaylist is { } playlist
-                ? playlist.Items.OrderBy(i => FractionalPlaylistOrderingService.Parse(i.SortKey)).ThenBy(i => i.Id)
+                ? TrackSorting.Order(playlist, Sort)
                     .Select((i, index) =>
                         new TrackRow(i.Track, index + 1, _text, PlaylistId: playlist.Id, PlaylistItemId: i.Id))
                 : Playlists.SelectMany(p => p.Items).Select(i => i.Track).DistinctBy(t => t.Id).OrderBy(t => t.Title)
@@ -169,6 +171,30 @@ public sealed class LibraryViewModel : TrackListViewModel
             await session.PlayItemsAsync(tracks, index, cancellationToken: ct);
         });
     }
+
+    internal void SortBy(TrackSort sort)
+    {
+        Sort = sort;
+        RefreshProjection();
+        OnPropertyChanged(nameof(IsSorted));
+    }
+
+    internal Task SaveOrderAsync() => ExecuteAsync(async ct =>
+    {
+        if (SelectedPlaylist is not { } playlist || IsMirrored || !IsSorted) return;
+        var service = _host.Get<PlaylistService>();
+        var previous = TrackSorting.Order(playlist, TrackSort.Manual).Select(i => i.Id).ToArray();
+        service.SaveOrder(playlist.Id, UnfilteredTracks.Select(r => r.PlaylistItemId!.Value).ToArray());
+        try { await _host.Get<LibraryService>().SaveAsync(ct); }
+        catch
+        {
+            service.SaveOrder(playlist.Id, previous);
+            throw;
+        }
+        SortBy(TrackSort.Manual);
+        Context.RefreshLibrary();
+        Notify(NotificationLevel.Success, LanguageManager.Keys.LibrarySaved);
+    });
 
     public Task ReloadLibraryAsync()
     {

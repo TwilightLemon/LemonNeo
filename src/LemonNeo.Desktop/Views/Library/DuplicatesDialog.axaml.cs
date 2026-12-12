@@ -42,7 +42,10 @@ public partial class DuplicatesDialog : Window
             AcceptLabel.Text = incoming is { } total
                 ? text.Format(LanguageManager.Keys.SkipChecked, total - count)
                 : text.Format(LanguageManager.Keys.RemoveChecked, count);
+            All.IsVisible = incoming is not null && count > 0;
+            if (incoming == count) AcceptLabel.Text = text[LanguageManager.Keys.SkipAll];
             Confirm.IsEnabled = incoming is not null || count > 0;
+            if (incoming is not null && count == 0) AcceptLabel.Text = text[LanguageManager.Keys.KeepAll];
         }
         void Refresh()
         {

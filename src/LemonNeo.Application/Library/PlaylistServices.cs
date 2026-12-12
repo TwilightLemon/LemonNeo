@@ -183,6 +183,17 @@ public sealed class PlaylistService(
         SetOrder(playlist, items);
     }
 
+    public void SaveOrder(Guid playlistId, IReadOnlyList<Guid> ids)
+    {
+        using var mutation = library.BeginMutation();
+        EnsureEditable(playlistId);
+        var playlist = GetRequired(playlistId);
+        var items = playlist.Items.ToDictionary(i => i.Id);
+        if (ids.Count != items.Count || !items.Keys.ToHashSet().SetEquals(ids))
+            throw new ArgumentException("The playlist changed. Refresh and try again.");
+        SetOrder(playlist, ids.Select(id => items[id]));
+    }
+
     private void SetOrder(Playlist playlist, IEnumerable<PlaylistItem> items)
     {
         var index = 0;

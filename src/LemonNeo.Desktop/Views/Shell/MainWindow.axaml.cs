@@ -118,7 +118,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         AttachFileDrop();
         MainNotifications.MaxWidth = NotificationMaxWidth;
-        _ = new ListReorderBehavior(PlaylistList, () => DataContext is MainViewModel { CanInteract: true },
+        _ = new ListReorderBehavior(PlaylistList, () => DataContext is MainViewModel { CanArrange: true },
             (source, target, after) => DataContext is MainViewModel vm &&
                                        source is PlaylistMenuItemViewModel playlist &&
                                        target is PlaylistMenuItemViewModel destination

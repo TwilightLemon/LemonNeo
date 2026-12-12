@@ -76,7 +76,7 @@
                 <Button Classes="ghost compact icon" Command="{Binding AppendCommand}" IsEnabled="{Binding HasActionTracks}"
                         AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.AddToQueue}}"
                         ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.AddToQueue}}">
-                    <Path Classes="icon" Data="{StaticResource Icon.AddToPlaylist}" />
+                    <Path Classes="icon" Data="{StaticResource Icon.Queue}" />
                 </Button>
                 <shared:AddToPlaylistButton IsCompact="True" IsGhost="True" IsIconOnly="True" Margin="0,1,6,1" />
                 <ContentPresenter Content="{Binding SelectionActions, ElementName=Root}" VerticalAlignment="Center" />

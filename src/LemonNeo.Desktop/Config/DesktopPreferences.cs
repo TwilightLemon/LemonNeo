@@ -25,6 +25,9 @@ public static class DesktopPreferences
         });
         settings.Register(nameof(LibraryPreferences), new LibraryPreferences(), value => value with
         {
+            PinnedPlaylists = (value.PinnedPlaylists ?? []).Distinct().ToArray(),
+            Grouping = Enum.IsDefined(value.Grouping) ? value.Grouping : PlaylistGrouping.Manual,
+            PlaylistFolders = value.PlaylistFolders ?? [],
             RecentPlaylists = (value.RecentPlaylists ?? []).Distinct().Take(5).ToArray(),
             PlaylistOrder = (value.PlaylistOrder ?? []).Distinct().ToArray()
         });
