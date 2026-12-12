@@ -4,7 +4,7 @@
     xmlns:shared="using:LemonNeo.Desktop.Controls.Shared"
     xmlns:i18n="using:LemonNeo.Desktop.Services" xmlns:vm="using:LemonNeo.Desktop.ViewModels.Tools"
     x:Class="LemonNeo.Desktop.Views.Playback.EqualizerDialog" x:DataType="vm:ProfileEditorViewModel"
-    Title="{Translate {x:Static i18n:LanguageManager+Keys.Mixer}}" Width="712" MinWidth="532" MaxHeight="800"
+    Title="{Translate {x:Static i18n:LanguageManager+Keys.Mixer}}" Width="744" MinWidth="556" MaxHeight="810"
     SizeToContent="Height" WindowStartupLocation="CenterOwner">
     <Window.Styles>
         <Style Selector="NumericUpDown">
@@ -58,7 +58,7 @@
     </Window.Styles>
     <Grid RowDefinitions="*,Auto" Margin="22,18,22,20">
         <ScrollViewer>
-            <StackPanel Spacing="16" Margin="2,0,2,6">
+            <StackPanel Spacing="12" Margin="2,0,8,6">
                 <Border Background="{DynamicResource Brush.SurfaceRaised}" CornerRadius="{DynamicResource Radius.Control}" Padding="14,11">
                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
                         <Path Classes="icon large accent" Data="{StaticResource Icon.Mixer}" />
@@ -72,9 +72,10 @@
                     </Grid>
                 </Border>
                 <views:ProfileScopeView IsEnabled="{Binding !EditingPreset}" />
-                <StackPanel Spacing="12" IsEnabled="{Binding CanEditProfile}">
+                <StackPanel Spacing="10" IsEnabled="{Binding CanEditProfile}">
                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
-                        <TextBlock MinWidth="64" VerticalAlignment="Center" Text="{Translate {x:Static i18n:LanguageManager+Keys.EqPreset}}" />
+                        <ComboBox Width="148" ItemsSource="{Binding EqModes}" SelectedIndex="{Binding EqMode}"
+                                  AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.MixerEqMode}}" />
                         <Grid Grid.Column="1" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6" IsVisible="{Binding !EditingPreset}">
                             <ComboBox ItemsSource="{Binding Presets}" SelectedItem="{Binding SelectedPreset}" HorizontalAlignment="Stretch"
                                       PlaceholderText="{Translate {x:Static i18n:LanguageManager+Keys.EqCustom}}"
@@ -129,23 +130,110 @@
                             <controls:EqualizerCurveEditor Focusable="True" Background="Transparent" PointFill="{DynamicResource Brush.SurfaceRaised}"
                                 Foreground="{DynamicResource Brush.TextSecondary}" CurveBrush="{DynamicResource Brush.AccentText}"
                                 BorderBrush="{DynamicResource Brush.Border}" Gains="{Binding CurveGains, Mode=TwoWay}"
+                                Bands="{Binding ParametricBands, Mode=TwoWay}" Correction="{Binding Correction}"
                                 SelectedIndex="{Binding SelectedBandIndex, Mode=TwoWay}" SampleRate="{Binding PreviewSampleRate}"
                                 AutomationProperties.HelpText="{Translate {x:Static i18n:LanguageManager+Keys.EqCurveHint}}"
                                 AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.Equalizer}}" />
                         </Grid>
                     </Border>
+                    <TextBlock Classes="caption" IsVisible="{Binding ShowCombined}"
+                               Text="{Translate {x:Static i18n:LanguageManager+Keys.AutoEqCombined}}" />
                     <Grid ColumnDefinitions="0.86*,*,*" ColumnSpacing="12" RowDefinitions="Auto,Auto" RowSpacing="6">
                         <TextBlock Classes="muted" Text="{Translate {x:Static i18n:LanguageManager+Keys.EqBand}}" />
                         <TextBlock Grid.Column="1" Classes="muted" Text="{Translate {x:Static i18n:LanguageManager+Keys.EqGain}}" />
                         <TextBlock Grid.Column="2" Classes="muted" Text="{Translate {x:Static i18n:LanguageManager+Keys.PlaybackSpeed}}" />
-                        <ComboBox Grid.Row="1" HorizontalAlignment="Stretch" ItemsSource="{Binding FrequencyLabels}"
+                        <ComboBox Grid.Row="1" HorizontalAlignment="Stretch" ItemsSource="{Binding BandOptions}"
                             SelectedIndex="{Binding SelectedBandIndex}" AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.EqBand}}" />
                         <NumericUpDown Grid.Row="1" Grid.Column="1" Minimum="-12" Maximum="12" Increment="0.5" FormatString="0.##"
                             Value="{Binding SelectedGain, Mode=TwoWay}" AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.EqGain}}" />
                         <NumericUpDown Grid.Row="1" Grid.Column="2" Minimum="0.5" Maximum="2" Increment="0.05" FormatString="0.00"
                             Value="{Binding Speed, Mode=TwoWay}" AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.PlaybackSpeed}}" />
                     </Grid>
+                    <Grid ColumnDefinitions="0.86*,*,*" ColumnSpacing="12" RowDefinitions="Auto,Auto" RowSpacing="6"
+                          IsVisible="{Binding Parametric}">
+                        <TextBlock Classes="muted" Text="{Translate {x:Static i18n:LanguageManager+Keys.MixerFilter}}" />
+                        <TextBlock Grid.Column="1" Classes="muted" Text="{Translate {x:Static i18n:LanguageManager+Keys.MixerFrequency}}" />
+                        <TextBlock Grid.Column="2" Classes="muted" Text="Q" />
+                        <ComboBox Grid.Row="1" HorizontalAlignment="Stretch" ItemsSource="{Binding FilterNames}"
+                                  SelectedIndex="{Binding FilterIndex}" AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.MixerFilter}}" />
+                        <NumericUpDown Grid.Row="1" Grid.Column="1" Minimum="20" Maximum="20000" Increment="1" FormatString="0"
+                            Value="{Binding BandFrequency, Mode=TwoWay}" AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.MixerFrequency}}" />
+                        <NumericUpDown Grid.Row="1" Grid.Column="2" Minimum="0.1" Maximum="20" Increment="0.1" FormatString="0.##"
+                            Value="{Binding BandQ, Mode=TwoWay}" AutomationProperties.Name="Q" />
+                    </Grid>
+                    <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="6" IsVisible="{Binding Parametric}">
+                        <Button Classes="compact ghost" Command="{Binding AddBandCommand}" IsEnabled="{Binding CanAddBand}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <Path Classes="icon small" Data="{StaticResource Icon.Add}" />
+                                <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.MixerAddBand}}" />
+                            </StackPanel>
+                        </Button>
+                        <Button Grid.Column="1" Classes="compact ghost" Command="{Binding RemoveBandCommand}" IsEnabled="{Binding CanRemoveBand}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <Path Classes="icon small" Data="{StaticResource Icon.Trash}" />
+                                <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.MixerRemoveBand}}" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                    <Expander CornerRadius="{DynamicResource Radius.Control}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                              Header="{Translate {x:Static i18n:LanguageManager+Keys.MixerEffects}}">
+                        <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="8" ColumnSpacing="16">
+                            <CheckBox IsChecked="{Binding AutoPreamp}" Content="{Translate {x:Static i18n:LanguageManager+Keys.MixerAuto}}" />
+                            <Button Grid.Column="1" Classes="icon ghost compact" HorizontalAlignment="Right" Command="{Binding ResetEffectsCommand}"
+                                    ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.MixerResetEffects}}">
+                                <Path Classes="icon" Data="{StaticResource Icon.Reset}" />
+                            </Button>
+                            <TextBlock Grid.Row="1" Classes="muted" Text="{Translate {x:Static i18n:LanguageManager+Keys.MixerPreamp}}" />
+                            <TextBlock Grid.Row="1" Grid.Column="1" Classes="muted" Text="{Translate {x:Static i18n:LanguageManager+Keys.MixerWidth}}" />
+                            <Border Grid.Row="2" IsVisible="{Binding AutoPreamp}" CornerRadius="{DynamicResource Radius.Control}"
+                                    Background="{DynamicResource Brush.Surface}" Height="40">
+                                <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource Brush.AccentText}" Text="{Binding EffectivePreamp}" />
+                            </Border>
+                            <NumericUpDown Grid.Row="2" Minimum="-30" Maximum="12" Increment="0.5" FormatString="0.##"
+                                Value="{Binding Preamp, Mode=TwoWay}" IsVisible="{Binding !AutoPreamp}"
+                                AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.MixerPreamp}}" />
+                            <NumericUpDown Grid.Row="2" Grid.Column="1" IsEnabled="{Binding Stereo}" Minimum="0" Maximum="150" Increment="5" FormatString="0"
+                                Value="{Binding WidthPercent, Mode=TwoWay}" AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.MixerWidth}}" />
+                            <TextBlock Grid.Row="3" Classes="muted" Text="{Translate {x:Static i18n:LanguageManager+Keys.MixerCrossfeed}}" />
+                            <TextBlock Grid.Row="3" Grid.Column="1" Classes="muted" Text="{Translate {x:Static i18n:LanguageManager+Keys.MixerCompression}}" />
+                            <ComboBox Grid.Row="4" IsEnabled="{Binding Stereo}" HorizontalAlignment="Stretch" ItemsSource="{Binding CrossfeedNames}" SelectedIndex="{Binding CrossfeedIndex}"
+                                      AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.MixerCrossfeed}}" />
+                            <ComboBox Grid.Row="4" Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding CompressionNames}" SelectedIndex="{Binding CompressionIndex}"
+                                      AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.MixerCompression}}" />
+                        </Grid>
+                    </Expander>
                 </StackPanel>
+                <Expander CornerRadius="{DynamicResource Radius.Control}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" IsEnabled="{Binding HasOutput}">
+                    <Expander.Header>
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="16">
+                            <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.HeadphoneEq}}" />
+                            <TextBlock Grid.Column="1" Classes="muted" TextTrimming="CharacterEllipsis" Text="{Binding DeviceName}" />
+                        </Grid>
+                    </Expander.Header>
+                    <StackPanel Spacing="10">
+                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                            <CheckBox IsVisible="{Binding HasCorrection}" IsChecked="{Binding CorrectionEnabled}" HorizontalAlignment="Stretch">
+                                <TextBlock TextTrimming="CharacterEllipsis" Text="{Binding Correction.Name}" />
+                            </CheckBox>
+                            <Button Grid.Column="1" Click="OnImport">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Path Classes="icon" Data="{StaticResource Icon.Folder}" />
+                                    <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.AutoEqImport}}" />
+                                </StackPanel>
+                            </Button>
+                            <Button Grid.Column="2" Classes="icon ghost" IsVisible="{Binding HasCorrection}" Command="{Binding ClearCorrectionCommand}"
+                                    ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.AutoEqClear}}">
+                                <Path Classes="icon" Data="{StaticResource Icon.Trash}" />
+                            </Button>
+                        </Grid>
+                        <Grid ColumnDefinitions="*,*" ColumnSpacing="16" IsVisible="{Binding HasCorrection}" IsEnabled="{Binding CorrectionEnabled}">
+                            <TextBlock VerticalAlignment="Center" Text="{Translate {x:Static i18n:LanguageManager+Keys.AutoEqStrength}}" />
+                            <NumericUpDown Grid.Column="1" Minimum="0" Maximum="100" Increment="5" FormatString="0"
+                                Value="{Binding CorrectionStrength, Mode=TwoWay}" AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.AutoEqStrength}}" />
+                        </Grid>
+                    </StackPanel>
+                </Expander>
             </StackPanel>
         </ScrollViewer>
         <StackPanel Grid.Row="1" Margin="0,14,2,0" Spacing="10" Orientation="Horizontal" HorizontalAlignment="Right">

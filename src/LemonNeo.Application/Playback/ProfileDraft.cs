@@ -8,6 +8,7 @@ namespace LemonNeo.Application.Playback;
 public sealed record ProfileDraft
 {
     public static ProfileDraft Empty { get; } = new();
+    public ImmutableDictionary<string, HeadphoneCorrection>? Corrections { get; init; }
     public DecodeProfile? Global { get; init; }
     public ImmutableDictionary<(Guid Playlist, Guid? Item), DecodeProfile?> Overrides { get; init; } =
         ImmutableDictionary<(Guid, Guid?), DecodeProfile?>.Empty;

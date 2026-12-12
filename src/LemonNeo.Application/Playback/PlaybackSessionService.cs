@@ -105,11 +105,14 @@ public sealed class PlaybackSessionService : IAsyncDisposable
     private Playlist? FindPlaylist(Guid? id) => id is null ? null :
         _library.Current.Playlists.FirstOrDefault(list => list.Id == id);
 
-    private ResolvedDecodeProfile EffectiveProfile(PlaylistEntryId? entry)
+    private ResolvedDecodeProfile EffectiveProfile(PlaylistEntryId? entry, IPlayerProvider provider)
     {
         var playlist = FindPlaylist(entry?.PlaylistId);
         var item = playlist?.Items.FirstOrDefault(item => item.Id == entry?.ItemId);
-        return _preview.Resolve(_settings.Get<DecodePreferences>().Global, playlist, item);
+        var preferences = _settings.Get<DecodePreferences>();
+        var resolved = _preview.Resolve(preferences.Global, playlist, item);
+        var correction = (_preview.Corrections ?? preferences.Corrections).GetValueOrDefault(MixerOutput.Key(provider));
+        return resolved with { Profile = resolved.Profile with { Correction = correction } };
     }
 
     public bool CurrentSupportsProfiles { get { lock (_gate) return _active?.SupportsProfiles ?? true; } }
@@ -118,7 +121,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
     {
         lock (_gate)
         {
-            if (_active is not null) ApplyActiveProfile(EffectiveProfile(_queue.CurrentItem?.PlaylistEntry));
+            if (_active is not null) ApplyActiveProfile(EffectiveProfile(_queue.CurrentItem?.PlaylistEntry, _active.Player));
         }
     }
 
@@ -141,7 +144,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
     {
         var changes = new List<(Playlist List, PlaylistItem? Item, DecodeProfile? Before, DecodeProfile? After)>();
         var previous = _settings.Get<DecodePreferences>();
-        var savePreferences = draft.Global is not null || !presets.SequenceEqual(previous.Presets);
+        var savePreferences = draft.Corrections is not null || draft.Global is not null || !presets.SequenceEqual(previous.Presets);
         lock (_gate)
         {
             EnsureReady();
@@ -161,7 +164,11 @@ public sealed class PlaybackSessionService : IAsyncDisposable
         {
             if (savePreferences)
             {
-                _settings.Apply<DecodePreferences>(prefs => prefs with { Global = draft.Global ?? prefs.Global, Presets = presets });
+                _settings.Apply<DecodePreferences>(prefs => prefs with
+                {
+                    Global = draft.Global ?? prefs.Global, Presets = presets,
+                    Corrections = draft.Corrections ?? prefs.Corrections
+                });
                 await _settingsService.SaveAsync();
             }
             if (changes.Count > 0) await _library.SaveAsync();
@@ -239,8 +246,12 @@ public sealed class PlaybackSessionService : IAsyncDisposable
             value => value with
             {
                 Global = (value.Global ?? new()).Normalize(),
+                Corrections = (value.Corrections ?? ImmutableDictionary<string, HeadphoneCorrection>.Empty)
+                    .Where(pair => pair.Value?.Normalize() is not null)
+                    .ToImmutableDictionary(pair => pair.Key, pair => pair.Value.Normalize()!),
                 Presets = value.Presets.IsDefault ? [] : [.. value.Presets.Where(p => p is not null &&
                     !string.IsNullOrWhiteSpace(p.Name) && !p.Gains.IsDefault &&
+                    (!p.Parametric || !EqBand.Normalize(p.Bands).IsEmpty) &&
                     p.Gains.Length == DecodeProfile.BandFrequencies.Length && p.Gains.All(g => g is >= -12 and <= 12))]
             },
             cancellationToken);
@@ -404,7 +415,7 @@ public sealed class PlaybackSessionService : IAsyncDisposable
                 lock (_gate)
                 {
                     if (!Owns(operation)) return null;
-                    prepared.ApplyResolvedProfile(EffectiveProfile(candidate.PlaylistEntry));
+                    prepared.ApplyResolvedProfile(EffectiveProfile(candidate.PlaylistEntry, prepared.Player));
                     prepared.Activate(_snapshot.Volume);
                     _active = prepared;
                 }

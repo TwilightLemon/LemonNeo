@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using LemonNeo.Core.Playback;
+using LemonNeo.Abstractions.Playback;
 
 namespace LemonNeo.Application.Playback;
 
@@ -31,10 +32,25 @@ public sealed record PlaybackPreferences(
 /// <summary>The resolved settings and the library scope that supplied them. Both IDs are null for global.</summary>
 public sealed record ResolvedDecodeProfile(DecodeProfile Profile, Guid? PlaylistId = null, Guid? ItemId = null);
 
-public sealed record EqualizerPreset(string Name, ImmutableArray<double> Gains);
+public sealed record EqualizerPreset(string Name, ImmutableArray<double> Gains)
+{
+    public ImmutableArray<EqBand> Bands { get; init; } = [];
+    public bool Parametric { get; init; }
+}
+
+public static class MixerOutput
+{
+    public static string Key(IPlayerProvider player)
+    {
+        var output = (player as IAudioOutputConfigurable)?.OutputConfiguration;
+        return $"{player.Id}/{output?.Backend ?? AudioOutputBackend.Default}/{output?.DeviceId}";
+    }
+}
 
 public sealed record DecodePreferences
 {
+    public ImmutableDictionary<string, HeadphoneCorrection> Corrections { get; init; } =
+        ImmutableDictionary<string, HeadphoneCorrection>.Empty;
     public DecodeProfile Global { get; init; } = new();
     public ImmutableArray<EqualizerPreset> Presets { get; init; } = [];
 }

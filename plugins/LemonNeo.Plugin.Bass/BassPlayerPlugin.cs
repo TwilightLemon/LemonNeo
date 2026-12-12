@@ -311,6 +311,7 @@ internal sealed class BassPlayer : IPlayer, IStreamingPlayer, IAudioInfoPlayer, 
 
                 if (_windowsOutput?.Seek(bytes) ?? BassApi.BASS_ChannelSetPosition(stream, bytes, BASSMode.BASS_POS_BYTE))
                 {
+                    _streams[stream].ResetMixer();
                     if (resumeAfterSeeking && State == PlayerState.Paused) ResumeOutput();
                     return;
                 }
@@ -540,14 +541,16 @@ internal sealed class BassPlayer : IPlayer, IStreamingPlayer, IAudioInfoPlayer, 
     private void ReleaseStream(int stream, PreparedStream? expected = null)
     {
         BassDownloadForwarder? forwarder;
+        PreparedStream? owned;
         lock (_gate)
         {
-            if (!_streams.TryGetValue(stream, out var owned) || expected is not null && !ReferenceEquals(owned, expected)) return;
+            if (!_streams.TryGetValue(stream, out owned) || expected is not null && !ReferenceEquals(owned, expected)) return;
             _streams.Remove(stream);
             forwarder = owned.Forwarder;
             if (_stream == stream) StopOutput();
         }
         BassApi.BASS_StreamFree(stream);
+        GC.KeepAlive(owned);
         GC.KeepAlive(forwarder);
         forwarder?.Dispose();
     }
@@ -556,7 +559,9 @@ internal sealed class BassPlayer : IPlayer, IStreamingPlayer, IAudioInfoPlayer, 
         BassDownloadForwarder? forwarder) : IPreparedPlayback, IProfiledPlayback
     {
         public int Source { get; } = decodedSource;
-        private int _equalizer;
+        private MixerProcessor? _mixer;
+        private DSPPROC? _dsp;
+        private int _compressor;
         private DecodeProfile _profile = new();
         private int _disposed;
 
@@ -584,28 +589,51 @@ internal sealed class BassPlayer : IPlayer, IStreamingPlayer, IAudioInfoPlayer, 
             if (profile.Speed != previous?.Speed &&
                 !BassApi.BASS_ChannelSetAttribute(stream, BASSAttribute.BASS_ATTRIB_TEMPO, (float)((profile.Speed - 1) * 100)))
                 throw BassFailure("set playback speed");
-            if (previous is not null && profile.Gains.SequenceEqual(previous.Gains)) return;
-            if (profile.Gains.All(gain => gain == 0))
+            if (previous?.Compression != profile.Compression)
+                SetCompression(profile.Compression);
+
+            if (previous is not null && previous with { Speed = profile.Speed, Compression = profile.Compression } == profile) return;
+            if (_mixer is null)
             {
-                if (_equalizer != 0 && !BassApi.BASS_ChannelRemoveFX(stream, _equalizer)) throw BassFailure("bypass the equalizer");
-                _equalizer = 0;
+                var info = BassApi.BASS_ChannelGetInfo(stream);
+                var mixer = new MixerProcessor(info.freq, info.chans);
+                _dsp = (_, _, buffer, length, _) => ProcessBuffer(mixer, buffer, length);
+                if (BassApi.BASS_ChannelSetDSP(stream, _dsp, IntPtr.Zero, 10) == 0)
+                    throw BassFailure("attach mixer");
+                _mixer = mixer;
+            }
+            _mixer.Configure(profile);
+            if (owner._stream != stream) ResetMixer();
+        }
+
+        public void ResetMixer() => _mixer?.Reset();
+
+        private static unsafe void ProcessBuffer(MixerProcessor mixer, IntPtr buffer, int length)
+        {
+            // The tempo stream is always BASS_SAMPLE_FLOAT. BASS owns the buffer for this call only.
+            if (buffer != IntPtr.Zero && length > 0)
+                mixer.Process(new Span<float>(buffer.ToPointer(), length / sizeof(float)));
+        }
+
+        private void SetCompression(CompressionMode mode)
+        {
+            if (mode == CompressionMode.Off)
+            {
+                if (_compressor != 0 && !BassApi.BASS_ChannelRemoveFX(stream, _compressor))
+                    throw BassFailure("disable compression");
+                _compressor = 0;
                 return;
             }
-
-            if (_equalizer == 0) _equalizer = BassApi.BASS_ChannelSetFX(stream, BASSFXType.BASS_FX_BFX_PEAKEQ, 0);
-            if (_equalizer == 0) throw BassFailure("enable the equalizer");
-            var nyquist = BassApi.BASS_ChannelGetInfo(Source).freq / 2d;
-            for (var i = 0; i < DecodeProfile.BandFrequencies.Length; i++)
+            if (_compressor == 0) _compressor = BassApi.BASS_ChannelSetFX(stream, BASSFXType.BASS_FX_BFX_COMPRESSOR2, 0);
+            var night = mode == CompressionMode.Night;
+            var parameters = new BASS_BFX_COMPRESSOR2
             {
-                var center = DecodeProfile.BandFrequencies[i];
-                if (center >= nyquist) break;
-                var band = new BASS_BFX_PEAKEQ
-                {
-                    lBand = i, fCenter = center, fGain = (float)profile.Gains[i],
-                    fBandwidth = 0, fQ = EqualizerResponse.QualityFactor, lChannel = BASSFXChan.BASS_BFX_CHANALL
-                };
-                if (!BassApi.BASS_FXSetParameters(_equalizer, band)) throw BassFailure("adjust the equalizer");
-            }
+                fThreshold = night ? -22 : -14, fRatio = night ? 3 : 1.6f,
+                fAttack = night ? 6 : 18, fRelease = night ? 280 : 180, fGain = 0,
+                lChannel = BASSFXChan.BASS_BFX_CHANALL
+            };
+            if (_compressor == 0 || !BassApi.BASS_FXSetParameters(_compressor, parameters))
+                throw BassFailure("set compression");
         }
 
         public BassDownloadForwarder? Forwarder { get; } = forwarder;

@@ -44,6 +44,7 @@ public sealed partial class AudioOutputViewModel : ObservableObject
         _loading = false;
     }
 
+    internal event Action? OutputChanged;
     public string Title { get; }
     public IReadOnlyList<BackendOption> Backends { get; }
     public bool IsWasapi => SelectedBackend.Backend == AudioOutputBackend.Wasapi;
@@ -88,6 +89,7 @@ public sealed partial class AudioOutputViewModel : ObservableObject
             _provider.SetOutputConfiguration(new AudioOutputConfiguration(SelectedBackend.Backend, SelectedDevice.Id,
                 AutomaticRate ? null : (int)SampleRate!.Value, IsWasapi && Exclusive));
             CanRestoreSelection = false;
+            OutputChanged?.Invoke();
         }
         catch (Exception exception)
         {

@@ -27,8 +27,7 @@ public sealed class PreparedPlayback(
     internal void ApplyResolvedProfile(ResolvedDecodeProfile profile)
     {
         if (stream is not IProfiledPlayback configurable || profile == AppliedProfile) return;
-        var previous = AppliedProfile?.Profile;
-        if (previous is null || previous.Speed != profile.Profile.Speed || !previous.Gains.AsSpan().SequenceEqual(profile.Profile.Gains.AsSpan()))
+        if (AppliedProfile?.Profile != profile.Profile)
             configurable.ApplyProfile(profile.Profile);
         AppliedProfile = profile;
     }

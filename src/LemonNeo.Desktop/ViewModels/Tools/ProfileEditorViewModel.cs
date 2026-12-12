@@ -94,15 +94,17 @@ public sealed partial class ProfileEditorViewModel : ObservableObject, IAudioVis
 
     public decimal? SelectedGain
     {
-        get => (uint)SelectedBandIndex < CurveGains.Length ? (decimal)CurveGains[SelectedBandIndex] : null;
+        get => Parametric ? (decimal)CurrentBand.Gain : (uint)SelectedBandIndex < CurveGains.Length ? (decimal)CurveGains[SelectedBandIndex] : null;
         set
         {
-            if (value is >= -12 and <= 12 && (uint)SelectedBandIndex < CurveGains.Length)
+            if (value is not (>= -12 and <= 12)) return;
+            if (Parametric) ChangeBand(CurrentBand with { Gain = (double)value });
+            else if ((uint)SelectedBandIndex < CurveGains.Length)
                 CurveGains = CurveGains.SetItem(SelectedBandIndex, (double)value.Value);
         }
     }
 
-    partial void OnSelectedBandIndexChanged(int value) => OnPropertyChanged(nameof(SelectedGain));
+    partial void OnSelectedBandIndexChanged(int value) => RefreshBand();
     internal bool IsOpen => _dialogOpen;
     public bool Quick { get; }
     public bool ShowPlaylist => !Quick && ScopeIndex >= 1;
@@ -233,9 +235,9 @@ public sealed partial class ProfileEditorViewModel : ObservableObject, IAudioVis
         {
             var prefs = _settings.Get<DecodePreferences>();
             _profile = _draft.Resolve(prefs.Global, ScopeIndex >= 1 ? _playlist : null, ScopeIndex == 2 ? _item : null).Profile;
+            RefreshMixer(prefs);
             Speed = (decimal)_profile.Speed;
             OnPropertyChanged(nameof(CurveGains));
-            OnPropertyChanged(nameof(SelectedGain));
             if (!_dialogOpen) _custom = prefs.Presets;
             if (!_dialogOpen || Presets.Count == 0) RebuildPresets();
             MatchPreset();
@@ -272,14 +274,15 @@ public sealed partial class ProfileEditorViewModel : ObservableObject, IAudioVis
         [
             .. builtIns,
             .. _custom.Select(p => new Preset(p.Name, p.Gains, true,
-                names.Contains(p.Name) ? $"{p.Name} · {_context.Text[LanguageManager.Keys.EqCustom]}" : null))
+                names.Contains(p.Name) ? $"{p.Name} · {_context.Text[LanguageManager.Keys.EqCustom]}" : null)
+                { Parametric = p.Parametric, Bands = p.Bands })
         ];
     }
 
     private void MatchPreset()
     {
-        if (SelectedPreset is { } selected && Presets.Contains(selected) && selected.Gains.SequenceEqual(CurveGains)) return;
-        SelectedPreset = Presets.FirstOrDefault(p => p.Gains.SequenceEqual(CurveGains));
+        if (SelectedPreset is { } selected && Presets.Contains(selected) && selected.Matches(_profile)) return;
+        SelectedPreset = Presets.FirstOrDefault(p => p.Matches(_profile));
     }
 
     partial void OnSpeedChanged(decimal? value)
@@ -289,7 +292,9 @@ public sealed partial class ProfileEditorViewModel : ObservableObject, IAudioVis
 
     partial void OnSelectedPresetChanged(Preset? value)
     {
-        if (value != null) Write(_profile with { Gains = value.Gains });
+        if (value != null) Write(value.Parametric
+            ? _profile with { Parametric = true, Bands = value.Bands }
+            : _profile with { Parametric = false, Gains = value.Gains });
         OnPropertyChanged(nameof(CanEditPreset));
     }
 
@@ -349,9 +354,12 @@ public sealed partial class ProfileEditorViewModel : ObservableObject, IAudioVis
     [RelayCommand]
     private void CancelPresetEdit()
     {
-        // A preset owns only the curve. Keep speed changes made while naming it.
-        if (_originalCurve.Speed == _profile.Speed) Preview(_beforePresetEdit);
-        else CurveGains = _originalCurve.Gains;
+        var restored = _profile with
+        {
+            Parametric = _originalCurve.Parametric, Gains = _originalCurve.Gains, Bands = _originalCurve.Bands
+        };
+        if (restored == _originalCurve) Preview(_beforePresetEdit with { Corrections = _draft.Corrections });
+        else Write(restored);
         EndPresetEdit();
     }
 
@@ -374,7 +382,8 @@ public sealed partial class ProfileEditorViewModel : ObservableObject, IAudioVis
             Error = _context.Text[LanguageManager.Keys.EqNameRequired];
             return;
         }
-        var preset = new EqualizerPreset(name, CurveGains);
+        var preset = new EqualizerPreset(name, Parametric ? DecodeProfile.Flat : CurveGains)
+            { Parametric = Parametric, Bands = ParametricBands };
         _custom = _editingName is null ? _custom.Add(preset) :
             _custom.Replace(_custom.First(p => p.Name == _editingName), preset);
         EndPresetEdit();
@@ -428,6 +437,11 @@ public sealed partial class ProfileEditorViewModel : ObservableObject, IAudioVis
     public sealed record Target(Guid Id, string Name) { public override string ToString() => Name; }
     public sealed record Preset(string Name, ImmutableArray<double> Gains, bool Custom = false, string? DisplayName = null)
     {
+        public bool Parametric { get; init; }
+        public ImmutableArray<EqBand> Bands { get; init; } = [];
+        public bool Matches(DecodeProfile profile) => Parametric == profile.Parametric &&
+            (Parametric ? Bands.SequenceEqual(profile.Bands) : Gains.SequenceEqual(profile.Gains));
+
         public override string ToString() => DisplayName ?? Name;
     }
 }

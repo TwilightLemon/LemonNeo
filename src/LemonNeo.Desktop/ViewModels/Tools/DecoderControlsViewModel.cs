@@ -53,7 +53,14 @@ public sealed partial class DecoderControlsViewModel : ObservableObject, IDispos
             .ToDictionary(p => p.Id, p => new AudioOutputViewModel(p.Descriptor.Name,
                 (IAudioOutputConfigurable)p, _context), StringComparer.OrdinalIgnoreCase);
         OutputsList = _outputs.Values.ToArray();
+        foreach (var output in OutputsList) output.OutputChanged += OnOutputChanged;
         RefreshCurrent(true);
+    }
+
+    private void OnOutputChanged()
+    {
+        _session.RefreshActiveProfile();
+        RefreshCurrent();
     }
 
     private void OnLibraryChanged(object? sender, EventArgs args)
@@ -76,12 +83,20 @@ public sealed partial class DecoderControlsViewModel : ObservableObject, IDispos
         if (_preferences is null) return;
         var snapshot = _session.Snapshot;
         var rate = snapshot.AudioInfo?.SampleRateHz;
+        QuickProfile.Stereo = EditorProfile.Stereo = snapshot.AudioInfo?.Channels is null or 2;
         QuickProfile.PreviewSampleRate = EditorProfile.PreviewSampleRate = rate is > 0 ? rate.Value : EqualizerResponse.ReferenceSampleRate;
         var preferred = _settings.Get<PlaybackPreferences>().PreferredPlayerId;
         var registry = _context.Host.Get<IPlayerRegistry>();
         var playerId = snapshot.PlayerId ?? (preferred is null ? null : registry.Get(preferred)?.Id)
             ?? registry.Players.FirstOrDefault()?.Id;
         QuickOutput = playerId is null ? null : _outputs.GetValueOrDefault(playerId);
+        var provider = playerId is null ? null : registry.Get(playerId);
+        var key = provider is null ? null : MixerOutput.Key(provider);
+        var device = QuickOutput is { } output
+            ? $"{output.SelectedBackend.Label} · {output.SelectedDevice?.Label}"
+            : _context.Text[LanguageManager.Keys.AudioOutputDefaultDevice];
+        QuickProfile.SetOutput(key, device);
+        EditorProfile.SetOutput(key, device);
         var supports = _session.CurrentSupportsProfiles;
         if (!refreshTargets && _queueItemId == snapshot.CurrentQueueItemId && _profileSupport == supports)
         {
@@ -120,11 +135,10 @@ public sealed partial class DecoderControlsViewModel : ObservableObject, IDispos
                 : applied.PlaylistId is not null
                     ? text.Format(LanguageManager.Keys.ProfileActivePlaylist, list?.Name)
                     : text[LanguageManager.Keys.ProfileGlobal];
-            var gains = applied.Profile.Gains;
             var editor = EditorProfile.IsOpen ? EditorProfile : QuickProfile;
-            var eq = editor.SelectedPreset is { } selected && selected.Gains.SequenceEqual(gains)
+            var eq = editor.SelectedPreset is { } selected && selected.Matches(applied.Profile)
                 ? selected
-                : editor.Presets.FirstOrDefault(p => p.Gains.SequenceEqual(gains));
+                : editor.Presets.FirstOrDefault(p => p.Matches(applied.Profile));
             status = text.Format(LanguageManager.Keys.ProfileActive, applied.Profile.Speed, eq?.ToString() ?? text[LanguageManager.Keys.EqCustom]);
         }
         QuickProfile.UpdatePlaybackStatus(status, source);
