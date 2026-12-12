@@ -162,8 +162,8 @@
             <Setter Property="Padding" Value="4,0" />
         </Style>
     </Window.Styles>
+    <!-- Keep the root background unset so empty toolbar space reaches the native caption. -->
     <Grid
-        Background="Transparent"
         ClipToBounds="True"
         ColumnDefinitions="230,*"
         Name="ShellRoot"
