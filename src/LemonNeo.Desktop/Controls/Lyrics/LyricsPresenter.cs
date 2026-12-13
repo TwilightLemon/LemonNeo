@@ -653,10 +653,10 @@ public sealed class LyricsPresenter : UserControl
 
         row.Romanization.IsHighlighted = row.Main.IsHighlighted && romanization?.EffectiveStartTimeMs is { } start &&
                                          start <= position;
-        row.Translation.Text = LyricDocumentRow.SelectAuxiliary(row.Source.Translation, position)?.Text;
+        var translation = LyricDocumentRow.SelectAuxiliary(row.Source.Translation, position);
+        row.Translation.Text = translation?.Text;
         UpdateLinePosition(row.Romanization, romanization, row, position);
-        UpdateLinePosition(row.Translation, LyricDocumentRow.SelectAuxiliary(row.Source.Translation, position),
-            row, position);
+        UpdateLinePosition(row.Translation, translation, row, position);
         UpdateVisibility(row);
     }
 

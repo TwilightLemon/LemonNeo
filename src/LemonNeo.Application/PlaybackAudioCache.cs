@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using LemonNeo.Abstractions.Playback;
+using LemonNeo.Audio;
 using LemonNeo.Core.Music;
 using LemonNeo.Core.Playback;
 using Microsoft.Extensions.Logging;
@@ -69,14 +69,12 @@ public sealed class PlaybackAudioCache(Func<string> getCacheDirectory, ILogger<P
         }
     }
 
-    public IPlaybackDownloadSink? Start(ExternalMusicId identifier, HttpPlaybackSource source,
-        bool awaitDecoderInfo = false)
+    public DownloadWriter? Start(ExternalMusicId identifier, HttpPlaybackSource source)
     {
         // Unknown quality must never be cached under the requested quality.
         var quality = source.Quality is { } supplied && supplied != AudioQuality.Automatic && Enum.IsDefined(supplied)
             ? source.Quality
             : null;
-        if (quality is null && !awaitDecoderInfo) return null;
         identifier = MusicCacheIdentity.Normalize(identifier);
         var directory = DirectoryPath;
         try
@@ -84,19 +82,13 @@ public sealed class PlaybackAudioCache(Func<string> getCacheDirectory, ILogger<P
             Directory.CreateDirectory(directory);
             return new DownloadWriter(directory, identifier, quality, source.BitrateKbps,
                 actual => GetIndexPath(directory, identifier, actual),
-                AudioExtension(Path.GetExtension(source.Uri.AbsolutePath)), logger, awaitDecoderInfo);
+                AudioExtension(Path.GetExtension(source.Uri.AbsolutePath)), logger);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             logger.LogWarning(exception, "Could not write the audio cache. Streaming playback continues.");
             return null;
         }
-    }
-
-    /// <summary>Releases a download for publication once the host has obtained the decoder's measurements.</summary>
-    public void SetAudioInfo(IPlaybackDownloadSink download, AudioStreamInfo? info)
-    {
-        if (download is DownloadWriter writer) writer.SetAudioInfo(info);
     }
 
     /// <summary>Corrects a previously verified cached resource's metadata without copying audio or creating aliases.</summary>
@@ -190,7 +182,7 @@ public sealed class PlaybackAudioCache(Func<string> getCacheDirectory, ILogger<P
         long Length,
         string Sha256);
 
-    private sealed class DownloadWriter : IPlaybackDownloadSink
+    public sealed class DownloadWriter : IPlaybackDownloadSink
     {
         private readonly string _directory;
         private readonly string _extension;
@@ -210,15 +202,14 @@ public sealed class PlaybackAudioCache(Func<string> getCacheDirectory, ILogger<P
         private AudioQuality? _quality;
         private long _written;
 
-        public DownloadWriter(string directory, ExternalMusicId identifier, AudioQuality? quality, int? bitrateKbps,
-            Func<AudioQuality, string> getIndexPath, string extension, ILogger logger, bool awaitDecoderInfo)
+        internal DownloadWriter(string directory, ExternalMusicId identifier, AudioQuality? quality, int? bitrateKbps,
+            Func<AudioQuality, string> getIndexPath, string extension, ILogger logger)
         {
             _directory = directory;
             _identifier = identifier;
             _quality = quality;
             _bitrateKbps = bitrateKbps;
             _getIndexPath = getIndexPath;
-            _metadataReady = !awaitDecoderInfo;
             _extension = extension;
             _logger = logger;
             var temporaryId = Guid.NewGuid().ToString("N");

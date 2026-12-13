@@ -1,5 +1,6 @@
 <Window
     Background="Transparent"
+    DragDrop.AllowDrop="True"
     ExtendClientAreaTitleBarHeightHint="56"
     Height="790"
     Icon="/Resources/Icons/App.ico"
@@ -28,6 +29,19 @@
         <Thickness x:Key="Space.PlaybackInset">0,0,0,104</Thickness>
     </Window.Resources>
     <Window.Styles>
+        <Style Selector="Grid#DropOverlay, Border#TopBar">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Duration="{DynamicResource Motion.Fast}" Property="Opacity" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Grid#DropOverlay, Grid#ShellRoot.dropping Border#TopBar">
+            <Setter Property="Opacity" Value="0" />
+        </Style>
+        <Style Selector="Grid#ShellRoot.dropping Grid#DropOverlay">
+            <Setter Property="Opacity" Value="1" />
+        </Style>
         <Style Selector="Border#TopBar">
             <Setter Property="Padding" Value="24,10" />
         </Style>
@@ -148,6 +162,7 @@
             <Setter Property="Padding" Value="4,0" />
         </Style>
     </Window.Styles>
+    <!-- Keep the root background unset so empty toolbar space reaches the native caption. -->
     <Grid
         ClipToBounds="True"
         ColumnDefinitions="230,*"
@@ -755,6 +770,32 @@
                     Name="MainNotifications"
                     Source="{Binding SharedContext.Notifications}" />
             </Grid>
+        </Grid>
+        <Grid Grid.ColumnSpan="2" Grid.RowSpan="2" IsHitTestVisible="False" Name="DropOverlay" ZIndex="3">
+            <Border
+                BorderBrush="{DynamicResource Brush.AccentText}"
+                BorderThickness="2"
+                CornerRadius="12"
+                Margin="5" />
+            <Border
+                BoxShadow="0 4 16 0 #32000000"
+                Classes="popupCard"
+                HorizontalAlignment="Center"
+                Margin="0,12,0,0"
+                MaxWidth="480"
+                Padding="16,9"
+                VerticalAlignment="Top">
+                <StackPanel Spacing="6">
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Name="DropFoldersHint">
+                        <Path Classes="icon accent" Data="{StaticResource Icon.Folder}" />
+                        <TextBlock FontWeight="SemiBold" Grid.Column="1" Text="{Translate {x:Static i18n:LanguageManager+Keys.DropFolders}}" />
+                    </Grid>
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Name="DropTracksHint">
+                        <Path Classes="icon accent" Data="{StaticResource Icon.AddToPlaylist}" />
+                        <TextBlock FontWeight="SemiBold" Grid.Column="1" Name="DropTracksLabel" TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                </StackPanel>
+            </Border>
         </Grid>
         <Popup
             Closed="OnSourceDetailsClosed"

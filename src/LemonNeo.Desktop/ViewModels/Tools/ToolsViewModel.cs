@@ -4,7 +4,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using LemonNeo.Abstractions.Playback;
+using LemonNeo.Audio;
 using LemonNeo.Abstractions.Plugins;
 using LemonNeo.Abstractions.Providers;
 using LemonNeo.Application.Providers;
@@ -24,9 +24,10 @@ public sealed partial class ToolsViewModel : PageViewModel
     private readonly IDisposable _playbackSubscription;
     [ObservableProperty] private IReadOnlyList<PluginDetail> _applicationDetails = [];
     private bool _closing;
-    private string?[] _decoderIds = [];
-    [ObservableProperty] private IReadOnlyList<string> _decoderOptions = [];
-    [ObservableProperty] private IReadOnlyList<DecoderInformation> _decoders = [];
+    public IReadOnlyList<string> SupportedExtensions { get; } =
+        AudioFormats.Extensions.Order(StringComparer.OrdinalIgnoreCase).ToArray();
+    public string? AudioError => _host.Get<PlaybackSessionService>().AudioError;
+    public string EngineName => AudioEngine.Name;
     public DecoderControlsViewModel Controls => Context.DecoderControls;
     [ObservableProperty] private IReadOnlyList<string> _playableNamespaces = [];
     [ObservableProperty] private IReadOnlyList<PluginDependencyGroup> _pluginDependencies = [];
@@ -43,7 +44,11 @@ public sealed partial class ToolsViewModel : PageViewModel
         Synchronization.PropertyChanged += OnSynchronizationChanged;
         LibraryOverview.Refresh();
         _playbackSettings = _host.Settings.ForPackage(PackageNames.Application);
-        _playbackSubscription = _playbackSettings.Subscribe<PlaybackPreferences>(_ => RefreshDecoders());
+        _playbackSubscription = _playbackSettings.Subscribe<PlaybackPreferences>(_ =>
+        {
+            OnPropertyChanged(nameof(FadePlayback));
+            OnPropertyChanged(nameof(GaplessPlayback));
+        });
         RefreshPluginInformation();
     }
 
@@ -70,6 +75,13 @@ public sealed partial class ToolsViewModel : PageViewModel
         new("Lyricify-Backgrounds", "cbef8a6", "Apache-2.0", "https://github.com/WXRIW/Lyricify-Backgrounds"),
         new("Avalonia.Themes.Fluent", "12.1.3", "MIT", "https://github.com/AvaloniaUI/Avalonia"),
         new("CommunityToolkit.Mvvm", "8.4.2", "MIT", "https://github.com/CommunityToolkit/dotnet"),
+        new("BASS", "2.4", "Un4seen BASS license", "https://www.un4seen.com/bass.html"),
+        new("BASS.NET", "2.4.14.1", "BASS.NET license", "https://www.radio42.com/bass/bassnet.html"),
+        new("BASSFLAC", "2.4.5", "Un4seen BASS add-on license", "https://www.un4seen.com/bass.html"),
+        new("BASS_FX by Arthur Aminov (JOBnik!)", "2.4.12.6", "Freeware", "https://www.un4seen.com/bass.html"),
+        new("BASSmix", "2.4.13.1", "Un4seen BASS add-on license", "https://www.un4seen.com/bass.html"),
+        new("BASSWASAPI", "2.4.4.1", "Un4seen BASS add-on license", "https://www.un4seen.com/bass.html"),
+        new("BASSASIO", "1.4.3", "Un4seen BASSASIO license", "https://www.un4seen.com/bassasio.html"),
         new("TagLibSharp", "2.3.0", "LGPL-2.1-only", "https://github.com/mono/taglib-sharp")
     ];
 
@@ -77,40 +89,39 @@ public sealed partial class ToolsViewModel : PageViewModel
     public bool HasPlayableNamespaces => PlayableNamespaces.Count > 0;
     public bool HasProviderGroups => ProviderGroups.Count > 0;
     public bool HasPluginFailures => PluginFailures.Count > 0;
-    public bool HasDecoders => Decoders.Count > 0;
 
-    public int SelectedDecoderIndex
+    public bool GaplessPlayback
     {
-        get
-        {
-            var preferred = _playbackSettings.Get<PlaybackPreferences>().PreferredPlayerId;
-            var index = Array.FindIndex(_decoderIds,
-                id => string.Equals(id, preferred, StringComparison.OrdinalIgnoreCase));
-            return Math.Max(0, index);
-        }
+        get => _playbackSettings.Get<PlaybackPreferences>().GaplessPlayback;
         set
         {
-            if (_closing || value < 0 || value >= _decoderIds.Length) return;
-            var id = _decoderIds[value];
-            if (string.Equals(id, _playbackSettings.Get<PlaybackPreferences>().PreferredPlayerId,
-                    StringComparison.OrdinalIgnoreCase)) return;
-            _playbackSettings.Apply<PlaybackPreferences>(preferences => preferences with { PreferredPlayerId = id });
+            if (!_closing && value != GaplessPlayback)
+                _host.Get<PlaybackSessionService>().SetGaplessPlayback(value);
+        }
+    }
+
+    public bool FadePlayback
+    {
+        get => _playbackSettings.Get<PlaybackPreferences>().FadePlayback;
+        set
+        {
+            if (!_closing && value != FadePlayback)
+                _playbackSettings.Apply<PlaybackPreferences>(current => current with { FadePlayback = value });
         }
     }
 
     public string PluginSummary => _text.Format(LanguageManager.Keys.LoadedPluginSummary, _host.Plugins.Loaded.Count,
-        _host.Get<IProviderRegistry>().Providers.Count, _host.Get<IPlayerRegistry>().Players.Count);
+        _host.Get<IProviderRegistry>().Providers.Count);
 
     private void RefreshPluginInformation()
     {
         var plugins = _host.Plugins.Loaded;
         var providers = _host.Get<IProviderRegistry>().Providers;
         var sources = _host.Get<IPlaybackSourceProviderRegistry>().Sources;
-        var players = _host.Get<IPlayerRegistry>().Players;
         var groups = new Dictionary<string, List<PluginInformation>>
         {
             ["MusicProviders"] = [], ["PlaybackProviders"] = [], ["LyricsProviders"] = [],
-            ["PlayerProviders"] = [], ["InteractivePlugins"] = [], ["OtherPlugins"] = []
+            ["InteractivePlugins"] = [], ["OtherPlugins"] = []
         };
         foreach (var provider in providers)
         {
@@ -164,23 +175,10 @@ public sealed partial class ToolsViewModel : PageViewModel
                 playable is null ? [] : GetPlayableNamespaces(playable), details));
         }
 
-        foreach (var player in players)
-        {
-            var plugin = plugins.FirstOrDefault(p => p.PlayerIds.Contains(player.Id, StringComparer.OrdinalIgnoreCase));
-            groups["PlayerProviders"].Add(new PluginInformation(player.Descriptor.Name, player.Id,
-                player.Descriptor.Description,
-                GetPluginSummary(plugin), [_text[LanguageManager.Keys.PlayerEngine]], [], [],
-                [
-                    new PluginDetail(_text[LanguageManager.Keys.SupportedFormats], FormatExtensions(player.SupportedExtensions)),
-                    .. GetPluginDetails(plugin)
-                ]));
-        }
-
         foreach (var plugin in plugins)
         {
             var hasProviders = providers.Any(p => plugin.ProviderIds.Contains(p.Id, StringComparer.OrdinalIgnoreCase));
-            var hasPlayers = players.Any(p => plugin.PlayerIds.Contains(p.Id, StringComparer.OrdinalIgnoreCase));
-            if (!plugin.IsInteractive && (hasProviders || hasPlayers)) continue;
+            if (!plugin.IsInteractive && hasProviders) continue;
             groups[plugin.IsInteractive ? "InteractivePlugins" : "OtherPlugins"].Add(new PluginInformation(
                 plugin.Manifest.Name, plugin.Manifest.Id, "", GetPluginSummary(plugin),
                 plugin.IsInteractive ? [_text[LanguageManager.Keys.InteractivePlugin]] : [], [], [], GetPluginDetails(plugin)));
@@ -218,7 +216,6 @@ public sealed partial class ToolsViewModel : PageViewModel
                      nameof(HasSupportedNamespaces), nameof(HasPlayableNamespaces), nameof(HasProviderGroups),
                      nameof(HasPluginFailures), nameof(PluginSummary)
                  }) OnPropertyChanged(name);
-        RefreshDecoders();
     }
 
     [RelayCommand]
@@ -228,30 +225,6 @@ public sealed partial class ToolsViewModel : PageViewModel
         {
             UseShellExecute = true
         });
-    }
-
-    private void RefreshDecoders()
-    {
-        if (_closing) return;
-        var players = _host.Get<IPlayerRegistry>().Players.OrderBy(player => player.Id, StringComparer.Ordinal)
-            .ToArray();
-        var preferred = _playbackSettings.Get<PlaybackPreferences>().PreferredPlayerId;
-        _decoderIds = [null, .. players.Select(player => player.Id)];
-        DecoderOptions = [_text[LanguageManager.Keys.AutomaticDecoder], .. players.Select(player => player.Descriptor.Name)];
-        Decoders = players.Select(player => new DecoderInformation(
-            player.Descriptor.Name,
-            player.Id,
-            player.Descriptor.Description,
-            player.SupportedExtensions.Order(StringComparer.OrdinalIgnoreCase).ToArray(),
-            string.Equals(player.Id, preferred, StringComparison.OrdinalIgnoreCase))).ToArray();
-        OnPropertyChanged(nameof(SelectedDecoderIndex));
-        OnPropertyChanged(nameof(HasDecoders));
-    }
-
-    private string FormatExtensions(IEnumerable<string> extensions)
-    {
-        var values = extensions.Order(StringComparer.OrdinalIgnoreCase).ToArray();
-        return values.Length == 0 ? _text[LanguageManager.Keys.NoSupportedFormats] : string.Join(", ", values);
     }
 
     private string GetPluginSummary(PluginInfo? plugin)

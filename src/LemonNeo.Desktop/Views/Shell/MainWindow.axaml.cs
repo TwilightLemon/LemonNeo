@@ -116,6 +116,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        AttachFileDrop();
         MainNotifications.MaxWidth = NotificationMaxWidth;
         _ = new ListReorderBehavior(PlaylistList, () => DataContext is MainViewModel { CanInteract: true },
             (source, target, after) => DataContext is MainViewModel vm &&
@@ -236,10 +237,9 @@ public partial class MainWindow : Window
         VolumePopup.IsOpen = !VolumePopup.IsOpen;
     }
 
-    private async void OnVolumeOpened(object? sender, EventArgs args)
+    private void OnVolumeOpened(object? sender, EventArgs args)
     {
         VolumeSlider.Focus();
-        if (DataContext is MainViewModel vm) await vm.Playback.RefreshVolumeAsync();
     }
 
     private void OnVolumeClosed(object? sender, EventArgs args)

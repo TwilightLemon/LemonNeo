@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using LemonNeo.Application.Library;
+using LemonNeo.Core.Library;
 using LemonNeo.Desktop.Config;
 using LemonNeo.Desktop.Services;
 using LemonNeo.Desktop.ViewModels.Accounts;
@@ -64,6 +66,31 @@ public sealed class MainViewModel : PageViewModel
 
     public LibraryViewModel Library =>
         Navigation.GetPage<LibraryViewModel>(DesktopRoutes.Library, _selectedPlaylist?.Id);
+
+    internal Playlist? FileDropPlaylist => Navigation.Current is LibraryViewModel { CanEditPlaylist: true } page
+        ? page.SelectedPlaylist
+        : _host.Get<PlaylistService>().DefaultImportPlaylist;
+
+    internal Task ImportDropAsync(IReadOnlyList<string> files, IReadOnlyList<string> folders,
+        Guid? itemId, bool after)
+    {
+        var page = Navigation.Current;
+        var playlistId = FileDropPlaylist?.Id;
+        return ExecuteAsync(async ct =>
+        {
+            var result = await _host.Get<LocalMusicImportService>().ImportAsync(files, folders,
+                _text[LanguageManager.Keys.DefaultImportPlaylist], playlistId, itemId, after, ct);
+            Context.RefreshLibrary();
+            if (result.Destination is { } destination && ReferenceEquals(page, Navigation.Current) &&
+                !Navigation.IsNavigating && !ct.IsCancellationRequested)
+                await Navigation.NavigateAsync(DesktopRoutes.Library, destination.Id);
+            if (result.SkippedFiles == 0 && folders.Count == 0 && result.Destination is { } playlist)
+                Notify(NotificationLevel.Success, LanguageManager.Keys.TracksAdded, result.ImportedTracks, playlist.Name);
+            else
+                Notify(result.SkippedFiles > 0 ? NotificationLevel.Warning : NotificationLevel.Success,
+                    LanguageManager.Keys.Imported, result.ImportedTracks, result.SkippedFiles);
+        });
+    }
 
     public LibraryViewModel Queue => Navigation.GetPage<LibraryViewModel>(DesktopRoutes.Queue);
     public SearchViewModel Search => Navigation.GetPage<SearchViewModel>(DesktopRoutes.Search);

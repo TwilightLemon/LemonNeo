@@ -1,5 +1,8 @@
 # Playback requests and notifications
 
+Desktop and Console share the [built-in BASS engine](builtin-audio-engine.md) (in Chinese).
+Playback sources and system media controls remain plugin capabilities.
+
 `PlaybackSessionService` owns selection, request cancellation, activation and the current
 immutable snapshot. `CurrentTrack` is the logical queue track, even while loading or after
 failure. The actual source identity belongs to `SourceDetails`. `CurrentQueueItemId`
@@ -37,8 +40,8 @@ Console commands can still await the request's actual completion.
 | `QueueChanged` | Queue contents, current item, or playback mode |
 | `VolumeChanged` | Application volume |
 
-The 250 ms monitor samples playback and detects completion. It starts automatic advancement
-as a separate request, so source discovery never blocks timeline monitoring or new commands.
+The 250 ms monitor samples playback, schedules preparation, and handles completion when
+the native queue cannot advance. Source discovery runs outside the session lock.
 The decoder's `PlayerState` remains separate from the host's `PlaybackState`.
 Resume records also use `PlaybackState`, retaining the JSON `status` field and the existing
 numeric values for Stopped (0), Playing (1) and Paused (2). Loading, Failed and unknown
@@ -46,10 +49,24 @@ values are normalized to Stopped when reading or saving a resume record.
 
 ## Automatic advancement
 
-Natural completion traverses candidates according to the current mode. Every queue item is
-tried at most once in that advance: sequential playback stops at the end; repeat-all wraps
-once; shuffle produces a finite list of distinct items. Source unavailability is skipped.
-Host configuration errors, such as a missing decoder, fail the advance. Cancellation is
+Gapless playback is enabled by default. At 30 seconds remaining the session captures a finite
+candidate order and starts local and cache lookup. At 15 seconds it permits remote requests.
+At 5 seconds it configures the next decoder and queues it on the existing BASSmix output.
+These thresholds use playback speed. The native mixer handles the audio boundary. A short-lived
+observer checks the latency-adjusted playback cursor before committing the new queue identity,
+request ID, profile and timeline in a single Playing-to-Playing update. No loading event is sent.
+
+Seeking keeps a matching in-flight lookup, prepared decoder, or queued input. A waiting
+input keeps its PCM buffer. If the mixer already consumed the beginning of the next track,
+the engine flushes output and tries to rewind and requeue that decoder. An expired source
+or a decoder that cannot rewind is replaced. Output changes, queue edits and disabling
+gapless playback invalidate the old plan. A matching manual skip or regular advance can take
+over an in-flight preparation. With unknown duration or no queued successor, natural
+completion uses the normal loading path.
+
+Repeat-one prepares the same item again. Repeat-all wraps once and shuffle uses a finite
+list of distinct items. Unavailable sources are skipped without changing the audible selection.
+Host configuration errors, such as an unavailable audio engine, fail the advance. Cancellation is
 neither an error nor a reason to skip. A user selection replaces the whole automatic advance.
 
 ## Lyrics

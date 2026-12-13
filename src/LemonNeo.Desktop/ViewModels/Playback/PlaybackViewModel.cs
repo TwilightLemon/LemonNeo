@@ -1,3 +1,4 @@
+using LemonNeo.Audio;
 using System.Diagnostics;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -37,7 +38,6 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
     private LoadedArtwork? _nowArtwork;
     private float[] _pulseSpectrum = [];
     private double _volumePercent;
-    private Task _volumeReadTask = Task.CompletedTask;
     private bool _volumeUpdatePending;
     private Task _volumeUpdateTask = Task.CompletedTask;
 
@@ -142,6 +142,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
     public bool CanVisualizeAudio => CanInteract && Context.Settings.Get<VisualEffectsPreferences>()
         .AudioVisualizerEnabled && !Context.Appearance.Current.ReduceMotion && _session.CanReadFftData;
     public bool CanAnimateBackground => CanInteract && HasCurrentTrack && !Context.Appearance.Current.ReduceMotion;
+    public int FftSampleRate => _session.Snapshot.AudioInfo?.SampleRateHz ?? 48000;
     public int FftBinCount => _session.FftBinCount;
 
     public event EventHandler? ArtworkChanged;
@@ -260,9 +261,9 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
         }.Where(value => !string.IsNullOrEmpty(value)))
         : "";
 
-    public string SourcePlayer => Snapshot.PlayerId ?? _text[LanguageManager.Keys.PlaybackSourceUnknown];
+    public string SourcePlayer => AudioEngine.Name;
     public string PlaybackDetails => _text.Format(LanguageManager.Keys.PlaybackDetailsFormat, Snapshot.CurrentTrack?.Id.ToString() ?? "—",
-        Snapshot.CurrentIndex + 1, Snapshot.QueueCount, Snapshot.PlayerId ?? "—",
+        Snapshot.CurrentIndex + 1, Snapshot.QueueCount, AudioEngine.Name,
         Snapshot.RequiredSourceProviderId ?? _text[LanguageManager.Keys.Automatic]);
 
     public event EventHandler? MetadataChanged;
@@ -371,35 +372,12 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
         Notify(NotificationLevel.Error, LanguageManager.Keys.OperationFailed, error);
     }
 
-    public Task RefreshVolumeAsync()
-    {
-        if (!CanAdjustVolume) return Task.CompletedTask;
-        if (_volumeReadTask.IsCompleted) _volumeReadTask = ReadVolumeAsync();
-        return _volumeReadTask;
-    }
-
-    private async Task ReadVolumeAsync()
-    {
-        try
-        {
-            await Task.Run(() => _session.GetVolumeAsync(_lifetime.Token), _lifetime.Token);
-            if (!_closing && !_isUpdatingVolume) SetDisplayedVolume(_session.Volume * 100);
-        }
-        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
-        {
-        }
-        catch (Exception exception)
-        {
-            if (!_closing) Notify(NotificationLevel.Error, LanguageManager.Keys.OperationFailed, exception.Message);
-        }
-    }
-
     private async Task ApplyVolumeAsync()
     {
         _isUpdatingVolume = true;
         try
         {
-            // Coalesce slider input while an asynchronous decoder call is still processing it.
+            // Coalesce slider input while the previous update is in flight.
             // Accepted changes finish during shutdown without entering the page's busy state.
             while (_volumeUpdatePending)
             {
@@ -407,7 +385,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
                 var volume = _volumePercent / 100;
                 try
                 {
-                    await Task.Run(() => _session.SetVolumeAsync(volume));
+                    await Task.Run(() => _session.SetVolume(volume));
                 }
                 catch (Exception exception)
                 {
@@ -590,7 +568,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
         _visualEffectsSubscription.Dispose();
         await _lifetime.CancelAsync();
         await base.DisposeAsync();
-        await Task.WhenAll(_volumeUpdateTask, _volumeReadTask);
+        await _volumeUpdateTask;
         await Task.WhenAll(_artworkTasks);
         await Task.WhenAll(_playbackTasks);
         SetArtwork(null);

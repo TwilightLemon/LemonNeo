@@ -1,8 +1,7 @@
 # Plugins
 
-Lemon Neo's host owns the library, playback session, caches, and user interface. Everything that
-touches the outside world — music services, decoders, lyrics, metadata, accounts, operating-system
-media integration — is provided by plugins.
+Lemon Neo owns the library, playback session, built-in BASS audio engine, caches and user interface.
+Plugins provide music services, playback sources, lyrics, metadata, accounts and system media integration.
 
 A plugin is a directory containing a `plugin.json` manifest and an entry assembly. It is loaded into
 its own `AssemblyLoadContext`, so it can ship whatever it depends on without conflicting with the
@@ -26,11 +25,10 @@ authentication together.
 | Lyrics | `ILyricsProvider` | Timed lyrics, translations, romanization |
 | Catalog | `ICatalogProvider` | Album and artist search and detail lookup |
 | Authentication | `IAuthenticationProvider` | Cookie, browser, QR code, device code, or password sign-in |
-| Decoder | `IPlayerProvider` | Playback engine and the formats it understands |
 | System integration | `IInteractivePlugin` | Publishes playback to the OS and routes its controls back |
 
 Each capability is discovered through its interface, so the host knows at runtime which plugins can
-search, which can resolve playback, which can supply lyrics, and which can play a given file. The
+search, resolve playback sources or supply lyrics. The
 `Capabilities` section of each plugin's detail page lists exactly what it registered.
 
 For one-way playlist synchronization, set `RemotePlaylist.IsComplete = true` only after retrieving
@@ -115,7 +113,7 @@ A plugin is rejected while loading when:
 Plugins whose `platforms` do not include the current operating system are skipped quietly rather
 than reported as failures.
 
-If a plugin throws during initialization, the providers and decoders it already registered are
+If a plugin throws during initialization, the providers it already registered are
 removed, it is asked to shut down, and its configuration is released — no partial state is left in
 the host. Failures never stop other plugins from loading; they are collected into a load report
 (`IPluginDiagnostics.LastReport`) and surfaced in the app.
@@ -173,7 +171,7 @@ public sealed class MyProvider(IHttpClientFactory httpClientFactory)
 
 Notes for plugin authors:
 
-- Register playback sources with `RegisterPlayer` / `RegisterProvider`; implement
+- Use `RegisterProvider` to register an `IPlaybackProvider`. Implement
   `IAuthenticationProvider` alongside them if the service needs sign-in.
 - Read `IPluginContext.CacheDirectory` at the start of each operation instead of caching the path —
   the user can change the cache location while the plugin is running.
@@ -187,22 +185,8 @@ Notes for plugin authors:
   fallback are outside this capability. A single provider can support multiple platforms and
   ID kinds. Lyricify supports eight lyric ID schemes. Plugins
   implementing the previous Track-based or provider-scoped contract must be rebuilt and adapted.
-- Decoders implement `IPlayer.PrepareAsync` to open a request-owned `IPreparedPlayback`
-  without changing the active stream or starting audio. Slow I/O must run outside the active
-  player's lock. `Activate(volume)` must be brief and perform no network I/O. Disposing a
-  preparation must release only its own stream, including after activation. Decoder plugins
-  built against the previous player contract must be rebuilt and implement preparation.
-- A prepared stream can implement `IProfiledPlayback` to receive speed and EQ settings before
-  activation and during playback. The host resolves one complete `DecodeProfile`, checking
-  the playlist entry, then its playlist, then global preferences. Speed ranges from 0.5× to 2×
-  with the original pitch. Gains are in dB, in the order of `DecodeProfile.BandFrequencies`.
-  The EQ curve is the combined response of overlapping peaking filters. Use
-  `EqualizerResponse.QualityFactor` and omit centers at or above half the stream sample rate.
-  `EqualizerResponse.GainAt` provides the reference response in dB for previews and tests.
-  Report positions and duration in source time at every speed.
-- A decoder provider can implement `IAudioOutputConfigurable` to expose supported output backends
-  and devices. The Desktop controls use the provider's device IDs and pass changes directly to it.
-  The BASS plugin provides live switching on Windows and uses its default output on macOS and Linux.
+- Supply a local file or a direct HTTP audio source with any required headers. The host opens
+  the stream and manages decoding, caching, effects, volume and output devices.
 - Interactive plugins subscribe to `MetadataChanged`, `StateChanged`, `TimelineChanged`,
   `QueueChanged`, and `VolumeChanged` as needed. A selected track is published in `Loading`
   before source discovery; `Playing` is published only after activation succeeds.
@@ -218,7 +202,6 @@ Notes for plugin authors:
 
 | Plugin | Role | Platforms |
 | --- | --- | --- |
-| `LemonNeo.Plugin.Bass` | Playback engine on BASS + BASSFLAC, with native libraries for Windows, Linux, and macOS | all |
 | `LemonNeo.Plugin.WindowsSmtc` | System Media Transport Controls integration | Windows |
 | `LemonNeo.Plugin.MacNowPlaying` | macOS Now Playing integration | macOS |
 | `LemonNeo.Plugin.Netease` | Netease Cloud Music user library | all |

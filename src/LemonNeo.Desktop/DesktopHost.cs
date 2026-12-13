@@ -1,4 +1,3 @@
-using LemonNeo.Abstractions.Playback;
 using LemonNeo.Abstractions.Providers;
 using LemonNeo.Abstractions.Storage;
 using LemonNeo.Desktop.Services;
@@ -13,7 +12,6 @@ public sealed class DesktopHost(
     string libraryDirectory,
     string cacheDirectory,
     IDesktopStorageService storageService,
-    IEnumerable<IPlayerProvider>? hostPlayers = null,
     IEnumerable<IMusicProvider>? hostProviders = null)
     : AppHost(paths, new HostOptions(paths.PluginDirectory, libraryDirectory, cacheDirectory), services =>
     {
@@ -26,5 +24,4 @@ public sealed class DesktopHost(
             client.MaxResponseContentBufferSize = 1024 * 1024;
         });
         foreach (var provider in hostProviders ?? []) services.AddSingleton(provider);
-        foreach (var player in hostPlayers ?? []) services.AddSingleton(player);
     });

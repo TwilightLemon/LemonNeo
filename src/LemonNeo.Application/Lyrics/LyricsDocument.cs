@@ -13,15 +13,24 @@ public sealed record LyricDocumentRow(
     // Auxiliary files may contain empty end cues. They must not erase the content of a main lyric row.
     public static LyricsLine? SelectAuxiliary(IReadOnlyList<LyricsLine> lines, double positionMs)
     {
-        return lines.LastOrDefault(l => HasContent(l) && l.EffectiveStartTimeMs is { } start && start <= positionMs)
-               ?? lines.FirstOrDefault(HasContent);
+        // Called every animation frame. Avoid allocating a closure for the timestamp.
+        LyricsLine? first = null;
+        for (var i = lines.Count - 1; i >= 0; i--)
+        {
+            var line = lines[i];
+            if (!HasContent(line)) continue;
+            if (line.EffectiveStartTimeMs is { } start && start <= positionMs) return line;
+            first = line;
+        }
+        return first;
     }
 
     private static bool HasContent(LyricsLine line)
     {
-        return line.IsWordSynchronized
-            ? line.Words!.Any(word => !string.IsNullOrWhiteSpace(word.Text))
-            : !string.IsNullOrWhiteSpace(line.Text);
+        if (line.Words is not { Count: > 0 } words) return !string.IsNullOrWhiteSpace(line.Text);
+        for (var i = 0; i < words.Count; i++)
+            if (!string.IsNullOrWhiteSpace(words[i].Text)) return true;
+        return false;
     }
 }
 

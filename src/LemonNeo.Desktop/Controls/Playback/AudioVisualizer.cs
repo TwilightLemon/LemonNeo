@@ -7,6 +7,10 @@ namespace LemonNeo.Desktop.Controls.Playback;
 
 public sealed class AudioVisualizer : Control
 {
+    public static readonly StyledProperty<bool> MirroredBarsProperty =
+        AvaloniaProperty.Register<AudioVisualizer, bool>(nameof(MirroredBars));
+    public bool MirroredBars { get => GetValue(MirroredBarsProperty); set => SetValue(MirroredBarsProperty, value); }
+
     private const double EdgeFadeFraction = .08;
 
     public static readonly StyledProperty<IAudioVisualizerSource?> SourceProperty =
@@ -33,7 +37,7 @@ public sealed class AudioVisualizer : Control
 
     static AudioVisualizer()
     {
-        AffectsRender<AudioVisualizer>(FillProperty);
+        AffectsRender<AudioVisualizer>(FillProperty, MirroredBarsProperty);
     }
 
     public IAudioVisualizerSource? Source
@@ -65,6 +69,11 @@ public sealed class AudioVisualizer : Control
         base.Render(context);
         if (Fill is not { } fill || Bounds.Width <= 0 || Bounds.Height <= 0 || _bars.Length < 2) return;
 
+        if (MirroredBars)
+        {
+            DrawBars(context, fill);
+            return;
+        }
         Draw(context, fill, false);
         using (context.PushOpacity(.6)) Draw(context, fill, true);
     }
@@ -147,6 +156,26 @@ public sealed class AudioVisualizer : Control
         _processor.CopyCurrent(_bars);
         InvalidateVisual();
         RequestAnimationFrame();
+    }
+
+    private void DrawBars(DrawingContext context, IBrush fill)
+    {
+        // Reduce the visible resolution on narrow panels without restarting the FFT worker.
+        var count = Math.Clamp((int)(Bounds.Width / 8), 1, _bars.Length);
+        var pitch = Bounds.Width / count;
+        var width = pitch * .74;
+        var area = new Rect(Bounds.Size);
+        for (var i = 0; i < count; i++)
+        {
+            float peak = 0;
+            for (var j = i * _bars.Length / count; j < (i + 1) * _bars.Length / count; j++)
+                peak = Math.Max(peak, _bars[j]);
+            var height = peak * area.Height;
+            if (height < 1) continue;
+            var bar = new Rect((i + .5) * pitch - width / 2, (area.Height - height) / 2, width, height);
+            using (context.PushClip(new RoundedRect(bar, Math.Min(width, height) / 2)))
+                context.DrawRectangle(fill, null, area);
+        }
     }
 
     private void Draw(DrawingContext context, IBrush fill, bool reversed)

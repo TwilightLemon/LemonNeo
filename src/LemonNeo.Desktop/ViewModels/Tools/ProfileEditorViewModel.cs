@@ -6,11 +6,12 @@ using LemonNeo.Application.Library;
 using LemonNeo.Application.Playback;
 using LemonNeo.Core.Library;
 using LemonNeo.Core.Playback;
+using LemonNeo.Desktop.Controls.Playback;
 using LemonNeo.Desktop.Services;
 
 namespace LemonNeo.Desktop.ViewModels.Tools;
 
-public sealed partial class ProfileEditorViewModel : ObservableObject
+public sealed partial class ProfileEditorViewModel : ObservableObject, IAudioVisualizerSource
 {
     private readonly DesktopContext _context;
     private readonly ISettingsScope _settings;
@@ -18,7 +19,21 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
     private readonly Action _notifyEditors;
     private PlaylistEntryId? _currentEntry;
     private PlaylistEntryId? _latestEntry;
+    private ProfileDraft _draft = ProfileDraft.Empty;
+    private ImmutableArray<EqualizerPreset> _custom = [];
+    private string? _editingName;
+    private ProfileDraft _beforePresetEdit = ProfileDraft.Empty;
+    private DecodeProfile _originalCurve = new();
     private bool _dialogOpen;
+    [ObservableProperty] private bool _editingPreset;
+    [ObservableProperty] private bool _effectsEnabled = true;
+    [ObservableProperty] private bool _showSpectrum;
+    [ObservableProperty] private string _activeSource = "";
+    public IAudioVisualizerSource SpectrumSource => this;
+    public int FftBinCount => _session.FftBinCount;
+    public int FftSampleRate => PreviewSampleRate;
+    public bool TryGetFftData(Span<float> destination) => _session.TryGetFftData(destination);
+
     private bool _manualTarget;
     private bool _manualScope;
     [ObservableProperty] private string _playbackProfileStatus = "";
@@ -28,7 +43,7 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
         get
         {
             var playing = _session.Snapshot;
-            if (playing.AppliedProfile is not { } applied) return null;
+            if (!EffectsEnabled || playing.AppliedProfile is not { IsBypassed: false } applied) return null;
             var origin = playing.CurrentPlaylistEntry;
             if ((ScopeIndex >= 1 && origin?.PlaylistId != _playlist?.Id) ||
                 (ScopeIndex == 2 && origin?.ItemId != _item?.Id))
@@ -39,8 +54,10 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
         }
     }
 
-    internal void UpdatePlaybackStatus(string message)
+    internal void UpdatePlaybackStatus(string message, string source)
     {
+        ActiveSource = source;
+        ShowSpectrum = _session.Snapshot.State == PlaybackState.Playing && _session.CanReadFftData;
         PlaybackProfileStatus = message;
         OnPropertyChanged(nameof(EditImpactHint));
     }
@@ -60,47 +77,53 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
     [ObservableProperty] private Preset? _selectedPreset;
     [ObservableProperty] private string _presetName = "";
     [ObservableProperty] private string? _error;
-    [ObservableProperty] private int _selectedBandIndex = 2;
+    [ObservableProperty] private int _selectedBandIndex = DecodeProfile.BandFrequencies.IndexOf(1000);
     [ObservableProperty] private int _previewSampleRate = EqualizerResponse.ReferenceSampleRate;
     public DesktopNotificationService EqualizerNotifications { get; } = new();
     public IReadOnlyList<string> FrequencyLabels { get; } = DecodeProfile.BandFrequencies
-        .Select(frequency => frequency >= 1000 ? $"{frequency / 1000} kHz" : $"{frequency} Hz").ToArray();
+        .Select(frequency => frequency >= 1000 ? $"{frequency / 1000d:0.#} kHz" : $"{frequency} Hz").ToArray();
 
     public ImmutableArray<double> CurveGains
     {
         get => _profile.Gains;
-        set { if (!value.IsDefault && !_profile.Gains.SequenceEqual(value)) Write(_profile with { Gains = value }); }
+        set
+        {
+            if (!value.IsDefault && value.Length == DecodeProfile.BandFrequencies.Length && !_profile.Gains.SequenceEqual(value))
+                Write(_profile with { Gains = value });
+        }
     }
 
     public decimal? SelectedGain
     {
-        get => (uint)SelectedBandIndex < CurveGains.Length ? (decimal)CurveGains[SelectedBandIndex] : null;
+        get => Parametric ? (decimal)CurrentBand.Gain : (uint)SelectedBandIndex < CurveGains.Length ? (decimal)CurveGains[SelectedBandIndex] : null;
         set
         {
-            if (value is >= -12 and <= 12 && (uint)SelectedBandIndex < CurveGains.Length)
+            if (value is not (>= -12 and <= 12)) return;
+            if (Parametric) ChangeBand(CurrentBand with { Gain = (double)value });
+            else if ((uint)SelectedBandIndex < CurveGains.Length)
                 CurveGains = CurveGains.SetItem(SelectedBandIndex, (double)value.Value);
         }
     }
 
-    partial void OnSelectedBandIndexChanged(int value) => OnPropertyChanged(nameof(SelectedGain));
+    partial void OnSelectedBandIndexChanged(int value) => RefreshBand();
+    internal bool IsOpen => _dialogOpen;
     public bool Quick { get; }
     public bool ShowPlaylist => !Quick && ScopeIndex >= 1;
     public bool ShowQuickTarget => Quick && ScopeIndex > 0;
     public bool ShowSong => !Quick && ScopeIndex == 2;
-    public bool HasOverride => ScopeIndex switch { 1 => _playlist?.DecodeProfile != null, 2 => _item?.DecodeProfile != null, _ => false };
+    private bool HasListProfile => _playlist != null && _draft.GetOverride(_playlist) != null;
+    private bool HasSongProfile => _playlist != null && _item != null && _draft.GetOverride(_playlist, _item) != null;
+    public bool HasOverride => ScopeIndex switch { 1 => HasListProfile, 2 => HasSongProfile, _ => false };
     public bool CanCreateOverride => !HasOverride && (ScopeIndex == 1 && _playlist is not null || ScopeIndex == 2 && _item is not null);
     public bool CanFollowPlayback => !Quick && _manualTarget && _latestEntry is not null;
-    public bool SupportsLiveProfile => _session.CurrentSupportsProfiles;
-    public bool CanEditProfile => (!Quick || SupportsLiveProfile) && (ScopeIndex < 1 || _playlist is not null)
+    public bool CanEditProfile => EffectsEnabled && (ScopeIndex < 1 || _playlist is not null)
         && (ScopeIndex != 2 || _item is not null);
     public string? ScopeHint => ScopeIndex switch
     {
         2 when _item is null => _context.Text[LanguageManager.Keys.ProfileEmptyPlaylist],
-        2 when !HasOverride && _playlist?.DecodeProfile is not null =>
-            _context.Text.Format(LanguageManager.Keys.ProfileUsingPlaylist, _playlist.Name),
+        2 when !HasOverride && HasListProfile =>
+            _context.Text.Format(LanguageManager.Keys.ProfileUsingPlaylist, _playlist!.Name),
         1 or 2 when !HasOverride => _context.Text[LanguageManager.Keys.ProfileUsingGlobal],
-        1 => _context.Text[LanguageManager.Keys.ProfilePlaylistOverride],
-        2 => _context.Text[LanguageManager.Keys.ProfileSongOverride],
         _ => null
     };
     public string? TargetName => ScopeIndex switch
@@ -109,7 +132,7 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
         2 => $"{_playlist?.Name} · {SelectedSong?.Name}",
         _ => null
     };
-    public bool CanDelete => SelectedPreset?.Custom == true;
+    public bool CanEditPreset => SelectedPreset?.Custom == true;
 
     public ProfileEditorViewModel(DesktopContext context, bool quick, Action notifyEditors)
     {
@@ -122,14 +145,27 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
 
     internal void SetDialogOpen(bool open)
     {
+        if (open)
+        {
+            if (Quick) RefreshTargets(_latestEntry, followNow: true);
+            else RefreshValues();
+        }
         _dialogOpen = open;
-        if (!open && _latestEntry != _currentEntry) RefreshTargets(_latestEntry);
+        EndPresetEdit();
+        _draft = ProfileDraft.Empty;
+        if (!open)
+        {
+            try { _session.PreviewProfiles(ProfileDraft.Empty); }
+            catch (Exception ex) { NotifyFailure(ex); }
+        }
+        if (!open && (Quick || _latestEntry != _currentEntry)) RefreshTargets(_latestEntry, followNow: Quick);
+        _notifyEditors();
     }
 
     public void RefreshTargets(PlaylistEntryId? current, bool followNow = false)
     {
         _latestEntry = current;
-        // An open EQ editor keeps the song the user chose, even after the queue advances.
+        // An open mixer keeps the song the user chose, even after the queue advances.
         if (_dialogOpen && !followNow) current = _currentEntry;
         var changed = !_initialized || current != _currentEntry;
         _currentEntry = current;
@@ -143,7 +179,7 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
             SelectedPlaylist = Playlists.FirstOrDefault(p => p.Id == listId) ?? (!Quick && listId is null ? Playlists.FirstOrDefault() : null);
             LoadSongs(songId);
             if (followNow || !_initialized || (follow && changed && (Quick || !_manualScope)))
-                ScopeIndex = _item?.DecodeProfile != null ? 2 : _playlist?.DecodeProfile != null ? 1 : 0;
+                ScopeIndex = HasSongProfile ? 2 : HasListProfile ? 1 : 0;
             _initialized = true;
         }
         finally { _reading = false; }
@@ -198,29 +234,62 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
         try
         {
             var prefs = _settings.Get<DecodePreferences>();
-            _profile = ((ScopeIndex == 2 ? _item?.DecodeProfile : null) ??
-                (ScopeIndex >= 1 ? _playlist?.DecodeProfile : null) ?? prefs.Global).Normalize();
-            Speed = (decimal)_profile.Speed;
+            EffectsEnabled = _draft.EffectsEnabled ?? prefs.EffectsEnabled;
+            _profile = _draft.Resolve(prefs.Global, ScopeIndex >= 1 ? _playlist : null, ScopeIndex == 2 ? _item : null).Profile;
+            RefreshMixer(prefs);
+            Speed = EffectsEnabled ? (decimal)_profile.Speed : 1m;
             OnPropertyChanged(nameof(CurveGains));
-            OnPropertyChanged(nameof(SelectedGain));
-            var presets = new List<Preset>
-            {
-                new(_context.Text[LanguageManager.Keys.EqFlat], DecodeProfile.Flat),
-                new(_context.Text[LanguageManager.Keys.EqBass], [5, 2, 0, 0, 0]),
-                new(_context.Text[LanguageManager.Keys.EqVocal], [-2, -1, 2, 3, 0]),
-                new(_context.Text[LanguageManager.Keys.EqBright], [0, 0, 0, 2, 4])
-            };
-            presets.AddRange(prefs.Presets.Where(p => p is not null && !string.IsNullOrWhiteSpace(p.Name) &&
-                !p.Gains.IsDefault && p.Gains.Length == DecodeProfile.BandFrequencies.Length).Select(p => new Preset(p.Name, p.Gains, true)));
-            var name = SelectedPreset?.Name;
-            Presets = presets;
-            SelectedPreset = presets.FirstOrDefault(p => p.Name == name && p.Gains.SequenceEqual(_profile.Gains))
-                ?? presets.FirstOrDefault(p => p.Gains.SequenceEqual(_profile.Gains));
+            if (!_dialogOpen) _custom = prefs.Presets;
+            if (!_dialogOpen || Presets.Count == 0) RebuildPresets();
+            MatchPreset();
             foreach (var property in new[] { nameof(ShowPlaylist), nameof(ShowSong), nameof(ShowQuickTarget),
                          nameof(ScopeHint), nameof(EditImpactHint), nameof(HasOverride), nameof(CanCreateOverride), nameof(CanFollowPlayback), nameof(TargetName),
-                         nameof(SupportsLiveProfile), nameof(CanEditProfile), nameof(CanDelete) }) OnPropertyChanged(property);
+                         nameof(CanEditProfile), nameof(CanEditPreset) }) OnPropertyChanged(property);
         }
         finally { _reading = false; }
+    }
+
+    // Keep the original gain vectors stable. Existing profiles identify their preset by matching gains.
+    internal static IReadOnlyList<Preset> BuiltInPresets(LocalizationService text) =>
+    [
+        new(text[LanguageManager.Keys.EqFlat], DecodeProfile.Flat),
+        new(text[LanguageManager.Keys.EqBass], [4, 4, 3.5, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        new(text[LanguageManager.Keys.EqVocal], [-2, -2, -2, -1.5, -1, -1, 0, 1, 1.5, 2, 2.5, 2, 1, 0, 0]),
+        new(text[LanguageManager.Keys.EqBright], [0, 0, 0, 0, 0, 0, 0, 0, 0, 0.5, 1, 2, 2.5, 3, 3]),
+        new(text[LanguageManager.Keys.EqWarm], [-0.5, 0, 0.5, 1, 1.5, 1.5, 1, 0.5, 0, 0, -0.5, -1, -1, -0.5, 0]),
+        new(text[LanguageManager.Keys.EqSoftTreble], [0, 0, 0, 0, 0, 0, 0, 0, 0, -0.5, -1, -2, -3, -2, -1]),
+        new(text[LanguageManager.Keys.EqBassCut], [-4, -3.5, -3, -2.5, -2, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        new(text[LanguageManager.Keys.EqPop], [0, 0.5, 1, 1.5, 0.5, -0.5, -1, -0.5, 0.5, 1, 1.5, 1, 0, 1, 1]),
+        new(text[LanguageManager.Keys.EqRock], [-1, 0.5, 2, 2.5, 1, -1, -1.5, -0.5, 0, 1, 2, 1.5, 0.5, 0, -0.5]),
+        new(text[LanguageManager.Keys.EqElectronic], [2, 3, 2.5, 1.5, 0, -1, -1.5, -1, -0.5, 0, 0.5, 1.5, 2, 2, 1]),
+        new(text[LanguageManager.Keys.EqAcoustic], [-1.5, -1, -0.5, 0, 0.5, 1, 0.5, -0.5, -0.5, 0.5, 1, 1.5, 0.5, 0, 1]),
+        new(text[LanguageManager.Keys.EqSpeech], [-5, -5, -4, -2, -0.5, -1, -1.5, -0.5, 1, 2, 2, 1, -1, -1.5, -2]),
+    ];
+
+    private void RebuildPresets()
+    {
+        var builtIns = BuiltInPresets(_context.Text);
+        // An existing user preset can share a name with a new or translated built-in.
+        var names = builtIns.Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        Presets =
+        [
+            .. builtIns,
+            .. _custom.Select(p => new Preset(p.Name, p.Gains, true,
+                names.Contains(p.Name) ? $"{p.Name} · {_context.Text[LanguageManager.Keys.EqCustom]}" : null)
+                { Parametric = p.Parametric, Bands = p.Bands })
+        ];
+    }
+
+    private void MatchPreset()
+    {
+        if (SelectedPreset is { } selected && Presets.Contains(selected) && selected.Matches(_profile)) return;
+        SelectedPreset = Presets.FirstOrDefault(p => p.Matches(_profile));
+    }
+
+    partial void OnEffectsEnabledChanged(bool value)
+    {
+        if (_reading || !_dialogOpen) return;
+        Preview(_draft with { EffectsEnabled = value });
     }
 
     partial void OnSpeedChanged(decimal? value)
@@ -230,8 +299,10 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
 
     partial void OnSelectedPresetChanged(Preset? value)
     {
-        if (value != null) Write(_profile with { Gains = value.Gains });
-        OnPropertyChanged(nameof(CanDelete));
+        if (value != null) Write(value.Parametric
+            ? _profile with { Parametric = true, Bands = value.Bands }
+            : _profile with { Parametric = false, Gains = value.Gains });
+        OnPropertyChanged(nameof(CanEditPreset));
     }
 
     [RelayCommand]
@@ -251,71 +322,119 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
     [RelayCommand]
     private void Inherit() => Write(null);
 
-    private async void Write(DecodeProfile? profile)
+    private void Write(DecodeProfile? profile)
     {
-        if (_reading || !_initialized || ScopeIndex < 0) return;
-        var playlist = ScopeIndex >= 1 ? _playlist?.Id : null;
-        var song = ScopeIndex == 2 ? _item?.Id : null;
-        if (ScopeIndex >= 1 && playlist is null || ScopeIndex == 2 && song is null) return;
+        if (_reading || !_dialogOpen || !CanEditProfile || ScopeIndex < 0) return;
+        Preview(_draft.WithProfile(ScopeIndex >= 1 ? _playlist?.Id : null, ScopeIndex == 2 ? _item?.Id : null, profile));
+    }
+
+    private void Preview(ProfileDraft next)
+    {
         try
         {
-            Error = null;
-            var save = _session.SetProfileAsync(playlist, song, profile);
-            _notifyEditors();
-            await save;
+            _session.PreviewProfiles(next);
+            _draft = next;
         }
-        catch (Exception ex)
+        catch (Exception ex) { NotifyFailure(ex); }
+        RefreshValues();
+    }
+
+    [RelayCommand]
+    private void AddPreset() => BeginPresetEdit(null);
+
+    [RelayCommand]
+    private void EditPreset()
+    {
+        if (SelectedPreset is { Custom: true } preset) BeginPresetEdit(preset.Name);
+    }
+
+    private void BeginPresetEdit(string? name)
+    {
+        _beforePresetEdit = _draft;
+        _originalCurve = _profile;
+        _editingName = name;
+        PresetName = name ?? "";
+        Error = null;
+        EditingPreset = true;
+    }
+
+    [RelayCommand]
+    private void CancelPresetEdit()
+    {
+        var restored = _profile with
         {
-            NotifyFailure(ex);
-            _notifyEditors();
-        }
+            Parametric = _originalCurve.Parametric, Gains = _originalCurve.Gains, Bands = _originalCurve.Bands
+        };
+        if (restored == _originalCurve) Preview(_beforePresetEdit with
+        {
+            Corrections = _draft.Corrections, EffectsEnabled = _draft.EffectsEnabled
+        });
+        else Write(restored);
+        EndPresetEdit();
+    }
+
+    private void EndPresetEdit()
+    {
+        _beforePresetEdit = ProfileDraft.Empty;
+        EditingPreset = false;
+        Error = null;
+        _editingName = null;
+        PresetName = "";
     }
 
     [RelayCommand]
     private void SavePreset()
     {
         var name = PresetName.Trim();
-        if (name.Length == 0 || Presets.Any(p => string.Equals(name, p.Name, StringComparison.OrdinalIgnoreCase)))
+        if (name.Length == 0 || !string.Equals(name, _editingName, StringComparison.OrdinalIgnoreCase) &&
+            Presets.Any(p => string.Equals(name, p.Name, StringComparison.OrdinalIgnoreCase)))
         {
             Error = _context.Text[LanguageManager.Keys.EqNameRequired];
             return;
         }
-        try
-        {
-            _settings.Apply<DecodePreferences>(prefs => prefs with { Presets = prefs.Presets.Add(new(name, _profile.Gains)) });
-        }
-        catch (Exception exception)
-        {
-            NotifyFailure(exception);
-            return;
-        }
-        PresetName = "";
-        Error = null;
-        _notifyEditors();
-        _reading = true;
-        try { SelectedPreset = Presets.First(p => p.Name == name); }
-        finally { _reading = false; }
-        EqualizerNotifications.Show(_context.Text.Format(LanguageManager.Keys.EqPresetSaved, name),
-            NotificationLevel.Success);
+        var preset = new EqualizerPreset(name, Parametric ? DecodeProfile.Flat : CurveGains)
+            { Parametric = Parametric, Bands = ParametricBands };
+        _custom = _editingName is null ? _custom.Add(preset) :
+            _custom.Replace(_custom.First(p => p.Name == _editingName), preset);
+        EndPresetEdit();
+        RefreshPresets(name);
     }
 
     [RelayCommand]
     private void DeletePreset()
     {
         if (SelectedPreset is not { Custom: true } preset) return;
+        _custom = _custom.RemoveAll(p => p.Name == preset.Name);
+        RefreshPresets(null);
+    }
+
+    private void RefreshPresets(string? name)
+    {
+        _reading = true;
         try
         {
-            _settings.Apply<DecodePreferences>(prefs => prefs with { Presets = prefs.Presets.RemoveAll(p => p?.Name == preset.Name) });
+            RebuildPresets();
+            SelectedPreset = Presets.FirstOrDefault(p => p.Custom && p.Name == name);
+            MatchPreset();
+        }
+        finally { _reading = false; }
+        _notifyEditors();
+    }
+
+    internal async Task<bool> CommitAsync()
+    {
+        if (EditingPreset) SavePreset();
+        if (EditingPreset) return false;
+        try
+        {
+            await _session.SaveProfilesAsync(_draft, _custom);
+            return true;
         }
         catch (Exception exception)
         {
             NotifyFailure(exception);
-            return;
+            return false;
         }
-        Error = null;
-        _notifyEditors();
-        EqualizerNotifications.Show(_context.Text.Format(LanguageManager.Keys.EqPresetDeleted, preset.Name),
-            NotificationLevel.Success);
     }
 
     private void NotifyFailure(Exception exception)
@@ -326,8 +445,13 @@ public sealed partial class ProfileEditorViewModel : ObservableObject
     }
 
     public sealed record Target(Guid Id, string Name) { public override string ToString() => Name; }
-    public sealed record Preset(string Name, ImmutableArray<double> Gains, bool Custom = false)
+    public sealed record Preset(string Name, ImmutableArray<double> Gains, bool Custom = false, string? DisplayName = null)
     {
-        public override string ToString() => Name;
+        public bool Parametric { get; init; }
+        public ImmutableArray<EqBand> Bands { get; init; } = [];
+        public bool Matches(DecodeProfile profile) => Parametric == profile.Parametric &&
+            (Parametric ? Bands.SequenceEqual(profile.Bands) : Gains.SequenceEqual(profile.Gains));
+
+        public override string ToString() => DisplayName ?? Name;
     }
 }

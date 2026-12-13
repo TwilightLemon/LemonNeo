@@ -52,6 +52,18 @@ public sealed class PlaylistService(
     LibraryService library,
     IPlaylistOrderingService ordering)
 {
+    public Playlist? DefaultImportPlaylist => library.Current.Playlists.FirstOrDefault(playlist =>
+        playlist.IsDefaultImportPlaylist && !IsReadOnly(playlist.Id));
+
+    public Playlist GetOrCreateDefaultImportPlaylist(string name)
+    {
+        using var mutation = library.BeginMutation();
+        if (DefaultImportPlaylist is { } existing) return existing;
+        var playlist = Create(name);
+        playlist.IsDefaultImportPlaylist = true;
+        return playlist;
+    }
+
     public Playlist Create(string name, string? description = null, Uri? artworkUri = null)
     {
         using var mutation = library.BeginMutation();
@@ -94,7 +106,11 @@ public sealed class PlaylistService(
         return removed;
     }
 
-    public IReadOnlyList<PlaylistItem> AddRange(Guid playlistId, IEnumerable<Track> tracks, bool insertAtStart = false)
+    public IReadOnlyList<PlaylistItem> AddRange(Guid playlistId, IEnumerable<Track> tracks, bool insertAtStart = false) =>
+        InsertRange(playlistId, tracks, null, after: !insertAtStart);
+
+    /// <summary>Inserts relative to an item in playback order, or at the start/end when no item is specified.</summary>
+    public IReadOnlyList<PlaylistItem> InsertRange(Guid playlistId, IEnumerable<Track> tracks, Guid? targetId, bool after)
     {
         using var mutation = library.BeginMutation();
         EnsureEditable(playlistId);
@@ -102,11 +118,18 @@ public sealed class PlaylistService(
         foreach (var track in values) ValidateTrack(track);
         var playlist = GetRequired(playlistId);
         var existing = playlist.Items.OrderBy(item => FractionalPlaylistOrderingService.Parse(item.SortKey))
-            .ThenBy(item => item.Id).ToArray();
+            .ThenBy(item => item.Id).ToList();
+        var index = after ? existing.Count : 0;
+        if (targetId is { } id)
+        {
+            var target = GetItemRequired(playlistId, id);
+            index = existing.IndexOf(target) + (after ? 1 : 0);
+        }
         var added = values.Select(track => new PlaylistItem { Track = track, SortKey = "0" }).ToArray();
         if (added.Length == 0) return added;
         playlist.Items.AddRange(added);
-        SetOrder(playlist, insertAtStart ? added.Concat(existing) : existing.Concat(added));
+        existing.InsertRange(index, added);
+        SetOrder(playlist, existing);
         return added;
     }
 

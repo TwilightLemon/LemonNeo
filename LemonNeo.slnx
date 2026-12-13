@@ -2,12 +2,14 @@
     <Folder Name="/tests/">
         <Project Path="tests/LemonNeo.Application.Tests/LemonNeo.Application.Tests.csproj" />
         <Project Path="tests/LemonNeo.Desktop.Tests/LemonNeo.Desktop.Tests.csproj" />
+        <Project Path="tests/LemonNeo.Audio.Tests/LemonNeo.Audio.Tests.csproj" />
         <Project Path="tests/LemonNeo.Plugin.QqMusic.Tests/LemonNeo.Plugin.QqMusic.Tests.csproj" />
     </Folder>
     <Folder Name="/external/">
         <Project Path="external/Lyricify-Lyrics-Helper/Lyricify.Lyrics.Helper/Lyricify.Lyrics.Helper.csproj" />
     </Folder>
     <Folder Name="/src/">
+        <Project Path="src/LemonNeo.Audio/LemonNeo.Audio.csproj" />
         <Project Path="src/LemonNeo.Abstractions/LemonNeo.Abstractions.csproj" />
         <Project Path="src/LemonNeo.Infrastructure/LemonNeo.Infrastructure.csproj" />
         <Project Path="src/LemonNeo.Application/LemonNeo.Application.csproj" />
@@ -20,7 +22,6 @@
     <Folder Name="/plugins/">
         <Project Path="plugins/LemonNeo.Plugin.WindowsSmtc/LemonNeo.Plugin.WindowsSmtc.csproj" />
         <Project Path="plugins/LemonNeo.Plugin.MacNowPlaying/LemonNeo.Plugin.MacNowPlaying.csproj" />
-        <Project Path="plugins/LemonNeo.Plugin.Bass/LemonNeo.Plugin.Bass.csproj" />
         <Project Path="plugins/LemonNeo.Plugin.GdStudioNetease/LemonNeo.Plugin.GdStudioNetease.csproj" />
         <Project Path="plugins/LemonNeo.Plugin.Lyricify/LemonNeo.Plugin.Lyricify.csproj" />
         <Project Path="plugins/LemonNeo.Plugin.MockMusic/LemonNeo.Plugin.MockMusic.csproj" />

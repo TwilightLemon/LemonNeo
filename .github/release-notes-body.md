@@ -8,6 +8,7 @@ Both platforms ship two variants:
 Windows downloads are ZIP archives. macOS downloads are DMG disk images: open one,
 then drag `Lemon Neo.app` onto the `Applications` shortcut.
 
+The BASS audio engine ships with the app. Local playback works without plugins.
 Plugins live in the `plugins/` folder next to the app; deleting one of those folders
 uninstalls that plugin. The macOS builds are not signed with a valid Apple Developer ID,
 so Gatekeeper may refuse the first launch. If the app will not open:

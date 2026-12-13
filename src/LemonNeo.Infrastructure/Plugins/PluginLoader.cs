@@ -12,7 +12,6 @@ namespace LemonNeo.Infrastructure.Plugins;
 internal sealed class LoadedPlugin : IAsyncDisposable
 {
     private readonly PluginLoadContext _loadContext;
-    private readonly PlayerRegistry _playerRegistry;
     private readonly ProviderRegistry _registry;
     private readonly IAppSettingsService _settings;
     private bool _disposed;
@@ -22,26 +21,21 @@ internal sealed class LoadedPlugin : IAsyncDisposable
         PluginManifest manifest,
         ILemonPlugin instance,
         IReadOnlyList<IMusicProvider> providers,
-        IReadOnlyList<IPlayerProvider> players,
         PluginLoadContext loadContext,
         ProviderRegistry registry,
-        PlayerRegistry playerRegistry,
         IAppSettingsService settings)
     {
         Manifest = manifest;
         Instance = instance;
         Providers = providers;
-        Players = players;
         _loadContext = loadContext;
         _registry = registry;
-        _playerRegistry = playerRegistry;
         _settings = settings;
     }
 
     public PluginManifest Manifest { get; }
     public ILemonPlugin Instance { get; }
     public IReadOnlyList<IMusicProvider> Providers { get; }
-    public IReadOnlyList<IPlayerProvider> Players { get; }
     public bool IsInteractive => Instance is IInteractivePlugin;
 
     public async ValueTask DisposeAsync()
@@ -56,7 +50,6 @@ internal sealed class LoadedPlugin : IAsyncDisposable
         finally
         {
             _registry.Remove(Providers);
-            _playerRegistry.Remove(Players);
             try
             {
                 await _settings.ReleasePackageAsync(Manifest.Id);
@@ -71,7 +64,7 @@ internal sealed class LoadedPlugin : IAsyncDisposable
     public PluginInfo GetInfo()
     {
         return new PluginInfo(Manifest, IsInteractive,
-            Providers.Select(provider => provider.Id).ToArray(), Players.Select(player => player.Id).ToArray());
+            Providers.Select(provider => provider.Id).ToArray());
     }
 
     public async Task ShutdownAsync()
@@ -84,7 +77,6 @@ internal sealed class LoadedPlugin : IAsyncDisposable
 
 internal sealed class PluginLoader(
     ProviderRegistry registry,
-    PlayerRegistry playerRegistry,
     ILoggerFactory loggerFactory,
     IHttpClientFactory httpClientFactory,
     IWebProxy networkProxy,
@@ -207,7 +199,6 @@ internal sealed class PluginLoader(
                 httpClientFactory,
                 networkProxy,
                 registry,
-                playerRegistry,
                 settings.ForPackage(manifest.Id),
                 dataStoreFactory.CreateCredentialVault(manifest.Id),
                 () => dataStoreFactory.GetCacheDirectory(manifest.Id),
@@ -219,7 +210,6 @@ internal sealed class PluginLoader(
             catch
             {
                 registry.Remove(context.RegisteredProviders);
-                playerRegistry.Remove(context.RegisteredPlayers);
                 try
                 {
                     await instance.ShutdownAsync(CancellationToken.None);
@@ -239,10 +229,8 @@ internal sealed class PluginLoader(
                 manifest,
                 instance,
                 context.RegisteredProviders,
-                context.RegisteredPlayers,
                 loadContext,
                 registry,
-                playerRegistry,
                 settings);
         }
         catch

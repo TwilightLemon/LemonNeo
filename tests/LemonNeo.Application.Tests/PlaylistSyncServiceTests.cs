@@ -1,4 +1,3 @@
-using LemonNeo.Abstractions.Playback;
 using LemonNeo.Abstractions.Providers;
 using LemonNeo.Abstractions.Storage;
 using LemonNeo.Application.Library;
@@ -486,13 +485,13 @@ public sealed class PlaylistSyncServiceTests
     }
 
     [Fact]
-    public async Task RefusesFolderSyncWhenNoDecoderOrIncompleteScanIsAvailable()
+    public async Task RefusesFolderSyncWhenFormatsAreEmptyOrScanIsIncomplete()
     {
         using var fixture = new Fixture();
         var scan = new FolderScanResult(fixture.Root, "Folder", [], ["unreadable.wav"]);
         Assert.Throws<InvalidOperationException>(() => fixture.Sync.ImportFolder(scan, "Folder", null));
         Assert.Empty(fixture.Library.Current.Playlists);
-        var folders = new FolderImportService(new PlayerRegistry([]), fixture.Playlists,
+        var folders = new FolderImportService(new HashSet<string>(), fixture.Playlists,
             () => fixture.Root, NullLogger<FolderImportService>.Instance);
         await Assert.ThrowsAsync<InvalidOperationException>(() => folders.ScanAsync(fixture.Root));
     }
@@ -522,7 +521,7 @@ public sealed class PlaylistSyncServiceTests
             Library = new(Repository);
             Playlists = new(Library, new FractionalPlaylistOrderingService());
             var registry = new ProviderRegistry(Provider);
-            Folders = new(new PlayerRegistry([new Decoder()]), Playlists, () => Root,
+            Folders = new(LemonNeo.Audio.AudioFormats.Extensions, Playlists, () => Root,
                 NullLogger<FolderImportService>.Instance);
             Sync = new(Library, Playlists, new(registry, Playlists), Folders, registry);
         }
@@ -570,22 +569,5 @@ public sealed class PlaylistSyncServiceTests
         public Task<AuthenticationState> AuthenticateAsync(AuthenticationRequest request, CancellationToken cancellationToken = default) =>
             Task.FromResult(State);
         public Task SignOutAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
-    }
-
-    private sealed class PlayerRegistry(IReadOnlyCollection<IPlayerProvider> players) : IPlayerRegistry
-    {
-        public IReadOnlyCollection<IPlayerProvider> Players => players;
-        public IPlayerProvider? Get(string playerId) => players.FirstOrDefault(player => player.Id == playerId);
-        public IPlayerProvider GetRequiredPlayer(PlaybackSource source, string? preferredPlayerId = null) =>
-            players.First(player => player.CanPlay(source));
-    }
-
-    private sealed class Decoder : IPlayerProvider
-    {
-        public string Id => "test";
-        public PlayerDescriptor Descriptor => new("Test", "Test");
-        public IReadOnlyCollection<string> SupportedExtensions => [".wav"];
-        public IPlayer Player => throw new NotSupportedException();
-        public bool CanPlay(PlaybackSource source) => source is FilePlaybackSource;
     }
 }

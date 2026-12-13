@@ -17,6 +17,7 @@ public sealed class ListReorderBehavior
     private readonly DispatcherTimer _scrollTimer = new() { Interval = TimeSpan.FromMilliseconds(40) };
     private bool _after;
     private bool _dragging;
+    private double? _dropBottom;
     private Point _position;
     private ListBoxItem? _source;
     private object? _sourceItem;
@@ -75,26 +76,60 @@ public sealed class ListReorderBehavior
         args.Handled = true;
     }
 
+    internal (object? Item, bool After) PreviewDrop(Point position, double bottom)
+    {
+        if (!_list.IsEffectivelyVisible || position.X < 0 || position.X > _list.Bounds.Width ||
+            position.Y < 0 || position.Y > bottom)
+        {
+            EndPreview();
+            return default;
+        }
+
+        _position = position;
+        _dropBottom = bottom;
+        UpdateTarget();
+        _scrollTimer.Start();
+        return (_target?.DataContext, _after);
+    }
+
+    internal void EndPreview()
+    {
+        if (_dropBottom is null) return;
+        _dropBottom = null;
+        _scrollTimer.Stop();
+        ClearTarget();
+    }
+
     private void UpdateTarget()
     {
-        ClearTarget();
+        ListBoxItem? target = null;
+        var after = false;
+        var nearest = double.PositiveInfinity;
         foreach (var item in _list.GetRealizedContainers().OfType<ListBoxItem>())
         {
             if (item.TranslatePoint(default, _list) is not { } origin) continue;
             var bounds = new Rect(origin, item.Bounds.Size);
-            if (_position.Y < bounds.Top || _position.Y > bounds.Bottom || _position.X < 0 ||
-                _position.X > _list.Bounds.Width) continue;
-            _target = item;
-            _after = _position.Y >= bounds.Center.Y;
-            item.Classes.Set(_after ? "dropAfter" : "dropBefore", true);
-            break;
+            if (_position.X < 0 || _position.X > _list.Bounds.Width) continue;
+            var distance = Math.Max(0, Math.Max(bounds.Top - _position.Y, _position.Y - bounds.Bottom));
+            // An external drop in a gap or below the last row uses the nearest edge.
+            if (distance >= nearest || (distance > 0 && _dropBottom is null)) continue;
+            nearest = distance;
+            target = item;
+            after = _position.Y >= bounds.Center.Y;
+            if (distance == 0) break;
         }
+
+        if (_target == target && _after == after) return;
+        ClearTarget();
+        _target = target;
+        _after = after;
+        target?.Classes.Set(after ? "dropAfter" : "dropBefore", true);
     }
 
     private void ScrollAtEdge()
     {
         if (_list.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault() is not { } scroll) return;
-        var delta = _position.Y < 36 ? -16 : _position.Y > _list.Bounds.Height - 36 ? 16 : 0;
+        var delta = _position.Y < 36 ? -16 : _position.Y > (_dropBottom ?? _list.Bounds.Height) - 36 ? 16 : 0;
         if (delta == 0) return;
         scroll.Offset = new Vector(scroll.Offset.X,
             Math.Clamp(scroll.Offset.Y + delta, 0, Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height)));
@@ -124,6 +159,7 @@ public sealed class ListReorderBehavior
 
     private void Reset()
     {
+        _dropBottom = null;
         _scrollTimer.Stop();
         _source?.Classes.Set("dragging", false);
         ClearTarget();

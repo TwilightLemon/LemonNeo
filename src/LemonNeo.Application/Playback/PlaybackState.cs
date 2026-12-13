@@ -22,19 +22,31 @@ public sealed record PlaybackResumeState(
 
 public sealed record PlaybackPreferences(
     double Volume = 1,
-    AudioQuality Quality = AudioQuality.Automatic,
-    string? PreferredPlayerId = null)
+    AudioQuality Quality = AudioQuality.Automatic)
 {
     public bool PreferCachedResources { get; init; }
+    public bool GaplessPlayback { get; init; } = true;
+    public bool FadePlayback { get; init; } = true;
 }
 
 /// <summary>The resolved settings and the library scope that supplied them. Both IDs are null for global.</summary>
-public sealed record ResolvedDecodeProfile(DecodeProfile Profile, Guid? PlaylistId = null, Guid? ItemId = null);
+public sealed record ResolvedDecodeProfile(DecodeProfile Profile, Guid? PlaylistId = null, Guid? ItemId = null)
+{
+    public static ResolvedDecodeProfile Bypassed { get; } = new(new DecodeProfile()) { IsBypassed = true };
+    public bool IsBypassed { get; private init; }
+}
 
-public sealed record EqualizerPreset(string Name, ImmutableArray<double> Gains);
+public sealed record EqualizerPreset(string Name, ImmutableArray<double> Gains)
+{
+    public ImmutableArray<EqBand> Bands { get; init; } = [];
+    public bool Parametric { get; init; }
+}
 
 public sealed record DecodePreferences
 {
+    public bool EffectsEnabled { get; init; } = true;
+    public ImmutableDictionary<string, HeadphoneCorrection> Corrections { get; init; } =
+        ImmutableDictionary<string, HeadphoneCorrection>.Empty;
     public DecodeProfile Global { get; init; } = new();
     public ImmutableArray<EqualizerPreset> Presets { get; init; } = [];
 }
