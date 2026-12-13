@@ -176,6 +176,10 @@ public sealed class PlaylistSyncService(
                     !sourceLibrary.IsPlaylistSyncPaused && !latest.IsPaused);
             }
 
+            // Only guard edits made while this source request is in flight.
+            Dictionary<Guid, IReadOnlyList<ExternalMusicId>> idsAtStart;
+            lock (library.SyncRoot)
+                idsAtStart = playlist.Items.ToDictionary(item => item.Id, item => item.Track.ExternalIds);
             RemotePlaylist remote;
             try
             {
@@ -244,9 +248,8 @@ public sealed class PlaylistSyncService(
                             AddedAt = previous?.AddedAt ?? DateTimeOffset.UtcNow,
                             DecodeProfile = previous?.DecodeProfile,
                             HasMetadataOverride = previous?.HasMetadataOverride ?? false,
-                            ExternalIdOverrides = previous?.ExternalIdOverrides ?? [],
                             SortKey = ((index + 1) * 1000m).ToString(CultureInfo.InvariantCulture),
-                            Track = previous is null ? track : Merge(track, previous)
+                            Track = previous is null ? track : Merge(track, previous, idsAtStart[previous.Id])
                         };
                     }).ToArray();
                     playlist.Name = remote.Name;
@@ -337,10 +340,16 @@ public sealed class PlaylistSyncService(
     private static string Fingerprint(RemotePlaylist remote) => Convert.ToHexStringLower(SHA256.HashData(
         JsonSerializer.SerializeToUtf8Bytes(new { remote.Name, remote.Description, remote.ArtworkUri, remote.Tracks })));
 
-    private static Track Merge(Track source, PlaylistItem item)
+    private static Track Merge(Track source, PlaylistItem item, IReadOnlyList<ExternalMusicId> idsAtStart)
     {
         var previous = item.Track;
-        bool IsOverridden(ExternalMusicId id) => item.ExternalIdOverrides.Any(scheme => scheme.Accepts(id));
+        var incoming = source.ExternalIds;
+        if (!ReferenceEquals(idsAtStart, previous.ExternalIds))
+            incoming = incoming.Where(id =>
+            {
+                var scheme = new MusicIdScheme(id.Namespace, id.Kind);
+                return idsAtStart.Where(scheme.Accepts).SequenceEqual(previous.ExternalIds.Where(scheme.Accepts));
+            }).ToArray();
         return source with
         {
             Title = item.HasMetadataOverride ? previous.Title : source.Title,
@@ -348,9 +357,8 @@ public sealed class PlaylistSyncService(
             Album = item.HasMetadataOverride ? previous.Album : source.Album ?? previous.Album,
             Duration = item.HasMetadataOverride ? previous.Duration : source.Duration ?? previous.Duration,
             ArtworkUri = item.HasMetadataOverride ? previous.ArtworkUri : source.ArtworkUri ?? previous.ArtworkUri,
-            ExternalIds = source.ExternalIds.Where(id => !IsOverridden(id)).Concat(previous.ExternalIds.Where(id =>
-                IsOverridden(id) || !source.ExternalIds.Any(value =>
-                    new MusicIdScheme(value.Namespace, value.Kind).Accepts(id)))).ToArray()
+            ExternalIds = incoming.Concat(previous.ExternalIds.Where(id =>
+                !incoming.Any(new MusicIdScheme(id.Namespace, id.Kind).Accepts))).ToArray()
         };
     }
 }

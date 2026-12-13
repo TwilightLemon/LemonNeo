@@ -24,8 +24,6 @@ public sealed class PlaylistItem
     public required string SortKey { get; set; }
     public DateTimeOffset AddedAt { get; init; } = DateTimeOffset.UtcNow;
     public bool HasMetadataOverride { get; set; }
-    /// <summary>Locally edited schemes, including removals, that source refreshes must preserve.</summary>
-    public IReadOnlyList<MusicIdScheme> ExternalIdOverrides { get; set; } = [];
 }
 
 public enum PlaylistSourceKind { Provider, Folder }

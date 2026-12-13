@@ -13,6 +13,48 @@ namespace LemonNeo.Application.Tests;
 public sealed class PlaylistSyncServiceTests
 {
     [Fact]
+    public async Task BatchSaveOnlyTouchesSelectedOccurrencesAndRejectsStalePreviewsAsAWhole()
+    {
+        using var fixture = new Fixture();
+        var a = Song("a");
+        var playlist = fixture.Import(Snapshot(a, a, Song("b")));
+        var first = playlist.Items[0];
+        var second = playlist.Items[1];
+        var third = playlist.Items[2];
+        var original = first.Track;
+        var edited = second.Track with { Album = new() { Title = "Album" } };
+        var idsOnly = third.Track with { ExternalIds = [new("netease", "123")] };
+        Assert.True(await fixture.Playlists.SaveMetadataChangesAsync(playlist.Id,
+            [(second.Id, second.Track, edited), (third.Id, third.Track, idsOnly)]));
+        Assert.Same(original, first.Track);
+        Assert.Same(edited, second.Track);
+        Assert.True(second.HasMetadataOverride);
+        Assert.False(third.HasMetadataOverride);
+        var stale = second.Track;
+        fixture.Playlists.AddExternalId(playlist.Id, second.Id, new("test-id", "new"));
+        Assert.False(await fixture.Playlists.SaveMetadataChangesAsync(playlist.Id,
+            [(first.Id, original, edited), (second.Id, stale, original)]));
+        Assert.Same(original, first.Track);
+        Assert.Contains(new ExternalMusicId("test-id", "new"), second.Track.ExternalIds);
+    }
+
+    [Fact]
+    public async Task BatchSaveRollsBackEditsOnStorageFailure()
+    {
+        using var fixture = new Fixture();
+        var playlist = fixture.Import(Snapshot(Song("a")));
+        var item = playlist.Items.Single();
+        var original = item.Track;
+        var before = playlist.UpdatedAt;
+        fixture.Repository.FailSave = true;
+        await Assert.ThrowsAsync<IOException>(() => fixture.Playlists.SaveMetadataChangesAsync(playlist.Id,
+            [(item.Id, original, original with { Title = "Edited" })]));
+        Assert.Same(original, item.Track);
+        Assert.Equal(before, playlist.UpdatedAt);
+        Assert.False(item.HasMetadataOverride);
+    }
+
+    [Fact]
     public async Task UpdatesMembershipOrderAndMetadataWhilePreservingOccurrencesAndEnrichedIds()
     {
         using var fixture = new Fixture();
@@ -303,7 +345,7 @@ public sealed class PlaylistSyncServiceTests
     }
 
     [Fact]
-    public async Task PreservesMatchedMetadataAndEditedOrRemovedExternalIdsThroughReloadAndSourceUpdates()
+    public async Task SourceRefreshRestoresSourceIdsAndKeepsLocalOnlyIdsAndMatchedMetadata()
     {
         using var fixture = new Fixture();
         var original = Song("a") with
@@ -340,27 +382,28 @@ public sealed class PlaylistSyncServiceTests
         Assert.Equal(original.Id, matched.Track.Id);
         Assert.Equal("Matched title", matched.Track.Title);
         Assert.Equal("Matched artist", Assert.Single(matched.Track.Artists).Name);
-        Assert.Contains(new ExternalMusicId("native", "corrected", "song"), matched.Track.ExternalIds);
+        Assert.Contains(new ExternalMusicId("native", "source-changed", "song"), matched.Track.ExternalIds);
+        Assert.DoesNotContain(new ExternalMusicId("native", "corrected", "song"), matched.Track.ExternalIds);
         Assert.Contains(new ExternalMusicId("spotify", "local-spotify"), matched.Track.ExternalIds);
         Assert.Contains(new ExternalMusicId("fresh", "new"), matched.Track.ExternalIds);
-        Assert.DoesNotContain(matched.Track.ExternalIds, id => id.Namespace == "isrc");
+        Assert.Contains(new ExternalMusicId("isrc", "source-isrc"), matched.Track.ExternalIds);
         fixture.Playlists.EnrichExternalIds(playlist.Id, matched.Id, [new("isrc", "rediscovered")]);
-        Assert.DoesNotContain(matched.Track.ExternalIds, id => id.Namespace == "isrc");
+        Assert.Equal("source-isrc", Assert.Single(matched.Track.ExternalIds, id => id.Namespace == "isrc").Value);
     }
 
     [Fact]
-    public async Task PlaybackEnrichmentPersistsNewIdsAcrossPlaylistsAndRespectsLocalEdits()
+    public async Task PlaybackEnrichmentCanRestoreRemovedIdsAcrossMatchingPlaylistEntries()
     {
         using var fixture = new Fixture();
         var original = Song("a") with { ExternalIds = [new("native", "queue-id", "song-id")] };
         var removed = new ExternalMusicId("isrc", "old");
         var discovered = new ExternalMusicId("alternative", "new", "song-id");
         var existing = new ExternalMusicId("ALTERNATIVE", "new", "SONG-ID");
-        var mirror = fixture.Import(Snapshot(original with { ExternalIds = [removed] }, original));
+        var mirror = fixture.Import(Snapshot(original with { ExternalIds = [.. original.ExternalIds, removed] }, original));
         fixture.Playlists.RemoveExternalId(mirror.Id, mirror.Items[0].Id, removed.Namespace, removed.Kind);
         var local = fixture.Playlists.Create("Local");
-        fixture.Playlists.Add(local.Id, original with { ExternalIds = [existing] });
-        fixture.Playlists.Add(local.Id, original with { ExternalIds = [] });
+        fixture.Playlists.Add(local.Id, original with { ExternalIds = [.. original.ExternalIds, existing] });
+        fixture.Playlists.Add(local.Id, original);
         fixture.Playlists.Add(local.Id, Song("b"));
         await fixture.Library.SaveAsync();
 
@@ -373,14 +416,79 @@ public sealed class PlaylistSyncServiceTests
 
         var saved = fixture.Repository.LastSave!.ChangedPlaylists;
         var savedMirror = saved.Single(playlist => playlist.Id == mirror.Id);
-        Assert.Equal([discovered], savedMirror.Items[0].Track.ExternalIds);
-        Assert.Equal([original.ExternalIds[0], discovered, removed], savedMirror.Items[1].Track.ExternalIds);
-        Assert.All(savedMirror.Items, item => Assert.False(item.HasMetadataOverride));
+        Assert.All(savedMirror.Items, item =>
+        {
+            Assert.Equal([original.ExternalIds[0], discovered, removed], item.Track.ExternalIds);
+            Assert.False(item.HasMetadataOverride);
+        });
         var savedLocal = saved.Single(playlist => playlist.Id == local.Id);
-        Assert.Equal([existing, removed], savedLocal.Items[0].Track.ExternalIds);
-        Assert.Equal([discovered, removed], savedLocal.Items[1].Track.ExternalIds);
+        Assert.Equal([original.ExternalIds[0], existing, removed], savedLocal.Items[0].Track.ExternalIds);
+        Assert.Equal([original.ExternalIds[0], discovered, removed], savedLocal.Items[1].Track.ExternalIds);
         Assert.Empty(savedLocal.Items[2].Track.ExternalIds);
         Assert.False(fixture.Playlists.EnrichExternalIds(original, updated));
+    }
+
+    [Fact]
+    public void LateExpansionCannotUndoEditsOrExtendAnIndependentlyCuratedCopy()
+    {
+        using var fixture = new Fixture();
+        var service = fixture.Playlists;
+        var playlist = service.Create("Local");
+        var original = Song("a") with { ExternalIds = [new("file", "song.wav", "path")] };
+        var edited = service.Add(playlist.Id, original);
+        var removed = service.Add(playlist.Id, original);
+        var other = service.Add(playlist.Id, original with
+        {
+            ExternalIds = [.. original.ExternalIds, new("netease", "curated", "song-id")]
+        });
+        var expanded = original with
+        {
+            ExternalIds = [.. original.ExternalIds, new("qqmusic", "mid", "song-mid"), new("qqmusic", "1", "song-id")]
+        };
+        service.UpdateTrack(playlist.Id, edited.Id, original with
+        {
+            ExternalIds = [.. original.ExternalIds, new("qqmusic", "different", "song-mid")]
+        });
+        service.RemoveExternalId(playlist.Id, removed.Id, "file", "path");
+        Assert.False(service.EnrichExternalIds(original, expanded));
+        Assert.Empty(removed.Track.ExternalIds);
+        Assert.Equal("different", edited.Track.ExternalIds.Last().Value);
+        Assert.Equal("curated", other.Track.ExternalIds.Last().Value);
+
+        var restored = service.Add(playlist.Id, expanded);
+        service.RemoveExternalId(playlist.Id, restored.Id, "qqmusic", "song-id");
+        Assert.True(service.EnrichExternalIds(restored.Track, expanded));
+        Assert.Equal(expanded.ExternalIds, restored.Track.ExternalIds);
+    }
+
+    [Fact]
+    public async Task LegacyIdHistoryIsIgnoredOnLoadAndDroppedOnSave()
+    {
+        using var fixture = new Fixture();
+        var playlist = fixture.Playlists.Create("Download");
+        var song = Song("a") with { ExternalIds = [new("file", "song.flac", "path")] };
+        fixture.Playlists.Add(playlist.Id, song);
+        var storage = new LibraryService(new JsonLibraryRepository(() => fixture.Root));
+        storage.Replace(fixture.Library.Current);
+        await storage.SaveAsync();
+        var path = Path.Combine(fixture.Root, "playlists", $"{playlist.Id:N}.json");
+        var json = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(path))!;
+        const string legacyField = "externalIdOverrides";
+        json["items"]![0]![legacyField] = System.Text.Json.Nodes.JsonNode.Parse(
+            """[{"namespace":"qqmusic","kind":"song-id"},{"namespace":"qqmusic","kind":"song-mid"}]""");
+        await File.WriteAllTextAsync(path, json.ToJsonString());
+
+        var library = await storage.LoadAsync();
+        var track = Assert.Single(Assert.Single(library.Playlists).Items).Track;
+        var service = new PlaylistService(storage, new FractionalPlaylistOrderingService());
+        var expanded = track with
+        {
+            ExternalIds = [.. track.ExternalIds, new("qqmusic", "42", "song-id"), new("qqmusic", "mid", "song-mid")]
+        };
+        Assert.True(service.EnrichExternalIds(track, expanded));
+        await storage.SaveAsync();
+        Assert.DoesNotContain(legacyField, await File.ReadAllTextAsync(path));
+        Assert.Equal(expanded.ExternalIds, (await storage.LoadAsync()).Playlists.Single().Items.Single().Track.ExternalIds);
     }
 
     [Fact]

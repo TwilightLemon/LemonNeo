@@ -73,7 +73,12 @@ public sealed class PlaybackLyricsService : IAsyncDisposable
     {
         LyricsLookupResult? result = null;
         var status = PlaybackLyricsStatus.Loaded;
-        try { result = await _lyrics.GetLyricsAsync(track, load.Cancellation.Token); }
+        try
+        {
+            result = await _lyrics.GetLyricsAsync(track, load.Cancellation.Token);
+            if (result.ExpandedTrack is { } expanded)
+                _playback.CommitLyricsIds(load.RequestId, track, expanded, load.Cancellation.Token);
+        }
         catch (OperationCanceledException) when (load.Cancellation.IsCancellationRequested) { return; }
         catch (Exception) { status = PlaybackLyricsStatus.Failed; }
         lock (_gate)

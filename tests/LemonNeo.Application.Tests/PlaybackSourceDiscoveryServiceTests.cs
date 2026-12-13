@@ -99,6 +99,15 @@ public sealed class PlaybackSourceDiscoveryServiceTests
             var request = new PlaybackRequest(RequiredSourceProviderId: requiredProvider) { PreferCachedResources = true };
 
             // Local playback and preferred cache hits must finish in the offline preload stage.
+            if (!localExists && requiredProvider is null)
+            {
+                var error = await Assert.ThrowsAsync<Core.Exceptions.PlaybackSourceUnavailableException>(
+                    () => discovery.FindAsync(track, request));
+                Assert.Contains(localPath, error.Message);
+                await Assert.ThrowsAsync<Core.Exceptions.PlaybackSourceUnavailableException>(
+                    () => discovery.InspectAsync(track, request));
+                track = track with { ExternalIds = [onlineId] };
+            }
             var result = await discovery.FindAsync(track, request, allowNetwork: new TaskCompletionSource().Task)
                 .WaitAsync(TimeSpan.FromSeconds(5));
 

@@ -631,8 +631,7 @@ internal sealed partial class CommandProcessor(
         CancellationToken cancellationToken)
     {
         var tracks = playlist.Items
-            .Select(item => item.Track)
-            .DistinctBy(track => track.Id)
+            .Select(item => (item.Id, item.Track))
             .ToArray();
         if (tracks.Length == 0)
         {
@@ -641,13 +640,13 @@ internal sealed partial class CommandProcessor(
         }
 
         using var concurrency = new SemaphoreSlim(3, 3);
-        var tasks = tracks.Select(async track =>
+        var tasks = tracks.Select(async item =>
         {
             await concurrency.WaitAsync(cancellationToken);
             try
             {
-                var result = await metadata.MatchAndReplaceAsync(track, targetNamespaces, cancellationToken);
-                return (Original: track, result.Track, result.Lookup);
+                var result = await metadata.MatchAndReplaceAsync(item.Track, targetNamespaces, cancellationToken);
+                return (item.Id, Original: item.Track, result.Track, result.Lookup);
             }
             finally
             {
@@ -655,7 +654,10 @@ internal sealed partial class CommandProcessor(
             }
         });
         var results = await Task.WhenAll(tasks);
-        var matched = 0;
+        var changes = results.Where(r => !ReferenceEquals(r.Original, r.Track))
+            .Select(r => (r.Id, r.Original, r.Track)).ToArray();
+        if (!await playlists.SaveMetadataChangesAsync(playlist.Id, changes, cancellationToken))
+            throw new InvalidOperationException("Playlist changed during matching. Retry with the latest tracks.");
 
         foreach (var result in results)
         {
@@ -666,25 +668,14 @@ internal sealed partial class CommandProcessor(
                 continue;
             }
 
-            foreach (var item in playlist.Items.Where(item => item.Track.Id == result.Original.Id))
-                playlists.UpdateMetadata(playlist.Id, item.Id, result.Track);
-
-            matched++;
             var namespaces = result.Track.ExternalIds
                 .Select(id => id.Namespace)
                 .Distinct(StringComparer.OrdinalIgnoreCase);
             _output.WriteLine($"Matched: {result.Track.Title} [{string.Join(", ", namespaces)}]");
         }
 
-        if (matched > 0)
-        {
-            playlist.UpdatedAt = DateTimeOffset.UtcNow;
-            library.Touch(playlist.Id);
-        }
-
-        await library.SaveAsync(cancellationToken);
         _output.WriteLine(
-            $"Matched {matched}/{tracks.Length} tracks in \"{playlist.Name}\"" +
+            $"Matched {changes.Length}/{tracks.Length} tracks in \"{playlist.Name}\"" +
             (targetNamespaces.Count == 0
                 ? "."
                 : $" for {string.Join(", ", targetNamespaces)}."));
@@ -756,7 +747,7 @@ internal sealed partial class CommandProcessor(
     private async Task PrintSourcesAsync(string providerId, string trackId, CancellationToken cancellationToken)
     {
         var track = await GetTrackAsync(providerId, trackId, cancellationToken);
-        var result = await sourceDiscovery.FindKnownAsync(track, cancellationToken: cancellationToken);
+        var result = await sourceDiscovery.InspectAsync(track, playback.GetDefaultRequest(), cancellationToken);
         if (result.Candidates.Count == 0) _output.WriteLine("No playable source found.");
 
         foreach (var candidate in result.Candidates)

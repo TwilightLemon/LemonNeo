@@ -242,6 +242,59 @@ public sealed class PlaylistService(
         return item;
     }
 
+    /// <summary>Commit the reviewed occurrences together, only if their snapshots are still current.</summary>
+    public async Task<bool> SaveMetadataChangesAsync(Guid playlistId,
+        IReadOnlyList<(Guid ItemId, Track Original, Track Updated)> changes, CancellationToken cancellationToken = default)
+    {
+        if (changes.Count == 0) return true;
+        cancellationToken.ThrowIfCancellationRequested();
+        var pending = new List<(PlaylistItem Item, Track Original, Track Updated, bool HadOverride)>(changes.Count);
+        Playlist? playlist;
+        DateTimeOffset before, after, libraryBefore, libraryAfter;
+        using (library.BeginMutation())
+        {
+            playlist = library.Current.Playlists.FirstOrDefault(p => p.Id == playlistId);
+            if (playlist is null) return false;
+            var entries = playlist.Items.ToDictionary(item => item.Id);
+            foreach (var (itemId, original, updated) in changes)
+            {
+                if (!entries.Remove(itemId, out var item) || !ReferenceEquals(item.Track, original)) return false;
+                ValidateTrack(updated);
+                if (updated.Id != original.Id) throw new ArgumentException("Track identity changed.");
+                foreach (var id in updated.ExternalIds) ValidateExternalId(id);
+                pending.Add((item, original, updated, item.HasMetadataOverride));
+            }
+            var mirrored = IsReadOnly(playlistId);
+            foreach (var (item, original, updated, _) in pending)
+            {
+                item.Track = updated;
+                if (mirrored && (original.Title != updated.Title || !original.Artists.SequenceEqual(updated.Artists) ||
+                    original.Duration != updated.Duration || original.Album != updated.Album ||
+                    original.ArtworkUri != updated.ArtworkUri)) item.HasMetadataOverride = true;
+            }
+            before = playlist.UpdatedAt;
+            libraryBefore = library.Current.UpdatedAt;
+            Touch(playlist);
+            after = playlist.UpdatedAt;
+            libraryAfter = library.Current.UpdatedAt;
+        }
+        try { await library.SaveAsync(cancellationToken); }
+        catch
+        {
+            using var mutation = library.BeginMutation();
+            foreach (var (item, original, updated, hadOverride) in pending)
+            {
+                if (!ReferenceEquals(item.Track, updated)) continue;
+                item.Track = original;
+                item.HasMetadataOverride = hadOverride;
+            }
+            if (playlist.UpdatedAt == after) playlist.UpdatedAt = before;
+            if (library.Current.UpdatedAt == libraryAfter) library.Current.UpdatedAt = libraryBefore;
+            throw;
+        }
+        return true;
+    }
+
     /// <summary>Matching can update local metadata while preserving source identity and playlist membership.</summary>
     public PlaylistItem UpdateMetadata(Guid playlistId, Guid itemId, Track track)
     {
@@ -250,7 +303,7 @@ public sealed class PlaylistService(
         var item = GetItemRequired(playlistId, itemId);
         if (track.Id != item.Track.Id)
             throw new ArgumentException("Metadata matching cannot change the source track identity.");
-        UpdateExternalIds(playlistId, itemId, track.ExternalIds);
+        foreach (var id in track.ExternalIds) ValidateExternalId(id);
         item.Track = track;
         if (IsReadOnly(playlistId)) item.HasMetadataOverride = true;
         Touch(GetRequired(playlistId));
@@ -262,21 +315,9 @@ public sealed class PlaylistService(
         using var mutation = library.BeginMutation();
         foreach (var id in ids) ValidateExternalId(id);
         var item = GetItemRequired(playlistId, itemId);
-        if (IsReadOnly(playlistId))
-        {
-            var schemes = item.Track.ExternalIds.Concat(ids)
-                .Select(id => new MusicIdScheme(id.Namespace, id.Kind))
-                .DistinctBy(SchemeKey);
-            var changed = schemes.Where(scheme =>
-                !item.Track.ExternalIds.Where(scheme.Accepts).SequenceEqual(ids.Where(scheme.Accepts)));
-            item.ExternalIdOverrides = item.ExternalIdOverrides.Concat(changed).DistinctBy(SchemeKey).ToArray();
-        }
         item.Track = item.Track with { ExternalIds = ids.ToArray() };
         Touch(GetRequired(playlistId));
     }
-
-    private static (string, string?) SchemeKey(MusicIdScheme scheme) =>
-        (scheme.Namespace.ToUpperInvariant(), scheme.Kind?.ToUpperInvariant());
 
     public void Move(Guid playlistId, Guid itemId, int position)
     {
@@ -381,17 +422,31 @@ public sealed class PlaylistService(
     /// <summary>Playback may enrich IDs without editing source-owned metadata or membership.</summary>
     public bool EnrichExternalIds(Track original, Track updated)
     {
-        if (ReferenceEquals(original.ExternalIds, updated.ExternalIds)) return false;
+        if (original.Id != updated.Id || ReferenceEquals(original.ExternalIds, updated.ExternalIds)) return false;
         var discovered = updated.ExternalIds
             .ExceptBy(original.ExternalIds.Select(MusicCacheIdentity.Normalize), MusicCacheIdentity.Normalize)
             .ToArray();
         if (discovered.Length == 0) return false;
 
+        var baseline = original.ExternalIds.Select(MusicCacheIdentity.Normalize).ToHashSet();
+        var allowed = updated.ExternalIds.Select(MusicCacheIdentity.Normalize).ToHashSet();
         using var mutation = library.BeginMutation();
         var changed = false;
         foreach (var playlist in library.Current.Playlists)
         foreach (var item in playlist.Items.Where(item => item.Track.Id == original.Id))
+        {
+            var current = item.Track;
+            // A search may complete after an edit or sync. Do not spread a match to another
+            // version, or extend an independently curated list on a duplicate playlist entry.
+            if (current.Title != original.Title || current.Duration != original.Duration ||
+                current.Album != original.Album || !current.Artists.SequenceEqual(original.Artists)) continue;
+            if (!ReferenceEquals(current, original))
+            {
+                var ids = current.ExternalIds.Select(MusicCacheIdentity.Normalize).ToHashSet();
+                if (!baseline.IsSubsetOf(ids) || !ids.IsSubsetOf(allowed)) continue;
+            }
             changed |= EnrichExternalIds(playlist, item, discovered);
+        }
 
         return changed;
     }
@@ -406,8 +461,10 @@ public sealed class PlaylistService(
     private bool EnrichExternalIds(Playlist playlist, PlaylistItem item, IReadOnlyList<ExternalMusicId> ids)
     {
         var known = item.Track.ExternalIds.Select(MusicCacheIdentity.Normalize).ToHashSet();
-        var added = ids.Where(id => !item.ExternalIdOverrides.Any(scheme => scheme.Accepts(id)) &&
-                                    known.Add(MusicCacheIdentity.Normalize(id))).ToArray();
+        var added = ids.GroupBy(id => id.Namespace, StringComparer.OrdinalIgnoreCase)
+            .Where(group => !group.Any(id =>
+                item.Track.ExternalIds.Any(other => SameScheme(id, other) && id.Value != other.Value)))
+            .SelectMany(group => group).Where(id => known.Add(MusicCacheIdentity.Normalize(id))).ToArray();
         if (added.Length == 0) return false;
 
         item.Track = item.Track with { ExternalIds = [.. item.Track.ExternalIds, .. added] };

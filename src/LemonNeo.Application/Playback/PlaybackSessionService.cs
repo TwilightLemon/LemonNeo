@@ -336,7 +336,19 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
     }
 
     public Task PlayItemsAsync(IEnumerable<PlaybackQueueItem> items, int startIndex = 0, PlaybackRequest? request = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        StartItems(items, startIndex, request, cancellationToken, null);
+
+    public Task PlaySourceAsync(PlaybackQueueItem item, PlaybackSourceCandidate candidate, CancellationToken token)
+    {
+        var request = new PlaybackRequest(candidate.Source.Quality ?? AudioQuality.Automatic,
+            candidate.IsCached ? null : candidate.ProviderId, candidate.SourceId);
+        // Keep the queue's original identity until the selected preview actually opens.
+        return StartItems([item], 0, request, token, candidate.ExpandedTrack);
+    }
+
+    private Task StartItems(IEnumerable<PlaybackQueueItem> items, int startIndex, PlaybackRequest? request,
+        CancellationToken cancellationToken, Track? preview)
     {
         var values = items.ToArray();
         if (values.Length == 0) throw new InvalidOperationException("Cannot play an empty playlist.");
@@ -346,7 +358,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
             cancellationToken.ThrowIfCancellationRequested();
             _queue.ReplaceItems(values, startIndex);
             _queue.SetRequest(request ?? new PlaybackRequest(UseQualityPreference: true));
-            return BeginLocked([_queue.CurrentItem!], PlayOrigin.User, cancellationToken);
+            return BeginLocked([_queue.CurrentItem!], PlayOrigin.User, cancellationToken, preview);
         }
     }
 
@@ -404,7 +416,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
     }
 
     private Task<Track?> BeginLocked(IReadOnlyList<PlaybackQueueItem> candidates, PlayOrigin origin,
-        CancellationToken token)
+        CancellationToken token, Track? preview = null)
     {
         var preload = TakePreloadLocked(candidates[0], origin);
         var previous = _active;
@@ -414,7 +426,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
         if (_restoredItemId != first.Id) ResetRestoredState();
         var operation = StartOperationLocked(first.Id, origin, resume, token);
         SelectLoadingLocked(operation);
-        operation.Completion = Task.Run(() => RunPlaybackAsync(operation, candidates, previous, preload));
+        operation.Completion = Task.Run(() => RunPlaybackAsync(operation, candidates, previous, preload, preview));
         // The session owns failures even when an adapter only submits a request.
         _ = operation.Completion.ContinueWith(task => { _ = task.Exception; }, CancellationToken.None,
             TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
@@ -422,7 +434,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
     }
 
     private async Task<Track?> RunPlaybackAsync(PlayOperation operation,
-        IReadOnlyList<PlaybackQueueItem> candidates, PreparedPlayback? previous, Preload? preload)
+        IReadOnlyList<PlaybackQueueItem> candidates, PreparedPlayback? previous, Preload? preload, Track? preview)
     {
         await ReleasePlaybackAsync(previous, operation.Origin == PlayOrigin.User && FadePlayback);
         var skipped = operation.Origin == PlayOrigin.AutoAdvance ? preload?.Skipped ?? 0 : 0;
@@ -449,7 +461,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
                     original = item.Track;
                     SelectLoadingLocked(operation);
                 }
-                prepared ??= await _resolver.PrepareAsync(original, operation.Request, operation.Token);
+                prepared ??= await _resolver.PrepareAsync(preview ?? original, operation.Request, operation.Token);
                 var restore = operation.ResumePosition > TimeSpan.Zero && skipped == 0;
                 bool fade;
                 lock (_gate)
@@ -515,15 +527,8 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
 
     private bool CommitPlayingLocked(PlayOperation operation, Track original, PreparedPlayback prepared)
     {
-        var current = _queue.CurrentItem!;
         ResetRestoredState();
-        var ids = MusicCacheIdentity.GetIdentifiers(current.Track.ExternalIds.Concat(prepared.Track.ExternalIds));
-        if (!current.Track.ExternalIds.SequenceEqual(ids))
-            _queue.UpdateTrack(current.Id, current.Track with { ExternalIds = ids });
-        // Library views read their track snapshots when they receive playback metadata changes.
-        var playlistsChanged = false;
-        try { playlistsChanged = _playlists.EnrichExternalIds(original, prepared.Track); }
-        catch (Exception exception) { _logger.LogWarning(exception, "Could not merge discovered music IDs."); }
+        var playlistsChanged = CommitDiscoveredIdsLocked(original, prepared.Track);
         var timeline = prepared.Stream.Timeline;
         PublishLocked(WithQueue(_snapshot with
         {
@@ -537,6 +542,57 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
         UpdateSettingsLocked();
         MonitorPreloadLocked();
         return playlistsChanged;
+    }
+
+    internal void CommitLyricsIds(long requestId, Track original, Track expanded, CancellationToken token)
+    {
+        lock (_gate)
+        {
+            if (_stopping || token.IsCancellationRequested || _operation?.Token.IsCancellationRequested != false ||
+                requestId != _snapshot.RequestId ||
+                _snapshot.State is not (PlaybackState.Playing or PlaybackState.Paused) ||
+                _queue.CurrentItem is not { } current || !ReferenceEquals(current.Track, original)) return;
+
+            var retain = _preload is { } plan && IsCurrentLocked(plan);
+            if (CommitDiscoveredIdsLocked(original, expanded))
+                TrackCleanupLocked(Task.Run(SaveDiscoveredIdsAsync));
+            if (retain) _preload!.Queue = _queue.Snapshot();
+            PublishLocked(WithQueue(_snapshot));
+            UpdateSettingsLocked();
+        }
+    }
+
+    // Called under the session gate only after activation or a successful lyrics request.
+    private bool CommitDiscoveredIdsLocked(Track original, Track expanded)
+    {
+        if (ReferenceEquals(original, expanded) || original.Id != expanded.Id ||
+            _queue.CurrentItem is not { } current || !ReferenceEquals(current.Track, original)) return false;
+        // A repeat-one preload may predate a lyrics update. Never replace the latest track snapshot.
+        var extra = expanded.ExternalIds.ExceptBy(original.ExternalIds.Select(MusicCacheIdentity.Normalize),
+            MusicCacheIdentity.Normalize).ToArray();
+        if (extra.Length == 0) return false;
+
+        try
+        {
+            using var mutation = _library.BeginMutation();
+            if (current.PlaylistEntry is { } entry)
+            {
+                var saved = _library.Current.Playlists.FirstOrDefault(p => p.Id == entry.PlaylistId)?
+                    .Items.FirstOrDefault(i => i.Id == entry.ItemId);
+                if (saved is null || saved.Track.Id != original.Id ||
+                    !MusicCacheIdentity.GetIdentifiers(saved.Track.ExternalIds)
+                        .SequenceEqual(MusicCacheIdentity.GetIdentifiers(original.ExternalIds))) return false;
+            }
+
+            var updated = original with { ExternalIds = [.. original.ExternalIds, .. extra] };
+            _queue.UpdateTrack(current.Id, updated);
+            return _playlists.EnrichExternalIds(original, updated);
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(exception, "Could not merge discovered music IDs.");
+            return false;
+        }
     }
 
     private async Task SaveDiscoveredIdsAsync()
@@ -846,6 +902,12 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
         foreach (EventHandler<PlaybackSessionChangedEventArgs> handler in handlers.GetInvocationList())
             try { handler(this, args); }
             catch (Exception exception) { _logger.LogWarning(exception, "A playback subscriber failed."); }
+    }
+
+    public PlaybackRequest GetDefaultRequest()
+    {
+        var preferences = _settings.Get<PlaybackPreferences>();
+        return new PlaybackRequest(preferences.Quality) { PreferCachedResources = preferences.PreferCachedResources };
     }
 
     private PlaybackRequest EffectiveRequest()

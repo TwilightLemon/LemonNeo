@@ -61,14 +61,12 @@ public sealed partial class TrackEditorPageViewModel : PageViewModel
         SourcesCommand = new AsyncRelayCommand(InspectSourcesAsync);
         PlaySourceCommand = new AsyncRelayCommand(() => SelectedSource is { } source && _sourceTrack is { } track
             ? playback.ExecutePlaybackAsync(ct =>
-                _host.Get<PlaybackSessionService>().PlayItemsAsync([new PlaybackQueueItem
+                _host.Get<PlaybackSessionService>().PlaySourceAsync(new PlaybackQueueItem
                 {
                     Track = track,
                     PlaylistEntry = Editor is { PlaylistId: { } list, ItemId: { } item }
                         ? new PlaylistEntryId(list, item) : row?.PlaybackEntry
-                }], request: new PlaybackRequest(
-                    source.Candidate.Source.Quality ?? AudioQuality.Automatic,
-                    source.Candidate.IsCached ? null : source.Provider, source.Candidate.SourceId), cancellationToken: ct))
+                }, source.Candidate, ct))
             : Task.CompletedTask);
         Context.LibraryChanged += OnLibraryChanged;
     }
@@ -226,11 +224,13 @@ public sealed partial class TrackEditorPageViewModel : PageViewModel
     {
         return ExecuteAsync(async ct =>
         {
-            var track = GetInspectionTrack();
-            var result =
-                await Task.Run(
-                    () => _host.Get<PlaybackSourceDiscoveryService>().FindKnownAsync(track, cancellationToken: ct), ct);
             DiscoveredSources.Clear();
+            SelectedSource = null;
+            _sourceTrack = null;
+            var track = GetInspectionTrack();
+            var request = _host.Get<PlaybackSessionService>().GetDefaultRequest();
+            var result = await Task.Run(
+                () => _host.Get<PlaybackSourceDiscoveryService>().InspectAsync(track, request, ct), ct);
             foreach (var candidate in result.Candidates) DiscoveredSources.Add(new PlaybackSourceRow(candidate, _text));
             _sourceTrack = track;
             SelectedSource = DiscoveredSources.FirstOrDefault();

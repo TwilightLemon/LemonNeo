@@ -32,9 +32,6 @@ public sealed class LibraryViewModel : TrackListViewModel
                 new Track { Id = new MusicItemId("library", Guid.NewGuid().ToString("N")), Title = "" }, 0, _text,
                 PlaylistId: SelectedPlaylist!.Id), true);
         });
-        MatchPlaylistCommand = new AsyncRelayCommand(() => CanMatchPlaylist && SelectedPlaylist is { } playlist
-            ? Navigation.NavigateAsync(DesktopRoutes.MatchPlaylist, playlist.Id)
-            : Task.CompletedTask);
         RefreshCommand = new AsyncRelayCommand(ReloadLibraryAsync);
         SyncPlaylistCommand = new AsyncRelayCommand(() => _playlistId is { } id
             ? Synchronization.SynchronizeAsync(id) : Task.CompletedTask);
@@ -129,7 +126,6 @@ public sealed class LibraryViewModel : TrackListViewModel
     public AsyncRelayCommand MoveTrackUpCommand { get; }
     public AsyncRelayCommand MoveTrackDownCommand { get; }
     public RelayCommand NewTrackCommand { get; }
-    public AsyncRelayCommand MatchPlaylistCommand { get; }
     public AsyncRelayCommand RefreshCommand { get; }
     public AsyncRelayCommand SyncPlaylistCommand { get; }
     public AsyncRelayCommand ToggleSyncPauseCommand { get; }

@@ -17,7 +17,7 @@ order outside the session lock. Subscribers must return promptly.
 1. Accept the selection, revoke the previous request, and cancel its token.
 2. Commit the selected queue item, logical metadata, reset timeline and `Loading` state.
 3. Publish metadata, queue, state and timeline changes to the desktop and media adapters.
-4. Resolve sources using the existing local-file, cache, quality and metadata expansion rules.
+4. Resolve the selected file or known sources, expanding recording IDs only if needed.
 5. Prepare a request-owned decoder stream without holding the session or active-player lock.
 6. Check ownership, activate the prepared stream, and commit `Playing` with source details.
 7. Load playback lyrics, and persist discovered IDs after playback has started.
@@ -29,6 +29,38 @@ current request too. User selections fail on the selected track rather than skip
 The desktop permits concurrent command submission; the session replaces old requests.
 System media commands acknowledge submission without waiting for lookup or decoder startup.
 Console commands can still await the request's actual completion.
+
+## Source resolution and recording IDs
+
+An eligible `file/path` binding takes priority. A missing bound file raises a source-unavailable
+error even when an audio cache entry exists. Remove the binding in track details or explicitly
+select another source to play a different resource. A complete folder mirror scan removes
+disappeared files. A disconnected folder or an incomplete scan leaves the last snapshot intact.
+
+The resolver checks known IDs across the requested quality order before expanding. Cache
+preference checks all eligible cached qualities first. Otherwise each ID checks its cache at
+the current quality before asking providers. Desktop and Console source inspection use the
+same preferences and first choice, then list remaining known alternatives without committing
+any changes. Playing an inspected source pins the selection.
+
+Playback and lyrics share `MetadataService.ExpandAsync`. A known song ID or MID can be
+looked up directly to complete another scheme for that recording. The response must contain
+the original ID. Two or more external namespaces block keyword expansion to new platforms.
+A pinned playback ID disables expansion for that playback request.
+
+Automatic search strips bracket annotations from the title and artists. Scoring uses the
+original metadata, checks version labels and duration, and favors the exact album over
+a reissue. Album and duration are omitted from scoring only when the original lacks them.
+A candidate missing either known field receives partial credit for that field.
+Each namespace contributes its highest-scoring candidate at or above 0.90.
+Ties follow the provider's result order. Explicit keyword searches keep
+the user's query and allow manual selection.
+
+Only the winning platform's compatible IDs are eligible for writeback, including both QQ
+song ID and MID. Playback commits after activation. Lyrics commit after a valid result for
+the current request and track snapshot. Failed, cancelled and preview-only lookups cannot
+commit. Existing conflicting values and concurrent edits are protected. A later lookup can
+restore a deleted ID. The track's native identity and descriptive metadata stay intact.
 
 ## Notifications
 
@@ -78,8 +110,11 @@ Desktop and Console read the same lyrics snapshot. Explicit inspection remains a
 query through `LyricsService`.
 
 `LyricsService` matches IDs already carried by the track against each `ILyricsProvider.AcceptedIdSchemes` collection.
-It does not expand metadata or search by title/artist. Each provider receives the matching
-`ExternalMusicId` (platform namespace, ID kind and value) through `GetLyricsAsync`.
+When no known ID has cached lyrics and no loaded provider accepts a known ID, the host
+attempts one expansion for supported lyric schemes. This also works for file-only tracks
+after local playback begins. A known lyric source returning empty or failing does not trigger
+further expansion. Each provider receives a single matching `ExternalMusicId` through
+`GetLyricsAsync`.
 Native track IDs have the explicit `track-id` kind;
 other kinds must be declared in the track's external IDs rather than inferred from a platform name.
 
