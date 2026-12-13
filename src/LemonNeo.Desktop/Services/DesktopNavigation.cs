@@ -144,6 +144,13 @@ public sealed class DesktopNavigation : ObservableObject, IAsyncDisposable
         }
     }
 
+    internal async Task ShowAboutAsync()
+    {
+        await NavigateAsync(DesktopRoutes.Tools);
+        if (Host.NavigationStack.LastOrDefault() is ContentPage { Content: ToolsView tools })
+            tools.ShowAbout();
+    }
+
     public async Task OpenEditorAsync(TrackRow row, bool isNew = false)
     {
         await _gate.WaitAsync();

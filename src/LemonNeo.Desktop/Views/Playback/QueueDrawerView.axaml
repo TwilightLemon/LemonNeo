@@ -29,7 +29,6 @@
                 Text="{Binding Filter}" />
         </StackPanel>
         <ListBox
-            AutoScrollToSelectedItem="False"
             Classes="queueList"
             ContextRequested="OnTrackContextRequested"
             Grid.Row="2"
@@ -40,12 +39,6 @@
             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
             SelectedItem="{Binding SelectedTrack}"
             Tapped="OnTrackTapped">
-            <ListBox.Styles>
-                <Style Selector="ListBoxItem">
-                    <Setter Property="Padding" Value="0" />
-                    <Setter Property="Margin" Value="0,2" />
-                </Style>
-            </ListBox.Styles>
             <ListBox.ItemTemplate>
                 <DataTemplate x:DataType="playbackVm:QueueTrackViewModel">
                     <Border

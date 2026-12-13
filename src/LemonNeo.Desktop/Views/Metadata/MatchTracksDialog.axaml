@@ -5,7 +5,7 @@
         Classes="acrylicDialog" Width="980" Height="710" MinWidth="810" MinHeight="510"
         Title="{Translate {x:Static i18n:LanguageManager+Keys.MatchTracks}}" WindowStartupLocation="CenterOwner">
     <Window.Styles>
-        <Style Selector="ListBoxItem">
+        <Style Selector="ListBox#Tracks > ListBoxItem">
             <Setter Property="Padding" Value="8,9" />
         </Style>
         <Style Selector="TextBlock.changed">
@@ -72,7 +72,7 @@
                     <StackPanel Name="Searching" IsVisible="False" MaxWidth="320" VerticalAlignment="Center" Spacing="16">
                         <Path Classes="icon extraLarge accent" Data="{StaticResource Icon.Search}" />
                         <TextBlock Name="ProgressLabel" HorizontalAlignment="Center" />
-                        <ProgressBar Name="ProgressBar" Height="5" />
+                        <ProgressBar Name="ProgressBar" />
                     </StackPanel>
                     <ScrollViewer Name="Review" IsVisible="False">
                         <ContentControl Name="Details" Margin="18,14,22,16" HorizontalContentAlignment="Stretch">
@@ -98,7 +98,7 @@
                                                         </StackPanel>
                                                         <TextBlock Grid.Column="1" Margin="12,0" VerticalAlignment="Center" Classes="muted"
                                                                    Text="{Binding Status}" IsVisible="{Binding !HasChoices}" />
-                                                        <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                                        <ComboBox Grid.Column="1"
                                                                   IsVisible="{Binding HasChoices}" MaxDropDownHeight="320"
                                                                   ItemsSource="{Binding Choices}" SelectedItem="{Binding Selection, Mode=TwoWay}"
                                                                   AutomationProperties.Name="{Binding Namespace}">

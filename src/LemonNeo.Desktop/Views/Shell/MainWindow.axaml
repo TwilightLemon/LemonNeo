@@ -100,12 +100,6 @@
             <Setter Property="Grid.RowSpan" Value="2" />
             <Setter Property="Margin" Value="32,48,32,0" />
         </Style>
-        <Style Selector="ContentControl#PageContent ListBox:not(.playlistPicker) /template/ ItemsPresenter#PART_ItemsPresenter">
-            <Setter Property="Margin" Value="{DynamicResource Space.PlaybackInset}" />
-        </Style>
-        <Style Selector="ContentControl#PageContent ScrollViewer:not(#PART_ScrollViewer):not(#LyricsScrollViewer)">
-            <Setter Property="Padding" Value="{DynamicResource Space.PlaybackInset}" />
-        </Style>
         <Style Selector="Panel#NowPlayingArtwork">
             <Setter Property="IsHitTestVisible" Value="False" />
             <Setter Property="RenderTransform" Value="scale(1)" />
@@ -225,11 +219,6 @@
                     Grid.Row="1"
                     Margin="0,0,0,12"
                     Spacing="4">
-                    <StackPanel.Styles>
-                        <Style Selector="TextBlock">
-                            <Setter Property="VerticalAlignment" Value="Center" />
-                        </Style>
-                    </StackPanel.Styles>
                     <Button
                         Classes="nav"
                         Classes.active="{Binding Navigation.IsLibrary}"
@@ -342,11 +331,6 @@
                     Grid.Row="3"
                     Margin="0,8,0,0"
                     Spacing="4">
-                    <StackPanel.Styles>
-                        <Style Selector="TextBlock">
-                            <Setter Property="VerticalAlignment" Value="Center" />
-                        </Style>
-                    </StackPanel.Styles>
                     <Button
                         Classes="nav"
                         Classes.active="{Binding Navigation.IsTools}"
@@ -375,6 +359,16 @@
             IsVisible="False"
             Name="MacCaptionDragArea"
             WindowDecorationProperties.ElementRole="TitleBar" />
+        <GridSplitter
+            AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.ResizeSidebar}}"
+            Grid.RowSpan="2"
+            HorizontalAlignment="Right"
+            IsVisible="{Binding !IsLyricsExpanded}"
+            Name="SidebarSplitter"
+            ResizeBehavior="CurrentAndNext"
+            ResizeDirection="Columns"
+            Theme="{StaticResource LemonColumnSplitter}"
+            WindowDecorationProperties.ElementRole="User" />
         <Border
             BorderBrush="{DynamicResource Brush.Border}"
             BorderThickness="0,0,0,0"
@@ -440,11 +434,9 @@
                 <ProgressBar
                     AutomationProperties.Name="{Binding Status}"
                     Grid.Column="3"
-                    Height="3"
                     IsHitTestVisible="False"
                     IsIndeterminate="True"
                     IsVisible="{Binding IsBusy}"
-                    VerticalAlignment="Center"
                     Width="40" />
             </Grid>
         </Border>
@@ -711,14 +703,12 @@
                         <ProgressBar
                             AutomationProperties.Name="{Binding Playback.Status}"
                             Background="Transparent"
-                            Foreground="{DynamicResource Brush.AccentText}"
                             Grid.Row="1"
                             Height="2"
                             IsHitTestVisible="False"
                             IsIndeterminate="True"
                             IsVisible="{Binding Playback.IsBusy}"
-                            MinHeight="0"
-                            VerticalAlignment="Center" />
+                            MinHeight="0" />
                     </Grid>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
                         <Button
@@ -857,8 +847,7 @@
                             <TextBlock Classes="caption" Text="{Translate {x:Static i18n:LanguageManager+Keys.PlaybackSourceType}}" />
                             <SelectableTextBlock
                                 Grid.Column="1"
-                                Text="{Binding Playback.SourceType}"
-                                TextWrapping="Wrap" />
+                                Text="{Binding Playback.SourceType}" />
                             <TextBlock
                                 Classes="caption"
                                 Grid.Row="1"
@@ -866,8 +855,7 @@
                             <SelectableTextBlock
                                 Grid.Column="1"
                                 Grid.Row="1"
-                                Text="{Binding Playback.SourceProvider}"
-                                TextWrapping="Wrap" />
+                                Text="{Binding Playback.SourceProvider}" />
                             <TextBlock
                                 Classes="caption"
                                 Grid.Row="2"
@@ -875,8 +863,7 @@
                             <SelectableTextBlock
                                 Grid.Column="1"
                                 Grid.Row="2"
-                                Text="{Binding Playback.SourceNamespace}"
-                                TextWrapping="Wrap" />
+                                Text="{Binding Playback.SourceNamespace}" />
                             <TextBlock
                                 Classes="caption"
                                 Grid.Row="3"
@@ -884,8 +871,7 @@
                             <SelectableTextBlock
                                 Grid.Column="1"
                                 Grid.Row="3"
-                                Text="{Binding Playback.SourceKind}"
-                                TextWrapping="Wrap" />
+                                Text="{Binding Playback.SourceKind}" />
                             <TextBlock
                                 Classes="caption"
                                 Grid.Row="4"
@@ -893,8 +879,7 @@
                             <SelectableTextBlock
                                 Grid.Column="1"
                                 Grid.Row="4"
-                                Text="{Binding Playback.SourceId}"
-                                TextWrapping="Wrap" />
+                                Text="{Binding Playback.SourceId}" />
                             <TextBlock
                                 Classes="caption"
                                 Grid.Row="5"
@@ -902,8 +887,7 @@
                             <SelectableTextBlock
                                 Grid.Column="1"
                                 Grid.Row="5"
-                                Text="{Binding Playback.QualityLabel}"
-                                TextWrapping="Wrap" />
+                                Text="{Binding Playback.QualityLabel}" />
                             <TextBlock
                                 Classes="caption"
                                 Grid.Row="6"
@@ -911,8 +895,7 @@
                             <SelectableTextBlock
                                 Grid.Column="1"
                                 Grid.Row="6"
-                                Text="{Binding Playback.SourceBitrate}"
-                                TextWrapping="Wrap" />
+                                Text="{Binding Playback.SourceBitrate}" />
                             <TextBlock
                                 Classes="caption"
                                 Grid.Row="7"
@@ -920,8 +903,7 @@
                             <SelectableTextBlock
                                 Grid.Column="1"
                                 Grid.Row="7"
-                                Text="{Binding Playback.SourcePlayer}"
-                                TextWrapping="Wrap" />
+                                Text="{Binding Playback.SourcePlayer}" />
                             <TextBlock
                                 Classes="caption"
                                 Grid.Row="8"
@@ -929,8 +911,7 @@
                             <SelectableTextBlock
                                 Grid.Column="1"
                                 Grid.Row="8"
-                                Text="{Binding Playback.SourceCodec}"
-                                TextWrapping="Wrap" />
+                                Text="{Binding Playback.SourceCodec}" />
                             <TextBlock
                                 Classes="caption"
                                 Grid.Row="9"
@@ -959,10 +940,9 @@
                         <StackPanel Spacing="6">
                             <TextBlock Classes="caption" Text="{Translate {x:Static i18n:LanguageManager+Keys.PlaybackSourceLocation}}" />
                             <SelectableTextBlock
-                                FontSize="12"
+                                FontSize="{DynamicResource Font.Caption}"
                                 Name="PlaybackSourceLocation"
-                                Text="{Binding Playback.SourceLocation}"
-                                TextWrapping="Wrap" />
+                                Text="{Binding Playback.SourceLocation}" />
                         </StackPanel>
                     </StackPanel>
                 </ScrollViewer>

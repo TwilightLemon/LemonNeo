@@ -45,21 +45,6 @@
                             Margin="8"
                             Spacing="18"
                             Width="260">
-                            <StackPanel.Styles>
-                                <Style Selector="Button.lyricAlignment">
-                                    <Setter Property="HorizontalAlignment" Value="Stretch" />
-                                    <Setter Property="Background" Value="{DynamicResource Brush.SurfaceRaised}" />
-                                    <Setter Property="Foreground" Value="{DynamicResource Brush.TextSecondary}" />
-                                </Style>
-                                <Style Selector="Button.lyricAlignment:pointerover">
-                                    <Setter Property="Background" Value="{DynamicResource Brush.Hover}" />
-                                </Style>
-                                <Style Selector="Button.lyricAlignment.active, Button.lyricAlignment.active:pointerover">
-                                    <Setter Property="Background" Value="{DynamicResource Brush.Accent}" />
-                                    <Setter Property="Foreground" Value="{DynamicResource Brush.OnAccent}" />
-                                    <Setter Property="FontWeight" Value="SemiBold" />
-                                </Style>
-                            </StackPanel.Styles>
                             <TextBlock Classes="section" Text="{Translate {x:Static i18n:LanguageManager+Keys.LyricsDisplaySettings}}" />
                             <StackPanel Spacing="8">
                                 <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.LyricsFontFamilies}}" />
@@ -96,14 +81,14 @@
                                 <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.LyricsAlignment}}" />
                                 <Grid ColumnDefinitions="*,*">
                                     <Button
-                                        Classes="lyricAlignment"
+                                        Classes="choice"
                                         Classes.active="{Binding IsLeftAligned}"
                                         Command="{Binding AlignLeftCommand}"
                                         Content="{Translate {x:Static i18n:LanguageManager+Keys.AlignLeft}}"
                                         Margin="0,0,4,0"
                                         Name="AlignLeftButton" />
                                     <Button
-                                        Classes="lyricAlignment"
+                                        Classes="choice"
                                         Classes.active="{Binding IsCenterAligned}"
                                         Command="{Binding AlignCenterCommand}"
                                         Content="{Translate {x:Static i18n:LanguageManager+Keys.AlignCenter}}"

@@ -6,7 +6,7 @@
     <StackPanel Spacing="8">
         <Grid ColumnDefinitions="Auto,*,Auto">
             <TextBlock MinWidth="64" VerticalAlignment="Center" Text="{Translate {x:Static i18n:LanguageManager+Keys.ProfileScope}}" />
-            <ComboBox Grid.Column="1" Margin="12,0,0,0" HorizontalAlignment="Stretch" ItemsSource="{Binding Scopes}" SelectedIndex="{Binding ScopeIndex}"
+            <ComboBox Grid.Column="1" Margin="12,0,0,0" ItemsSource="{Binding Scopes}" SelectedIndex="{Binding ScopeIndex}"
                       AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.ProfileScope}}" />
             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
                 <TextBlock Classes="caption" Margin="8,0,0,0" VerticalAlignment="Center" MaxWidth="132"
@@ -26,9 +26,9 @@
                 </Button>
             </StackPanel>
         </Grid>
-        <ComboBox HorizontalAlignment="Stretch" IsVisible="{Binding ShowPlaylist}" ItemsSource="{Binding Playlists}"
+        <ComboBox IsVisible="{Binding ShowPlaylist}" ItemsSource="{Binding Playlists}"
                   SelectedItem="{Binding SelectedPlaylist}" AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.ProfilePlaylist}}" />
-        <ComboBox HorizontalAlignment="Stretch" IsVisible="{Binding ShowSong}" ItemsSource="{Binding Songs}"
+        <ComboBox IsVisible="{Binding ShowSong}" ItemsSource="{Binding Songs}"
                   SelectedItem="{Binding SelectedSong}" AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.ProfileSong}}" />
         <TextBlock IsVisible="{Binding ShowQuickTarget}" Classes="caption" Text="{Binding TargetName}" TextTrimming="CharacterEllipsis" />
         <TextBlock Classes="caption" IsVisible="{Binding EditImpactHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"

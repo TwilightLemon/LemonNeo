@@ -11,8 +11,8 @@
         <Grid Grid.Row="1">
             <TabControl>
                 <TabItem Header="{Translate {x:Static i18n:LanguageManager+Keys.General}}">
-                    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel Margin="0,16,12,16" Spacing="18">
+                    <ScrollViewer Classes="pageScroll">
+                        <StackPanel Classes="pageSections">
                             <Border Classes="card">
                                 <StackPanel Spacing="12">
                                     <TextBlock Classes="section" Text="{Translate {x:Static i18n:LanguageManager+Keys.Updates}}" />
@@ -25,7 +25,7 @@
                                         IsVisible="{Binding Updates.IsUpdateAvailable}"
                                         Text="{Binding Updates.AvailableVersionText}"
                                         TextWrapping="Wrap" />
-                                    <ProgressBar Height="3" IsIndeterminate="True" IsVisible="{Binding Updates.IsChecking}" />
+                                    <ProgressBar IsIndeterminate="True" IsVisible="{Binding Updates.IsChecking}" />
                                     <WrapPanel>
                                         <Button
                                             Command="{Binding Updates.CheckCommand}"
@@ -38,12 +38,25 @@
                                 </StackPanel>
                             </Border>
                             <Border Classes="card">
+                                <StackPanel Spacing="12">
+                                    <TextBlock Classes="section" Text="{Translate {x:Static i18n:LanguageManager+Keys.CloseBehavior}}" />
+                                    <ComboBox
+                                        AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.CloseBehavior}}"
+                                        Classes="settingOption"
+                                        Name="CloseBehavior"
+                                        SelectedIndex="{Binding CloseBehaviorIndex, Mode=TwoWay}">
+                                        <ComboBoxItem Content="{Translate {x:Static i18n:LanguageManager+Keys.CloseWindowOnly}}" />
+                                        <ComboBoxItem Content="{Translate {x:Static i18n:LanguageManager+Keys.ExitOnClose}}" />
+                                    </ComboBox>
+                                </StackPanel>
+                            </Border>
+                            <Border Classes="card">
                                 <StackPanel Spacing="14">
                                     <TextBlock Classes="section" Text="{Translate {x:Static i18n:LanguageManager+Keys.AudioQualityPreference}}" />
                                     <ComboBox
                                         AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.AudioQualityPreference}}"
                                         ItemsSource="{Binding AudioQualityOptions}"
-                                        MinWidth="220"
+                                        Classes="settingOption"
                                         Name="AudioQualityPreference"
                                         SelectedIndex="{Binding SelectedAudioQuality}" />
                                     <ToggleSwitch
@@ -64,26 +77,23 @@
                                         TextWrapping="Wrap" />
                                     <WrapPanel Orientation="Horizontal">
                                         <Button
+                                            Classes="settingOption"
                                             Classes.primary="{Binding IsLanguageSystem}"
                                             Command="{Binding LanguageCommand}"
                                             CommandParameter="System"
-                                            Content="{Translate {x:Static i18n:LanguageManager+Keys.LanguageSystem}}"
-                                            Margin="0,0,10,8"
-                                            MinWidth="130" />
+                                            Content="{Translate {x:Static i18n:LanguageManager+Keys.LanguageSystem}}" />
                                         <Button
+                                            Classes="settingOption"
                                             Classes.primary="{Binding IsLanguageChinese}"
                                             Command="{Binding LanguageCommand}"
                                             CommandParameter="Chinese"
-                                            Content="{Translate {x:Static i18n:LanguageManager+Keys.LanguageChinese}}"
-                                            Margin="0,0,10,8"
-                                            MinWidth="130" />
+                                            Content="{Translate {x:Static i18n:LanguageManager+Keys.LanguageChinese}}" />
                                         <Button
+                                            Classes="settingOption"
                                             Classes.primary="{Binding IsLanguageEnglish}"
                                             Command="{Binding LanguageCommand}"
                                             CommandParameter="English"
-                                            Content="{Translate {x:Static i18n:LanguageManager+Keys.LanguageEnglish}}"
-                                            Margin="0,0,10,8"
-                                            MinWidth="130" />
+                                            Content="{Translate {x:Static i18n:LanguageManager+Keys.LanguageEnglish}}" />
                                     </WrapPanel>
                                 </StackPanel>
                             </Border>
@@ -95,15 +105,15 @@
                                         Text="{Translate {x:Static i18n:LanguageManager+Keys.StorageDescription}}"
                                         TextWrapping="Wrap" />
                                     <TextBlock Classes="caption" Text="{Translate {x:Static i18n:LanguageManager+Keys.LibraryPath}}" />
-                                    <SelectableTextBlock Text="{Binding LibraryPath}" TextWrapping="Wrap" />
+                                    <SelectableTextBlock Text="{Binding LibraryPath}" />
                                     <Button
                                         Click="OnChangeLibraryPath"
                                         Content="{Translate {x:Static i18n:LanguageManager+Keys.ChangeLibraryPath}}"
                                         HorizontalAlignment="Left" />
                                     <TextBlock Classes="caption" Text="{Translate {x:Static i18n:LanguageManager+Keys.ConfigurationPath}}" />
-                                    <SelectableTextBlock Text="{Binding ConfigurationPath}" TextWrapping="Wrap" />
+                                    <SelectableTextBlock Text="{Binding ConfigurationPath}" />
                                     <TextBlock Classes="caption" Text="{Translate {x:Static i18n:LanguageManager+Keys.CachePath}}" />
-                                    <SelectableTextBlock Text="{Binding CachePath}" TextWrapping="Wrap" />
+                                    <SelectableTextBlock Text="{Binding CachePath}" />
                                     <Button
                                         Click="OnChangeCachePath"
                                         Content="{Translate {x:Static i18n:LanguageManager+Keys.ChangeCachePath}}"
@@ -130,8 +140,8 @@
                     </ScrollViewer>
                 </TabItem>
                 <TabItem Header="{Translate {x:Static i18n:LanguageManager+Keys.Appearance}}">
-                    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel Margin="0,16,12,16" Spacing="18">
+                    <ScrollViewer Classes="pageScroll">
+                        <StackPanel Classes="pageSections">
                             <Border Classes="card">
                                 <StackPanel Spacing="16">
                                     <TextBlock Classes="section" Text="{Translate {x:Static i18n:LanguageManager+Keys.Appearance}}" />
@@ -141,26 +151,23 @@
                                         TextWrapping="Wrap" />
                                     <WrapPanel Orientation="Horizontal">
                                         <Button
+                                            Classes="settingOption"
                                             Classes.primary="{Binding IsThemeSystem}"
                                             Command="{Binding ThemeCommand}"
                                             CommandParameter="System"
-                                            Content="{Translate {x:Static i18n:LanguageManager+Keys.ThemeSystem}}"
-                                            Margin="0,0,10,8"
-                                            MinWidth="130" />
+                                            Content="{Translate {x:Static i18n:LanguageManager+Keys.ThemeSystem}}" />
                                         <Button
+                                            Classes="settingOption"
                                             Classes.primary="{Binding IsThemeLight}"
                                             Command="{Binding ThemeCommand}"
                                             CommandParameter="Light"
-                                            Content="{Translate {x:Static i18n:LanguageManager+Keys.ThemeLight}}"
-                                            Margin="0,0,10,8"
-                                            MinWidth="130" />
+                                            Content="{Translate {x:Static i18n:LanguageManager+Keys.ThemeLight}}" />
                                         <Button
+                                            Classes="settingOption"
                                             Classes.primary="{Binding IsThemeDark}"
                                             Command="{Binding ThemeCommand}"
                                             CommandParameter="Dark"
-                                            Content="{Translate {x:Static i18n:LanguageManager+Keys.ThemeDark}}"
-                                            Margin="0,0,10,8"
-                                            MinWidth="130" />
+                                            Content="{Translate {x:Static i18n:LanguageManager+Keys.ThemeDark}}" />
                                     </WrapPanel>
                                     <TextBlock Classes="section" Text="{Translate {x:Static i18n:LanguageManager+Keys.ThemeColors}}" />
                                     <ToggleSwitch Content="{Translate {x:Static i18n:LanguageManager+Keys.UseArtworkColors}}" IsChecked="{Binding UseArtworkColors}" />
@@ -245,15 +252,12 @@
                                             <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.AppleMusicMeshPreset}}" />
                                             <ComboBox
                                                 ItemsSource="{Binding MeshPresetOptions}"
-                                                MinWidth="220"
+                                                Classes="settingOption"
                                                 SelectedIndex="{Binding SelectedMeshPresetIndex, Mode=TwoWay}" />
                                         </StackPanel>
                                     </StackPanel>
-                                    <Expander
-                                        Header="{Translate {x:Static i18n:LanguageManager+Keys.VisualEffectsAdvanced}}"
-                                        HorizontalAlignment="Stretch"
-                                        HorizontalContentAlignment="Stretch">
-                                        <StackPanel Margin="0,14,0,0" Spacing="18">
+                                    <Expander Header="{Translate {x:Static i18n:LanguageManager+Keys.VisualEffectsAdvanced}}">
+                                        <StackPanel Spacing="18">
                                             <StackPanel IsEnabled="{Binding AudioVisualizerEnabled}" Spacing="8">
                                                 <Grid ColumnDefinitions="*,Auto">
                                                     <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.AudioVisualizerStripCount}}" />
@@ -275,7 +279,7 @@
                                                     <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.MeshFrameRate}}" />
                                                     <ComboBox
                                                         ItemsSource="{Binding MeshFrameRateOptions}"
-                                                        MinWidth="220"
+                                                        Classes="settingOption"
                                                         SelectedIndex="{Binding SelectedMeshFrameRateIndex, Mode=TwoWay}" />
                                                 </StackPanel>
                                                 <StackPanel Spacing="8">
@@ -361,33 +365,30 @@
                     </ScrollViewer>
                 </TabItem>
                 <TabItem Header="{Translate {x:Static i18n:LanguageManager+Keys.Network}}">
-                    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel Margin="0,16,12,16" Spacing="18">
+                    <ScrollViewer Classes="pageScroll">
+                        <StackPanel Classes="pageSections">
                             <Border Classes="card">
                                 <StackPanel Spacing="16">
                                     <TextBlock Classes="section" Text="{Translate {x:Static i18n:LanguageManager+Keys.ProxyMode}}" />
                                     <WrapPanel Orientation="Horizontal">
                                         <Button
+                                            Classes="settingOption"
                                             Classes.primary="{Binding IsProxySystem}"
                                             Command="{Binding ProxyModeCommand}"
                                             CommandParameter="System"
-                                            Content="{Translate {x:Static i18n:LanguageManager+Keys.ProxyModeSystem}}"
-                                            Margin="0,0,10,8"
-                                            MinWidth="130" />
+                                            Content="{Translate {x:Static i18n:LanguageManager+Keys.ProxyModeSystem}}" />
                                         <Button
+                                            Classes="settingOption"
                                             Classes.primary="{Binding IsProxyCustom}"
                                             Command="{Binding ProxyModeCommand}"
                                             CommandParameter="Custom"
-                                            Content="{Translate {x:Static i18n:LanguageManager+Keys.ProxyModeCustom}}"
-                                            Margin="0,0,10,8"
-                                            MinWidth="130" />
+                                            Content="{Translate {x:Static i18n:LanguageManager+Keys.ProxyModeCustom}}" />
                                         <Button
+                                            Classes="settingOption"
                                             Classes.primary="{Binding IsProxyNone}"
                                             Command="{Binding ProxyModeCommand}"
                                             CommandParameter="None"
-                                            Content="{Translate {x:Static i18n:LanguageManager+Keys.ProxyModeNone}}"
-                                            Margin="0,0,10,8"
-                                            MinWidth="130" />
+                                            Content="{Translate {x:Static i18n:LanguageManager+Keys.ProxyModeNone}}" />
                                     </WrapPanel>
                                 </StackPanel>
                             </Border>
@@ -447,8 +448,8 @@
                     </ScrollViewer>
                 </TabItem>
                 <TabItem Header="{Translate {x:Static i18n:LanguageManager+Keys.KeyboardShortcuts}}">
-                    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel Margin="0,16,12,16" Spacing="18">
+                    <ScrollViewer Classes="pageScroll">
+                        <StackPanel Classes="pageSections">
                             <Border Classes="card">
                                 <StackPanel Spacing="14">
                                     <Grid ColumnDefinitions="*,Auto">

@@ -56,6 +56,15 @@ public sealed class DesktopApplicationService : IDesktopStorageService, IAsyncDi
     public ShortcutService Shortcuts =>
         _shortcuts ?? throw new ObjectDisposedException(nameof(DesktopApplicationService));
 
+    internal bool KeepRunningOnClose() =>
+        (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()) && !_settings.Get<MainWindowPreferences>().ExitOnClose;
+
+    internal void PrepareForBackground()
+    {
+        if (_initialized) _settings.Apply<MainWindowPreferences>(_window.CaptureLayout);
+        _window.PrepareForBackground();
+    }
+
     public async ValueTask DisposeAsync()
     {
         await ShutdownAsync();
@@ -119,6 +128,7 @@ public sealed class DesktopApplicationService : IDesktopStorageService, IAsyncDi
             {
                 // Desktop-bound configuration notifications must stay on the UI context.
                 await host.Settings.LoadAsync(cancellationToken);
+                _window.RestoreLayout(_settings.Get<MainWindowPreferences>());
                 var preferences = _settings.Get<DesktopStoragePreferences>();
                 var cacheDirectory = ResolveCacheDirectory(preferences.CacheDirectory);
                 var hasConfiguredLibrary = !string.IsNullOrWhiteSpace(preferences.LibraryDirectory);
@@ -246,6 +256,7 @@ public sealed class DesktopApplicationService : IDesktopStorageService, IAsyncDi
             var appearance = _appearance;
             var text = _text;
             var shortcuts = _shortcuts;
+            if (_initialized && host is not null) _settings.Apply<MainWindowPreferences>(_window.CaptureLayout);
             _viewModel = null;
             _host = null;
             _appearance = null;

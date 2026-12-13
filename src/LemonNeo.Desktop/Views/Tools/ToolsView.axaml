@@ -14,9 +14,8 @@
         <DataTemplate x:DataType="x:String" x:Key="PluginNamespaceTemplate">
             <Border Classes="namespaceTag">
                 <SelectableTextBlock
-                    FontSize="12"
-                    Text="{Binding}"
-                    TextWrapping="Wrap" />
+                    FontSize="{DynamicResource Font.Caption}"
+                    Text="{Binding}" />
             </Border>
         </DataTemplate>
         <DataTemplate x:DataType="x:String" x:Key="PluginCapabilityTemplate">
@@ -36,8 +35,7 @@
                     TextWrapping="Wrap" />
                 <SelectableTextBlock
                     Grid.Column="1"
-                    Text="{Binding Value}"
-                    TextWrapping="Wrap" />
+                    Text="{Binding Value}" />
             </Grid>
         </DataTemplate>
         <DataTemplate x:DataType="toolsVm:DependencyInformation" x:Key="DependencyTemplate">
@@ -89,11 +87,6 @@
         <Style Selector="ItemsControl.playableNamespaces SelectableTextBlock">
             <Setter Property="Foreground" Value="{DynamicResource Brush.AccentText}" />
         </Style>
-        <Style Selector="Expander.pluginDetails">
-            <Setter Property="HorizontalAlignment" Value="Stretch" />
-            <Setter Property="CornerRadius" Value="{DynamicResource Radius.Control}" />
-            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-        </Style>
         <Style Selector="Border.dependencyRow">
             <Setter Property="CornerRadius" Value="8" />
             <Setter Property="Padding" Value="12" />
@@ -116,29 +109,17 @@
     <Grid RowDefinitions="Auto,*">
         <sharedControls:PageHeader Summary="{Binding PageSummary}" Title="{Binding PageTitle}">
             <sharedControls:PageHeader.Actions>
-                <StackPanel
-                    IsVisible="{Binding IsBusy}"
-                    Orientation="Horizontal"
-                    Spacing="10"
-                    ToolTip.Tip="{Binding Status}">
-                    <ProgressBar
-                        AutomationProperties.Name="{Binding Status}"
-                        Height="3"
-                        IsIndeterminate="True"
-                        VerticalAlignment="Center"
-                        Width="60" />
-                    <Button
-                        Classes="ghost"
-                        Command="{Binding CancelOperationCommand}"
-                        Content="{Translate {x:Static i18n:LanguageManager+Keys.CancelOperation}}" />
-                </StackPanel>
+                <ContentControl
+                    Content="{Binding}"
+                    ContentTemplate="{StaticResource PageActivityTemplate}"
+                    IsVisible="{Binding IsBusy}" />
             </sharedControls:PageHeader.Actions>
         </sharedControls:PageHeader>
         <Grid Grid.Row="1">
             <TabControl>
                 <TabItem Header="{Translate {x:Static i18n:LanguageManager+Keys.Plugins}}">
-                    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel Margin="0,16,12,16" Spacing="18">
+                    <ScrollViewer Classes="pageScroll">
+                        <StackPanel Classes="pageSections">
                             <Border Classes="card">
                                 <StackPanel Spacing="16">
                                     <StackPanel Spacing="4">
@@ -204,10 +185,8 @@
                                                                         Text="{Binding Name}"
                                                                         TextWrapping="Wrap" />
                                                                     <SelectableTextBlock
-                                                                        FontSize="12"
-                                                                        Foreground="{DynamicResource Brush.TextSecondary}"
-                                                                        Text="{Binding Id}"
-                                                                        TextWrapping="Wrap" />
+                                                                        Classes="caption"
+                                                                        Text="{Binding Id}" />
                                                                     <TextBlock
                                                                         Classes="caption"
                                                                         IsVisible="{Binding HasPluginSummary}"
@@ -239,13 +218,11 @@
                                                                         ItemsSource="{Binding PlayableNamespaces}" />
                                                                 </StackPanel>
                                                                 <Expander
-                                                                    Classes="pluginDetails"
                                                                     Header="{Translate {x:Static i18n:LanguageManager+Keys.PluginDetails}}"
                                                                     IsVisible="{Binding HasDetails}">
                                                                     <ItemsControl
                                                                         ItemTemplate="{StaticResource PluginDetailTemplate}"
-                                                                        ItemsSource="{Binding Details}"
-                                                                        Margin="0,12,0,0" />
+                                                                        ItemsSource="{Binding Details}" />
                                                                 </Expander>
                                                             </StackPanel>
                                                         </Border>
@@ -274,7 +251,7 @@
                                                         FontWeight="SemiBold"
                                                         Text="{Binding Label}"
                                                         TextWrapping="Wrap" />
-                                                    <SelectableTextBlock Text="{Binding Value}" TextWrapping="Wrap" />
+                                                    <SelectableTextBlock Text="{Binding Value}" />
                                                 </StackPanel>
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
@@ -285,8 +262,8 @@
                     </ScrollViewer>
                 </TabItem>
                 <TabItem Header="{Translate {x:Static i18n:LanguageManager+Keys.Decoders}}">
-                    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel Margin="0,16,12,16" Spacing="18">
+                    <ScrollViewer Classes="pageScroll">
+                        <StackPanel Classes="pageSections">
                             <Border Classes="card">
                                 <StackPanel Spacing="10">
                                     <TextBlock Classes="section" Text="{Binding EngineName}" />
@@ -314,13 +291,13 @@
                                             <TextBlock Classes="muted" TextWrapping="Wrap"
                                                        Text="{Translate {x:Static i18n:LanguageManager+Keys.GaplessDescription}}" />
                                         </StackPanel>
-                                        <ToggleSwitch Grid.Column="1" VerticalAlignment="Center"
+                                        <ToggleSwitch Grid.Column="1"
                                                       AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.GaplessPlayback}}"
                                                       IsChecked="{Binding GaplessPlayback, Mode=TwoWay}" />
                                     </Grid>
                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                                         <TextBlock VerticalAlignment="Center" Text="{Translate {x:Static i18n:LanguageManager+Keys.FadePlayback}}" />
-                                        <ToggleSwitch Grid.Column="1" VerticalAlignment="Center"
+                                        <ToggleSwitch Grid.Column="1"
                                                       AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.FadePlayback}}"
                                                       IsChecked="{Binding FadePlayback, Mode=TwoWay}" />
                                     </Grid>
@@ -330,8 +307,8 @@
                     </ScrollViewer>
                 </TabItem>
                 <TabItem Header="{Translate {x:Static i18n:LanguageManager+Keys.Library}}" Name="LibraryTab">
-                    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel Margin="0,16,12,16" Spacing="18">
+                    <ScrollViewer Classes="pageScroll">
+                        <StackPanel Classes="pageSections">
                             <ItemsControl ItemsSource="{Binding LibraryOverview.Statistics}">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate><UniformGrid Columns="4" /></ItemsPanelTemplate>
@@ -362,8 +339,7 @@
                                                 AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.LibraryAutomaticSync}}"
                                                 IsChecked="{Binding Synchronization.IsAutomaticSyncEnabled, Mode=TwoWay}"
                                                 IsEnabled="{Binding Synchronization.CanChangeGlobalPause}"
-                                                ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.PlaylistSyncPauseHint}}"
-                                                VerticalAlignment="Center" />
+                                                ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.PlaylistSyncPauseHint}}" />
                                         </StackPanel>
                                         <Button
                                             Classes="primary"
@@ -387,7 +363,7 @@
                                                                        IsVisible="{Binding HasError}"
                                                                        Text="{Translate {x:Static i18n:LanguageManager+Keys.PlaylistSyncFailed}}" />
                                                         </StackPanel>
-                                                        <ToggleSwitch Grid.Column="1" VerticalAlignment="Center"
+                                                        <ToggleSwitch Grid.Column="1"
                                                                       AutomationProperties.Name="{Binding Name}"
                                                                       IsChecked="{Binding IsAutoSyncEnabled, Mode=TwoWay}"
                                                                       IsEnabled="{Binding CanChangeAutoSync}"
@@ -413,8 +389,8 @@
                 </TabItem>
                 <!-- Keep About last; add future tools tabs above it. -->
                 <TabItem Header="{Translate {x:Static i18n:LanguageManager+Keys.About}}" Name="AboutTab">
-                    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel Margin="0,16,12,16" Spacing="18">
+                    <ScrollViewer Classes="pageScroll">
+                        <StackPanel Classes="pageSections">
                             <Border Classes="card">
                                 <StackPanel HorizontalAlignment="Center" Spacing="18">
                                     <StackPanel HorizontalAlignment="Center" Spacing="10">

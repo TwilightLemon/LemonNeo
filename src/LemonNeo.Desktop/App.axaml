@@ -29,6 +29,9 @@
         </FluentTheme>
         <StyleInclude Source="/Resources/Themes/WindowChrome.axaml" />
         <StyleInclude Source="/Resources/Themes/Styles.axaml" />
+        <StyleInclude Source="/Resources/Themes/Buttons.axaml" />
+        <StyleInclude Source="/Resources/Themes/Lists.axaml" />
+        <StyleInclude Source="/Resources/Themes/Pages.axaml" />
         <StyleInclude Source="/Resources/Themes/Popups.axaml" />
     </Application.Styles>
 </Application>

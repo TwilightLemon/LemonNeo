@@ -1,6 +1,7 @@
 <ResourceDictionary
     xmlns="https://github.com/avaloniaui"
     xmlns:converters="using:Avalonia.Data.Converters"
+    xmlns:i18n="using:LemonNeo.Desktop.Services"
     xmlns:sharedControls="using:LemonNeo.Desktop.Controls.Shared"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <ControlTheme TargetType="Button" x:Key="LemonButton">
@@ -89,6 +90,52 @@
         </Setter>
         <Style Selector="^:pointerover">
             <Setter Property="Background" Value="{DynamicResource Brush.NeutralHover}" />
+        </Style>
+    </ControlTheme>
+    <ControlTheme TargetType="GridSplitter" x:Key="LemonColumnSplitter">
+        <Setter Property="Width" Value="8" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Background="Transparent">
+                    <Border Background="{TemplateBinding Background}" HorizontalAlignment="Right" Width="2" />
+                </Border>
+            </ControlTemplate>
+        </Setter>
+        <Style Selector="^:pointerover, ^:pressed, ^:focus-visible">
+            <Setter Property="Background" Value="#0C000000" />
+        </Style>
+    </ControlTheme>
+    <ControlTheme TargetType="ButtonSpinner" x:Key="LemonStepperSpinner">
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Classes="stepper" Background="{DynamicResource Brush.Surface}" Padding="3" BorderThickness="1"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        CornerRadius="{DynamicResource Radius.Control}">
+                    <Grid ColumnDefinitions="32,*,32">
+                        <RepeatButton Name="PART_DecreaseButton" AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.MixerDecrease}}">
+                            <Border Width="14" Height="2" CornerRadius="1" Background="{DynamicResource Brush.TextSecondary}" />
+                        </RepeatButton>
+                        <ContentPresenter Name="PART_ContentPresenter" Grid.Column="1" Content="{TemplateBinding Content}" />
+                        <RepeatButton Name="PART_IncreaseButton" Grid.Column="2" AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.MixerIncrease}}">
+                            <Path Classes="icon small" Data="{StaticResource Icon.Add}" />
+                        </RepeatButton>
+                    </Grid>
+                </Border>
+            </ControlTemplate>
+        </Setter>
+        <Setter Property="BorderBrush" Value="{DynamicResource Brush.Border}" />
+        <Style Selector="^:focus-within">
+            <Setter Property="BorderBrush" Value="{DynamicResource Brush.AccentText}" />
+        </Style>
+        <Style Selector="^ /template/ RepeatButton">
+            <Setter Property="Theme" Value="{StaticResource LemonButton}" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Background" Value="{DynamicResource Brush.SurfaceRaised}" />
         </Style>
     </ControlTheme>
     <ControlTheme TargetType="Border" x:Key="PlaybackRail">

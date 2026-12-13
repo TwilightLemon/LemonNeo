@@ -1,0 +1,89 @@
+<Styles
+    xmlns="https://github.com/avaloniaui"
+    xmlns:playbackControls="using:LemonNeo.Desktop.Controls.Playback"
+    xmlns:playbackVm="using:LemonNeo.Desktop.ViewModels.Playback"
+    xmlns:sharedControls="using:LemonNeo.Desktop.Controls.Shared"
+    xmlns:sharedVm="using:LemonNeo.Desktop.ViewModels.Shared"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Style Selector="ListBox">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="ListBoxItem">
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Padding" Value="12,10" />
+        <Setter Property="Margin" Value="0,2" />
+        <Setter Property="CornerRadius" Value="{DynamicResource Radius.Control}" />
+    </Style>
+    <Style Selector="ListBoxItem:pointerover /template/ ContentPresenter, ComboBoxItem:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource Brush.NeutralHover}" />
+    </Style>
+    <Style Selector="ListBox.trackList, ListBox.queueList">
+        <Setter Property="AutoScrollToSelectedItem" Value="False" />
+    </Style>
+    <Style Selector="ListBox.trackList">
+        <Setter Property="Grid.IsSharedSizeScope" Value="True" />
+        <Setter Property="ItemTemplate" Value="{StaticResource TrackRowTemplate}" />
+    </Style>
+    <Style Selector="ListBox.trackList > ListBoxItem" x:DataType="sharedVm:TrackRow">
+        <Setter Property="sharedControls:TrackRowAppearance.IsCurrent" Value="{Binding IsCurrent}" />
+        <Setter Property="sharedControls:TrackRowAppearance.IsMarked" Value="{Binding IsMarked}" />
+    </Style>
+    <Style Selector="ListBox.queueList > ListBoxItem" x:DataType="playbackVm:QueueTrackViewModel">
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="sharedControls:TrackRowAppearance.IsCurrent" Value="{Binding IsCurrent}" />
+    </Style>
+    <Style Selector="ListBoxItem:selected /template/ ContentPresenter, ListBoxItem.marked /template/ ContentPresenter, ComboBoxItem:selected /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource Brush.Selection}" />
+    </Style>
+    <Style Selector="ListBoxItem:selected:pointerover /template/ ContentPresenter, ListBoxItem.marked:pointerover /template/ ContentPresenter, ComboBoxItem:selected:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource Brush.SelectionHover}" />
+    </Style>
+    <Style Selector="ListBoxItem.current:not(.marked):not(:selected):not(:pointerover) /template/ ContentPresenter, ListBox.managing > ListBoxItem.current:not(.marked):not(:pointerover) /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource Brush.PlaybackRow}" />
+    </Style>
+    <Style Selector="ListBox.managing > ListBoxItem:selected:not(.current):not(.marked):not(:pointerover) /template/ ContentPresenter">
+        <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="ListBox.managing > ListBoxItem:selected:not(.marked):pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource Brush.NeutralHover}" />
+    </Style>
+    <Style Selector="Border.trackRow.current TextBlock.trackTitle">
+        <Setter Property="Foreground" Value="{DynamicResource Brush.AccentText}" />
+    </Style>
+    <Style Selector="playbackControls|NowPlayingIndicator">
+        <Setter Property="Fill" Value="{DynamicResource Brush.AccentText}" />
+        <Setter Property="Height" Value="22" />
+        <Setter Property="HorizontalAlignment" Value="Left" />
+        <Setter Property="IsHitTestVisible" Value="False" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Width" Value="22" />
+    </Style>
+    <Style Selector="playbackControls|NowPlayingIndicator.managing">
+        <Setter Property="HorizontalAlignment" Value="Right" />
+        <Setter Property="Margin" Value="0,0,4,0" />
+    </Style>
+    <Style Selector="playbackControls|NowPlayingIndicator.playing[IsVisible=True]:not(.reduceMotion)">
+        <Style.Animations>
+            <Animation Duration="0:0:2.2" IterationCount="Infinite">
+                <KeyFrame Cue="0%">
+                    <Setter Property="Phase" Value="0" />
+                </KeyFrame>
+                <KeyFrame Cue="100%">
+                    <Setter Property="Phase" Value="1" />
+                </KeyFrame>
+            </Animation>
+        </Style.Animations>
+    </Style>
+    <Style Selector="ListBoxItem.dragging">
+        <Setter Property="Opacity" Value="0.5" />
+    </Style>
+    <Style Selector="ListBoxItem.dropBefore /template/ ContentPresenter">
+        <Setter Property="BorderBrush" Value="{DynamicResource Brush.AccentText}" />
+        <Setter Property="BorderThickness" Value="0,2,0,0" />
+    </Style>
+    <Style Selector="ListBoxItem.dropAfter /template/ ContentPresenter">
+        <Setter Property="BorderBrush" Value="{DynamicResource Brush.AccentText}" />
+        <Setter Property="BorderThickness" Value="0,0,0,2" />
+    </Style>
+</Styles>

@@ -7,6 +7,13 @@
     xmlns:metadataVm="using:LemonNeo.Desktop.ViewModels.Metadata"
     xmlns:sharedControls="using:LemonNeo.Desktop.Controls.Shared"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceInclude Source="/Views/Metadata/TrackEditorTemplates.axaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
     <Grid RowDefinitions="Auto,*">
         <sharedControls:PageHeader
             Description="{Binding PageDescription}"
@@ -22,22 +29,10 @@
                             Content="{Translate {x:Static i18n:LanguageManager+Keys.Save}}"
                             IsEnabled="{Binding CanSaveEditor}" />
                     </StackPanel>
-                    <StackPanel
-                        IsVisible="{Binding IsBusy}"
-                        Orientation="Horizontal"
-                        Spacing="10"
-                        ToolTip.Tip="{Binding Status}">
-                        <ProgressBar
-                            AutomationProperties.Name="{Binding Status}"
-                            Height="3"
-                            IsIndeterminate="True"
-                            VerticalAlignment="Center"
-                            Width="60" />
-                        <Button
-                            Classes="ghost"
-                            Command="{Binding CancelOperationCommand}"
-                            Content="{Translate {x:Static i18n:LanguageManager+Keys.CancelOperation}}" />
-                    </StackPanel>
+                    <ContentControl
+                        Content="{Binding}"
+                        ContentTemplate="{StaticResource PageActivityTemplate}"
+                        IsVisible="{Binding IsBusy}" />
                 </StackPanel>
             </sharedControls:PageHeader.Actions>
         </sharedControls:PageHeader>
@@ -64,10 +59,10 @@
                     TextWrapping="Wrap" />
                 <TabControl Grid.Row="2">
                     <TabItem Header="{Translate {x:Static i18n:LanguageManager+Keys.TrackDetails}}">
-                        <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+                        <ScrollViewer Classes="pageScroll">
                             <StackPanel
                                 IsEnabled="{Binding CanInteract}"
-                                Margin="0,16,12,16"
+                                Classes="pageSections"
                                 Spacing="14">
                                 <TextBlock Classes="caption" IsVisible="{Binding IsSourceReadOnly}"
                                            Text="{Translate {x:Static i18n:LanguageManager+Keys.PlaylistSyncReadOnlyHint}}"
@@ -190,10 +185,10 @@
                         </ScrollViewer>
                     </TabItem>
                     <TabItem Header="{Translate {x:Static i18n:LanguageManager+Keys.MetadataLabel}}">
-                        <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+                        <ScrollViewer Classes="pageScroll">
                             <StackPanel
                                 IsEnabled="{Binding CanInteract}"
-                                Margin="0,16,12,16"
+                                Classes="pageSections"
                                 Spacing="14">
                                 <StackPanel Spacing="6">
                                     <TextBlock
@@ -253,16 +248,16 @@
                         </ScrollViewer>
                     </TabItem>
                     <TabItem Header="{Translate {x:Static i18n:LanguageManager+Keys.LyricsDetailsLabel}}">
-                        <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+                        <ScrollViewer Classes="pageScroll">
                             <StackPanel
                                 IsEnabled="{Binding CanInteract}"
-                                Margin="0,16,12,16"
+                                Classes="pageSections"
                                 Spacing="16">
                                 <Button
                                     Command="{Binding LyricsDetailsCommand}"
                                     Content="{Translate {x:Static i18n:LanguageManager+Keys.LoadLyrics}}"
                                     HorizontalAlignment="Left" />
-                                <SelectableTextBlock Text="{Binding LyricsDetails}" TextWrapping="Wrap" />
+                                <SelectableTextBlock Text="{Binding LyricsDetails}" />
                             </StackPanel>
                         </ScrollViewer>
                     </TabItem>
@@ -277,6 +272,7 @@
                                 HorizontalAlignment="Left"
                                 Margin="0,0,0,16" />
                             <ListBox
+                                Classes="pageScroll hasFooter"
                                 Grid.Row="1"
                                 ItemTemplate="{StaticResource PlaybackSourceTemplate}"
                                 ItemsSource="{Binding DiscoveredSources}"
@@ -287,8 +283,7 @@
                                 Spacing="10">
                                 <SelectableTextBlock
                                     MaxHeight="80"
-                                    Text="{Binding SelectedSource.Location}"
-                                    TextWrapping="Wrap" />
+                                    Text="{Binding SelectedSource.Location}" />
                                 <Button
                                     Classes="primary"
                                     Command="{Binding PlaySourceCommand}"

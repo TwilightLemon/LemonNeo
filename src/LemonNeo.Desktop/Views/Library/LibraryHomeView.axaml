@@ -13,7 +13,7 @@
                 <TextBlock Grid.Column="1" Margin="12,0,0,0" Classes="muted" Text="{Binding Count}" />
                 <ProgressBar Grid.Row="1" Grid.ColumnSpan="2" Maximum="1" Value="{Binding Fraction, Mode=OneWay}"
                              Background="{DynamicResource Brush.AccentSoft}" Foreground="{DynamicResource Brush.Accent}"
-                             Height="5" CornerRadius="3" />
+                             CornerRadius="3" />
             </Grid>
         </DataTemplate>
     </UserControl.Resources>
@@ -42,8 +42,8 @@
             <Setter Property="BorderThickness" Value="0" />
         </Style>
     </UserControl.Styles>
-    <ScrollViewer HorizontalScrollBarVisibility="Disabled" Margin="0,0,-12,0" Padding="0,0,12,0">
-        <StackPanel Margin="{DynamicResource Space.PlaybackInset}" IsEnabled="{Binding CanInteract}">
+    <ScrollViewer Classes="pageScroll">
+        <StackPanel Margin="0,0,8,0" IsEnabled="{Binding CanInteract}">
             <Border Background="{DynamicResource Brush.AccentSoft}" CornerRadius="18" ClipToBounds="True">
                 <Grid ColumnDefinitions="*,Auto" MinHeight="182">
                     <StackPanel Margin="26,20,0,22" VerticalAlignment="Center">

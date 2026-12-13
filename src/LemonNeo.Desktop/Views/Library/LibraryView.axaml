@@ -89,24 +89,12 @@
             Grid.Row="1"
             Name="LibraryTools"
             ZIndex="2">
-            <StackPanel
+            <ContentControl
+                Content="{Binding}"
+                ContentTemplate="{StaticResource PageActivityTemplate}"
                 HorizontalAlignment="Right"
-                IsVisible="{Binding IsBusy}"
                 Margin="0,0,0,12"
-                Orientation="Horizontal"
-                Spacing="10"
-                ToolTip.Tip="{Binding Status}">
-                <ProgressBar
-                    AutomationProperties.Name="{Binding Status}"
-                    Height="3"
-                    IsIndeterminate="True"
-                    VerticalAlignment="Center"
-                    Width="60" />
-                <Button
-                    Classes="ghost"
-                    Command="{Binding CancelOperationCommand}"
-                    Content="{Translate {x:Static i18n:LanguageManager+Keys.CancelOperation}}" />
-            </StackPanel>
+                IsVisible="{Binding IsBusy}" />
             <sharedControls:TrackListToolbar SelectionHint="{Binding ReorderHint}">
                 <sharedControls:TrackListToolbar.SelectionActions>
                     <StackPanel Orientation="Horizontal" Spacing="3">
@@ -139,16 +127,12 @@
         </StackPanel>
         <Grid Grid.Row="2">
             <ListBox
-                AutoScrollToSelectedItem="False"
-                Classes="trackList"
+                Classes="pageScroll trackList"
                 Classes.managing="{Binding IsSelectionMode}"
-                Grid.IsSharedSizeScope="True"
                 IsEnabled="{Binding CanInteract}"
                 IsVisible="{Binding HasTracks}"
-                ItemTemplate="{StaticResource TrackRowTemplate}"
                 ItemsSource="{Binding Tracks}"
                 Name="TrackList"
-                ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                 SelectedItem="{Binding SelectedTrack}" />
             <Border
                 Classes="floatingAction"
