@@ -298,45 +298,45 @@
                     <TextBox Grid.Row="1" Classes="toolbarSearch" Name="PlaylistSearchBox" IsVisible="False"
                              KeyDown="OnPlaylistSearchKey" Margin="4,0,4,8" Text="{Binding PlaylistQuery}"
                              PlaceholderText="{Translate {x:Static i18n:LanguageManager+Keys.PlaylistSearch}}" />
-                    <ListBox
+                    <sharedControls:PlaylistListBox
                         Grid.Row="2" ContextRequested="OnPlaylistContext"
                         IsEnabled="{Binding SharedContext.IsInitialized}"
-                        ItemsSource="{Binding Playlists}"
+                        ItemsSource="{Binding PlaylistRows}"
                         Name="PlaylistList"
                         SelectedItem="{Binding SelectedPlaylist}">
-                        <ListBox.ItemTemplate>
-                            <DataTemplate x:DataType="shellVm:PlaylistMenuItemViewModel">
-                                <StackPanel Spacing="6">
-                                    <TextBlock Classes="caption" Text="{Binding Heading}" IsVisible="{Binding HasHeading}"
-                                               ToolTip.Tip="{Binding Heading}" TextTrimming="CharacterEllipsis" />
-                                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
-                                        <sharedControls:Artwork
-                                            BorderBrush="{DynamicResource Brush.Border}"
-                                            BorderThickness="1"
-                                            CornerRadius="4"
-                                            Height="24"
-                                            Loader="{Binding ArtworkLoader}"
-                                            SourceUri="{Binding ArtworkUri}"
-                                            VerticalAlignment="Center"
-                                            Width="24" />
-                                        <TextBlock
-                                            Grid.Column="1"
-                                            Text="{Binding Name}"
-                                            ToolTip.Tip="{Binding Name}"
-                                            TextTrimming="CharacterEllipsis"
-                                            VerticalAlignment="Center" />
-                                        <StackPanel Grid.Column="2" Spacing="4" Orientation="Horizontal" ToolTip.Tip="{Binding SourceHint}">
-                                            <Path Classes="icon small accent" IsVisible="{Binding IsPinned}" Data="{StaticResource Icon.Pin}" />
-                                            <Path Classes="icon small" IsVisible="{Binding IsRemote}" Data="{StaticResource Icon.RepeatAll}" />
-                                            <Path Classes="icon small" IsVisible="{Binding IsFolder}" Data="{StaticResource Icon.Folder}" />
-                                            <Path Classes="icon small accent" IsVisible="{Binding HasError}" Data="{StaticResource Icon.Warning}" />
-                                        </StackPanel>
-                                        <TextBlock Classes="caption" Grid.Column="3" Text="{Binding TrackCount}" VerticalAlignment="Center" />
-                                    </Grid>
-                                </StackPanel>
+                        <ListBox.DataTemplates>
+                            <DataTemplate DataType="shellVm:PlaylistGroup">
+                                <TextBlock Classes="caption" Text="{Binding Heading}" Margin="12,10,8,4"
+                                           TextWrapping="Wrap" />
                             </DataTemplate>
-                        </ListBox.ItemTemplate>
-                    </ListBox>
+                            <DataTemplate DataType="shellVm:PlaylistMenuItemViewModel">
+                                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
+                                    <sharedControls:Artwork
+                                        BorderBrush="{DynamicResource Brush.Border}"
+                                        BorderThickness="1"
+                                        CornerRadius="4"
+                                        Height="24"
+                                        Loader="{Binding ArtworkLoader}"
+                                        SourceUri="{Binding ArtworkUri}"
+                                        VerticalAlignment="Center"
+                                        Width="24" />
+                                    <TextBlock
+                                        Grid.Column="1"
+                                        Text="{Binding Name}"
+                                        ToolTip.Tip="{Binding Name}"
+                                        TextTrimming="CharacterEllipsis"
+                                        VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="2" Spacing="4" Orientation="Horizontal" ToolTip.Tip="{Binding SourceHint}">
+                                        <Path Classes="icon small accent" IsVisible="{Binding IsPinned}" Data="{StaticResource Icon.Pin}" />
+                                        <Path Classes="icon small" IsVisible="{Binding IsRemote}" Data="{StaticResource Icon.RepeatAll}" />
+                                        <Path Classes="icon small" IsVisible="{Binding IsFolder}" Data="{StaticResource Icon.Folder}" />
+                                        <Path Classes="icon small accent" IsVisible="{Binding HasError}" Data="{StaticResource Icon.Warning}" />
+                                    </StackPanel>
+                                    <TextBlock Classes="caption" Grid.Column="3" Text="{Binding TrackCount}" VerticalAlignment="Center" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.DataTemplates>
+                    </sharedControls:PlaylistListBox>
                 </Grid>
                 <StackPanel
                     Grid.Row="3"

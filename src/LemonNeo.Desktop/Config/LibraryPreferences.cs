@@ -20,6 +20,18 @@ public sealed record LibraryPreferences
         return this with { PlaylistFolders = folders, Grouping = PlaylistGrouping.Folder };
     }
 
+    // Only permute slots belonging to the visible group. Other groups may be interleaved in manual order.
+    internal static Guid[] ReorderGroup(Guid[] order, IReadOnlySet<Guid> members, Guid source, Guid target, bool after)
+    {
+        var group = order.Where(members.Contains).ToList();
+        if (!group.Remove(source)) return order;
+        var destination = group.IndexOf(target);
+        if (destination < 0) return order;
+        group.Insert(destination + (after ? 1 : 0), source);
+        var index = 0;
+        return order.Select(id => members.Contains(id) ? group[index++] : id).ToArray();
+    }
+
     public Guid? FavoritePlaylistId { get; init; }
     public Guid[] RecentPlaylists { get; init; } = [];
 

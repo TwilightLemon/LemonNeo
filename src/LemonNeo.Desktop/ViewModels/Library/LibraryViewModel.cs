@@ -106,6 +106,7 @@ public sealed class LibraryViewModel : TrackListViewModel
     public bool CanRemoveTracks => CanEditPlaylist && HasActionTracks;
     public TrackSort Sort { get; private set; }
     public bool IsSorted => Sort != TrackSort.Manual;
+    public string? ReorderHint => CanReorderTracks ? _text[LanguageManager.Keys.DragTracksToReorder] : null;
     public bool CanReorderTracks => CanEditPlaylist && !IsSorted && IsSelectionMode && string.IsNullOrWhiteSpace(Filter);
     public bool CanMoveUp => CanEditTrack && SelectedTrack!.Number > 1;
     public bool CanMoveDown => CanEditTrack && SelectedTrack!.Number < SelectedPlaylist?.Items.Count;
@@ -421,7 +422,7 @@ public sealed class LibraryViewModel : TrackListViewModel
                      nameof(PlayLabel), nameof(HasNarrowScope), nameof(CanEditPlaylist), nameof(CanEditTrack), nameof(CanMoveUp), nameof(CanMoveDown),
                      nameof(HasSelectedPlaylist), nameof(CanEditPlaylistArtwork), nameof(PlaylistArtworkUri),
                      nameof(SelectedPlaylist), nameof(EmptyTitle), nameof(EmptyDescription), nameof(CanRemoveTracks),
-                     nameof(CanReorderTracks), nameof(IsMirrored), nameof(SyncPauseLabel), nameof(SyncDescription),
+                     nameof(CanReorderTracks), nameof(ReorderHint), nameof(IsMirrored), nameof(SyncPauseLabel), nameof(SyncDescription),
                      nameof(SyncDetails), nameof(CanMatchPlaylist)
                  }) OnPropertyChanged(name);
     }

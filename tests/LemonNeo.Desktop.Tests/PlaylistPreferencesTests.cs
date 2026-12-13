@@ -8,6 +8,31 @@ namespace LemonNeo.Desktop.Tests;
 
 public class PlaylistPreferencesTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GroupReorderOnlyMovesMembersInTheirOriginalSlots(bool after)
+    {
+        var ids = Enumerable.Range(0, 5).Select(_ => Guid.NewGuid()).ToArray();
+        var group = new HashSet<Guid> { ids[0], ids[2], ids[4] };
+        var result = LibraryPreferences.ReorderGroup(ids, group, ids[0], ids[4], after);
+        Assert.Equal(after
+            ? new[] { ids[2], ids[1], ids[4], ids[3], ids[0] }
+            : new[] { ids[2], ids[1], ids[0], ids[3], ids[4] }, result);
+        Assert.Equal(ids, LibraryPreferences.ReorderGroup(result, group, ids[0], ids[2], false));
+    }
+
+    [Fact]
+    public void GroupReorderIgnoresForeignOrMissingEntriesAndSelfDrops()
+    {
+        var ids = Enumerable.Range(0, 4).Select(_ => Guid.NewGuid()).ToArray();
+        var group = ids.Take(3).ToHashSet();
+        Assert.Equal(ids, LibraryPreferences.ReorderGroup(ids, group, ids[0], ids[3], false));
+        Assert.Equal(ids, LibraryPreferences.ReorderGroup(ids, group, ids[3], ids[0], true));
+        Assert.Equal(ids, LibraryPreferences.ReorderGroup(ids, group, ids[0], ids[0], true));
+        Assert.Equal(ids, LibraryPreferences.ReorderGroup(ids, group, Guid.NewGuid(), ids[0], false));
+    }
+
     [Fact]
     public void FolderAssignmentsAreIndependentAndNormalizeNestedPaths()
     {

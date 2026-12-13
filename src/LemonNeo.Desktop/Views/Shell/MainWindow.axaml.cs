@@ -123,7 +123,7 @@ public partial class MainWindow : Window
                                        source is PlaylistMenuItemViewModel playlist &&
                                        target is PlaylistMenuItemViewModel destination
                 ? vm.ReorderPlaylistsAsync(playlist, destination, after)
-                : Task.CompletedTask);
+                : Task.CompletedTask, MainViewModel.CanDropPlaylist);
         Closed += (_, _) =>
         {
             VolumePopup.IsOpen = false;

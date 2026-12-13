@@ -105,35 +105,26 @@
                     Command="{Binding CancelOperationCommand}"
                     Content="{Translate {x:Static i18n:LanguageManager+Keys.CancelOperation}}" />
             </StackPanel>
-            <sharedControls:TrackListToolbar>
+            <sharedControls:TrackListToolbar SelectionHint="{Binding ReorderHint}">
                 <sharedControls:TrackListToolbar.SelectionActions>
-                    <WrapPanel>
-                        <Button Classes="ghost compact icon" Click="OnMoveToPlaylist" IsVisible="{Binding CanEditPlaylist}"
-                                IsEnabled="{Binding HasActionTracks}"
-                                AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.MoveToPlaylist}}"
-                                ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.MoveToPlaylist}}">
-                            <Path Classes="icon" Data="{StaticResource Icon.MoveList}" />
-                        </Button>
-                        <Button
-                            AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.RemoveSelectedTracks}}"
-                            Classes="danger icon compact ghost"
-                            Command="{Binding RemoveTrackCommand}"
-                            IsEnabled="{Binding CanRemoveTracks}"
-                            IsVisible="{Binding HasSelectedPlaylist}"
-                            Margin="0,1,6,1"
-                            ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.RemoveSelectedTracks}}">
+                    <Button Classes="ghost compact icon" Click="OnMoveToPlaylist" IsVisible="{Binding CanEditPlaylist}"
+                            IsEnabled="{Binding HasActionTracks}"
+                            AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.MoveToPlaylist}}"
+                            ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.MoveToPlaylist}}">
+                        <Path Classes="icon" Data="{StaticResource Icon.MoveList}" />
+                    </Button>
+                </sharedControls:TrackListToolbar.SelectionActions>
+                <sharedControls:TrackListToolbar.RemoveAction>
+                    <StackPanel Orientation="Horizontal" IsVisible="{Binding CanEditPlaylist}">
+                        <Border Classes="actionDivider" />
+                        <Button Classes="danger icon compact ghost" Command="{Binding RemoveTrackCommand}"
+                                IsEnabled="{Binding CanRemoveTracks}"
+                                AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.RemoveSelectedTracks}}"
+                                ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.RemoveSelectedTracks}}">
                             <Path Classes="icon" Data="{StaticResource Icon.Trash}" />
                         </Button>
-                    </WrapPanel>
-                </sharedControls:TrackListToolbar.SelectionActions>
-                <sharedControls:TrackListToolbar.SelectionHint>
-                    <TextBlock
-                        Classes="caption"
-                        IsVisible="{Binding CanReorderTracks}"
-                        Margin="6,0,0,0"
-                        Text="{Translate {x:Static i18n:LanguageManager+Keys.DragTracksToReorder}}"
-                        VerticalAlignment="Center" />
-                </sharedControls:TrackListToolbar.SelectionHint>
+                    </StackPanel>
+                </sharedControls:TrackListToolbar.RemoveAction>
             </sharedControls:TrackListToolbar>
         </StackPanel>
         <Grid Grid.Row="2">

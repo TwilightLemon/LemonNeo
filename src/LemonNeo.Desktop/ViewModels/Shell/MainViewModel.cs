@@ -53,7 +53,9 @@ public sealed partial class MainViewModel : PageViewModel
     public DesktopContext SharedContext => Context;
     public PlaybackViewModel Playback { get; }
     public DesktopNavigation Navigation { get; }
-    public ObservableCollection<PlaylistMenuItemViewModel> Playlists { get; } = [];
+    private readonly TrackCollection<object> _playlistRows = [];
+    public ObservableCollection<object> PlaylistRows => _playlistRows;
+    private IEnumerable<PlaylistMenuItemViewModel> Playlists => _playlistRows.OfType<PlaylistMenuItemViewModel>();
     public VisualEffectsPreferences VisualEffects => Context.Settings.Get<VisualEffectsPreferences>();
 
     public PlaylistMenuItemViewModel? SelectedPlaylist
@@ -258,42 +260,40 @@ public sealed partial class MainViewModel : PageViewModel
                 _ => providers.Get(mirror.ProviderId)?.Descriptor.Name ?? mirror.ProviderId
             };
             var folder = preferences.PlaylistFolders.GetValueOrDefault(playlist.Id);
-            var group = preferences.Grouping switch
-            {
-                PlaylistGrouping.Source => source,
-                PlaylistGrouping.Folder => folder ?? _text[LanguageManager.Keys.NoFolder],
-                _ => ""
-            };
-            return (playlist, mirror, source, folder, group, pin: pinned.Contains(playlist.Id));
+            var group = pinned.Contains(playlist.Id) ? new PlaylistGroup(null, IsPinned: true) :
+                preferences.Grouping switch
+                {
+                    PlaylistGrouping.Source => new PlaylistGroup(source, SourceId: mirror?.ProviderId),
+                    PlaylistGrouping.Folder => new PlaylistGroup(folder ?? _text[LanguageManager.Keys.NoFolder]),
+                    _ => new PlaylistGroup(null)
+                };
+            return (playlist, mirror, source, folder, group);
         }).Where(e => e.playlist.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
                       e.folder?.Contains(query, StringComparison.CurrentCultureIgnoreCase) == true)
-          .OrderByDescending(e => e.pin).ThenBy(e => e.pin ? "" : e.group, StringComparer.CurrentCultureIgnoreCase)
-          .ToList();
-        var visible = entries.Select(e => e.playlist.Id).ToHashSet();
-        for (var i = Playlists.Count - 1; i >= 0; i--)
-            if (!visible.Contains(Playlists[i].Id))
-                Playlists.RemoveAt(i);
-        var items = Playlists.ToDictionary(p => p.Id);
-        for (var i = 0; i < entries.Count; i++)
-        {
-            var playlist = entries[i].playlist;
-            var artworkUri = PlaylistArtworkFiles.Resolve(_host.StorageLocations.LibraryDirectory, playlist.ArtworkUri);
-            var existing = items.GetValueOrDefault(playlist.Id);
-            if (existing is null)
-            {
-                Playlists.Insert(i, new PlaylistMenuItemViewModel(playlist, artworkUri, _host.Get<ArtworkService>()));
-            }
-            else
-            {
-                existing.Update(playlist, artworkUri);
-                if (Playlists[i] != existing) Playlists.Move(Playlists.IndexOf(existing), i);
-            }
-            var entry = entries[i];
-            var heading = !entry.pin && entry.group.Length > 0 &&
-                (i == 0 || entries[i - 1].pin || entries[i - 1].group != entry.group) ? entry.group : null;
-            Playlists[i].SetGroup(heading, entry.pin, entry.mirror, entry.source);
-        }
+          .GroupBy(e => e.group)
+          .OrderByDescending(g => g.Key.IsPinned)
+          .ThenBy(g => g.Key.Heading, StringComparer.CurrentCultureIgnoreCase);
 
+        var items = Playlists.ToDictionary(p => p.Id);
+        var headings = _playlistRows.OfType<PlaylistGroup>().ToDictionary(g => g);
+        var rows = new List<object>();
+        foreach (var group in entries)
+        {
+            if (group.Key.Heading is not null)
+                rows.Add(headings.GetValueOrDefault(group.Key, group.Key));
+            foreach (var entry in group)
+            {
+                var playlist = entry.playlist;
+                var artworkUri = PlaylistArtworkFiles.Resolve(_host.StorageLocations.LibraryDirectory, playlist.ArtworkUri);
+                if (items.TryGetValue(playlist.Id, out var item))
+                    item.Update(playlist, artworkUri);
+                else
+                    item = new PlaylistMenuItemViewModel(playlist, artworkUri, _host.Get<ArtworkService>());
+                item.SetGroup(group.Key, entry.mirror, entry.source);
+                rows.Add(item);
+            }
+        }
+        _playlistRows.Update(rows, replaceResults: false);
         SyncPlaylistSelection();
     }
 
@@ -307,8 +307,11 @@ public sealed partial class MainViewModel : PageViewModel
         }
     }
 
-    internal bool CanArrange => CanInteract && Preferences.Grouping == PlaylistGrouping.Manual &&
-                                string.IsNullOrWhiteSpace(PlaylistQuery);
+    internal bool CanArrange => CanInteract && string.IsNullOrWhiteSpace(PlaylistQuery);
+
+    internal static bool CanDropPlaylist(object source, object target) =>
+        source is PlaylistMenuItemViewModel from && target is PlaylistMenuItemViewModel to &&
+        from.Id != to.Id && from.Group == to.Group;
 
     internal Task OrganizeAsync(Func<LibraryPreferences, LibraryPreferences> update) => ExecuteAsync(async ct =>
     {
@@ -325,14 +328,15 @@ public sealed partial class MainViewModel : PageViewModel
 
     public Task ReorderPlaylistsAsync(PlaylistMenuItemViewModel source, PlaylistMenuItemViewModel target, bool after)
     {
-        if (!CanArrange || source.IsPinned != target.IsPinned || source.Id == target.Id) return Task.CompletedTask;
+        if (!CanArrange || !CanDropPlaylist(source, target) || !Playlists.Contains(source) || !Playlists.Contains(target))
+            return Task.CompletedTask;
+        var order = Context.Playlists.Select(p => p.Id).ToArray();
+        var members = Playlists.Where(p => p.Group == source.Group).Select(p => p.Id).ToHashSet();
+        var updated = LibraryPreferences.ReorderGroup(order, members, source.Id, target.Id, after);
+        if (order.SequenceEqual(updated)) return Task.CompletedTask;
         return ExecuteAsync(async ct =>
         {
-            var ids = Context.Playlists.Select(p => p.Id).ToList();
-            if (!ids.Contains(target.Id) || !ids.Remove(source.Id)) return;
-            ids.Insert(ids.IndexOf(target.Id) + (after ? 1 : 0), source.Id);
-            Context.Settings.Apply<LibraryPreferences>(preferences =>
-                preferences with { PlaylistOrder = ids.ToArray() });
+            Context.Settings.Apply<LibraryPreferences>(preferences => preferences with { PlaylistOrder = updated });
             await _host.Settings.SaveAsync(ct);
             Context.RefreshLibrary();
             Notify(NotificationLevel.Success, LanguageManager.Keys.Saved);
