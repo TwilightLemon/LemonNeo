@@ -320,7 +320,7 @@ public sealed partial class MainViewModel : PageViewModel
             foreach (var entry in group)
             {
                 var playlist = entry.playlist;
-                var artworkUri = PlaylistArtworkFiles.Resolve(_host.StorageLocations.LibraryDirectory, playlist.ArtworkUri);
+                var artworkUri = PlaylistArtworkFiles.ResolveForDisplay(_host.StorageLocations.LibraryDirectory, playlist);
                 if (items.TryGetValue(playlist.Id, out var item))
                     item.Update(playlist, artworkUri);
                 else

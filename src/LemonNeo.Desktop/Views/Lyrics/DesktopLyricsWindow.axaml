@@ -28,14 +28,14 @@
         <Style Selector="Border#HoverCard">
             <Setter Property="Background" Value="#01000000" />
         </Style>
-        <Style Selector="Border#HoverCard:pointerover, Border#HoverCard.settingsOpen">
+        <Style Selector="Border#HoverCard:not(.locked):pointerover, Border#HoverCard.settingsOpen">
             <Setter Property="Background" Value="#D9202328" />
         </Style>
         <Style Selector="Border#Toolbar">
             <Setter Property="Opacity" Value="0" />
             <Setter Property="IsHitTestVisible" Value="False" />
         </Style>
-        <Style Selector="Border#HoverCard:pointerover Border#Toolbar, Border#HoverCard.settingsOpen Border#Toolbar">
+        <Style Selector="Border#HoverCard:not(.locked):pointerover Border#Toolbar, Border#HoverCard.settingsOpen Border#Toolbar">
             <Setter Property="Opacity" Value="1" />
             <Setter Property="IsHitTestVisible" Value="True" />
         </Style>
@@ -64,13 +64,15 @@
         <Grid Name="DesktopLayout" RowDefinitions="40,*">
             <Border Name="Toolbar" VerticalAlignment="Center">
                 <Grid Name="ToolbarLayout" ColumnDefinitions="*,Auto,*">
-                    <Path
-                        Classes="icon onDark"
-                        Data="{StaticResource Icon.DragHandle}"
+                    <Button
+                        AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.LockDesktopLyrics}}"
+                        Classes="ghost icon desktopControl"
+                        Click="OnLockWindow"
                         HorizontalAlignment="Left"
-                        Name="ToolbarDragHandle"
-                        Opacity="0.75"
-                        ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.DragDesktopLyrics}}" />
+                        Name="DesktopLyricsLockButton"
+                        ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.LockDesktopLyrics}}">
+                        <Path Classes="icon" Data="{StaticResource Icon.Lock}" />
+                    </Button>
                     <StackPanel
                         Grid.Column="1"
                         Name="ToolbarButtons"

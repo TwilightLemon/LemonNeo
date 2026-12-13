@@ -178,6 +178,12 @@ public partial class MainWindow : Window
 
     private void OnToggleDesktopLyrics(object? sender, RoutedEventArgs args) => ToggleDesktopLyrics();
 
+    private void OnUnlockDesktopLyrics(object? sender, RoutedEventArgs args)
+    {
+        _desktopLyrics?.SetLocked(false);
+        DesktopLyricsUnlockButton.IsVisible = false;
+    }
+
     internal void ToggleDesktopLyrics()
     {
         if (_desktopLyrics is not null)
@@ -201,9 +207,11 @@ public partial class MainWindow : Window
         _preserveDesktopLyricsPreference = false;
         var window = new DesktopLyricsWindow { DataContext = vm.Lyrics };
         _desktopLyrics = window;
+        window.Locked += (_, _) => DesktopLyricsUnlockButton.IsVisible = true;
         window.Closed += (_, _) =>
         {
             _desktopLyrics = null;
+            DesktopLyricsUnlockButton.IsVisible = false;
             IsDesktopLyricsOpen = false;
             if (!_preserveDesktopLyricsPreference)
                 vm.SharedContext.Settings.Apply<DesktopLyricsPreferences>(value => value with { IsEnabled = false });
@@ -457,7 +465,7 @@ public partial class MainWindow : Window
             {
                 Navigation.Current: LibraryViewModel { CanEditPlaylistArtwork: true, SelectedPlaylist: { } playlist } vm
             }) return;
-        var result = await new PlaylistDialog(playlist, artworkLoader: vm.ArtworkLoader, artworkUri: vm.PlaylistArtworkUri,
+        var result = await new PlaylistDialog(playlist, artworkLoader: vm.ArtworkLoader, artworkUri: vm.CustomPlaylistArtworkUri,
             canEditDetails: vm.CanEditPlaylist).ShowDialog<PlaylistEditResult?>(this);
         if (result is not null)
             await vm.UpdatePlaylistAsync(playlist, result.Name, result.Description, result.ArtworkChanged, result.ArtworkFile);

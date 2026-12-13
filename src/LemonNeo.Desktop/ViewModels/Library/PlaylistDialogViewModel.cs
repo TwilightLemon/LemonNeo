@@ -10,7 +10,9 @@ public sealed partial class PlaylistDialogViewModel : ObservableObject
     [ObservableProperty] private bool _synchronize;
     [ObservableProperty] private string? _artworkError;
 
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasArtwork))]
+    private readonly Playlist? _playlist;
+
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasArtwork), nameof(PreviewArtworkUri))]
     private Uri? _artworkUri;
 
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanSave))]
@@ -25,6 +27,7 @@ public sealed partial class PlaylistDialogViewModel : ObservableObject
     public PlaylistDialogViewModel(Playlist? playlist = null, ArtworkService? artworkLoader = null,
         Uri? artworkUri = null, bool canEditDetails = true)
     {
+        _playlist = playlist;
         IsNew = playlist is null;
         ArtworkLoader = artworkLoader;
         ArtworkUri = artworkUri;
@@ -37,6 +40,7 @@ public sealed partial class PlaylistDialogViewModel : ObservableObject
     public bool CanEditDetails { get; }
     public ArtworkService? ArtworkLoader { get; }
     public bool HasArtwork => ArtworkUri is not null;
+    public Uri? PreviewArtworkUri => ArtworkUri ?? PlaylistArtworkFiles.FirstTrackArtwork(_playlist);
     public bool ArtworkChanged { get; private set; }
     public bool CanSave => !IsChoosingArtwork && !string.IsNullOrWhiteSpace(Name);
     public bool HasFolder => FolderPath is not null;

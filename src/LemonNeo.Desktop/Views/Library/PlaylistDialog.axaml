@@ -56,7 +56,7 @@
                 CornerRadius="8"
                 Height="72"
                 Loader="{Binding ArtworkLoader}"
-                SourceUri="{Binding ArtworkUri}"
+                SourceUri="{Binding PreviewArtworkUri}"
                 VerticalAlignment="Top"
                 Width="72" />
             <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Center">

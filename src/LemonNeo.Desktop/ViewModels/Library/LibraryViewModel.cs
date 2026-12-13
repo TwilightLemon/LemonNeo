@@ -84,7 +84,9 @@ public sealed class LibraryViewModel : TrackListViewModel
     public bool CanEditPlaylistArtwork => CanInteract && HasSelectedPlaylist && !_host.Get<PlaylistService>()
         .IsArtworkReadOnly(SelectedPlaylist!.Id);
     public ArtworkService ArtworkLoader => _host.Get<ArtworkService>();
-    public Uri? PlaylistArtworkUri => PlaylistArtworkFiles.Resolve(_host.StorageLocations.LibraryDirectory,
+    public Uri? PlaylistArtworkUri => PlaylistArtworkFiles.ResolveForDisplay(_host.StorageLocations.LibraryDirectory,
+        SelectedPlaylist);
+    internal Uri? CustomPlaylistArtworkUri => PlaylistArtworkFiles.Resolve(_host.StorageLocations.LibraryDirectory,
         SelectedPlaylist?.ArtworkUri);
     public bool CanMatchPlaylist => CanInteract && HasSelectedPlaylist && SelectedPlaylist!.Items.Count > 0;
     public bool HasSelectedPlaylist => IsLibrary && SelectedPlaylist is not null;
