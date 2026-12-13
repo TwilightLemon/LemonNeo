@@ -133,6 +133,40 @@ public sealed class PlaylistService(
         return added;
     }
 
+    public async Task TransferAsync(Guid sourceId, Guid destinationId, IReadOnlyList<Guid> ids, bool atStart,
+        CancellationToken cancellationToken = default)
+    {
+        if (sourceId == destinationId || ids.Count == 0) return;
+        EnsureEditable(sourceId);
+        EnsureEditable(destinationId);
+        var source = GetRequired(sourceId);
+        var destination = GetRequired(destinationId);
+        var original = source.Items.ToArray();
+        var keys = original.Concat(destination.Items).ToDictionary(i => i, i => i.SortKey);
+        var moving = ids.Distinct().Select(id => GetItemRequired(sourceId, id)).ToArray();
+        var retained = destination.Items.OrderBy(i => FractionalPlaylistOrderingService.Parse(i.SortKey))
+            .ThenBy(i => i.Id).ToArray();
+        var selected = moving.ToHashSet();
+        using (library.BeginMutation())
+        {
+            source.Items.RemoveAll(selected.Contains);
+            destination.Items.AddRange(moving);
+            SetOrder(destination, atStart ? moving.Concat(retained) : retained.Concat(moving));
+            Touch(source);
+        }
+        try { await library.SaveAsync(cancellationToken); }
+        catch
+        {
+            using var mutation = library.BeginMutation();
+            destination.Items.RemoveAll(selected.Contains);
+            source.Items.AddRange(moving);
+            foreach (var (entry, key) in keys) entry.SortKey = key;
+            Touch(source);
+            Touch(destination);
+            throw;
+        }
+    }
+
     public void Reorder(Guid playlistId, IReadOnlyCollection<Guid> itemIds, Guid targetId, bool after)
     {
         using var mutation = library.BeginMutation();
@@ -147,6 +181,17 @@ public sealed class PlaylistService(
         items.RemoveAll(item => itemIds.Contains(item.Id));
         items.InsertRange(items.IndexOf(target) + (after ? 1 : 0), moving);
         SetOrder(playlist, items);
+    }
+
+    public void SaveOrder(Guid playlistId, IReadOnlyList<Guid> ids)
+    {
+        using var mutation = library.BeginMutation();
+        EnsureEditable(playlistId);
+        var playlist = GetRequired(playlistId);
+        var items = playlist.Items.ToDictionary(i => i.Id);
+        if (ids.Count != items.Count || !items.Keys.ToHashSet().SetEquals(ids))
+            throw new ArgumentException("The playlist changed. Refresh and try again.");
+        SetOrder(playlist, ids.Select(id => items[id]));
     }
 
     private void SetOrder(Playlist playlist, IEnumerable<PlaylistItem> items)

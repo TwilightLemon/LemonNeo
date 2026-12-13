@@ -92,7 +92,7 @@ public sealed class DesktopNavigation : ObservableObject, IAsyncDisposable
 
     public bool CanGoBack => !IsNavigating && _back.Count > 0;
     public bool CanGoForward => !IsNavigating && _forward.Count > 0;
-    public bool IsLibrary => Current.Route == DesktopRoutes.Library;
+    public bool IsLibrary => Current is LibraryHomeViewModel;
     public bool IsSearch => Current.Route == DesktopRoutes.Search;
     public bool IsAccounts => Current.Route == DesktopRoutes.Accounts;
     public bool IsOnline => Current.Route == DesktopRoutes.Online;
@@ -502,6 +502,7 @@ public sealed class DesktopNavigation : ObservableObject, IAsyncDisposable
     {
         Control view = model switch
         {
+            LibraryHomeViewModel => new LibraryHomeView(),
             LibraryViewModel => new LibraryView(), SearchViewModel => new SearchView(),
             OnlineViewModel => new OnlineView(),
             AccountsViewModel => new AccountsView(),

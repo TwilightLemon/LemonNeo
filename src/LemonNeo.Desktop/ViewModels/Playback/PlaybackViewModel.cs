@@ -287,6 +287,14 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
         OnPropertyChanged(nameof(PositionSeconds));
     }
 
+    internal Task QueueAsync(IReadOnlyList<TrackRow> rows, bool next) => ExecutePlaybackAsync(async ct =>
+    {
+        var items = rows.Select(row => row.ToQueueItem()).ToArray();
+        if (items.Length == 0) return;
+        await _session.InsertQueueItemsAsync(items, next, ct);
+        Notify(NotificationLevel.Success, LanguageManager.Keys.QueuedCount, items.Length);
+    });
+
     public Task ExecutePlaybackAsync(Func<CancellationToken, Task> action, bool showBusy = true)
     {
         if (!CanInteract) return Task.CompletedTask;

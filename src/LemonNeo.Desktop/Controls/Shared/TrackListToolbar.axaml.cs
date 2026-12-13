@@ -13,8 +13,10 @@ public sealed partial class TrackListToolbar : UserControl
 
     public static readonly StyledProperty<Control?> SelectionActionsProperty =
         AvaloniaProperty.Register<TrackListToolbar, Control?>(nameof(SelectionActions));
-    public static readonly StyledProperty<Control?> SelectionHintProperty =
-        AvaloniaProperty.Register<TrackListToolbar, Control?>(nameof(SelectionHint));
+    public static readonly StyledProperty<Control?> RemoveActionProperty =
+        AvaloniaProperty.Register<TrackListToolbar, Control?>(nameof(RemoveAction));
+    public static readonly StyledProperty<string?> SelectionHintProperty =
+        AvaloniaProperty.Register<TrackListToolbar, string?>(nameof(SelectionHint));
     public static readonly StyledProperty<bool> ShowTrackActionsProperty =
         AvaloniaProperty.Register<TrackListToolbar, bool>(nameof(ShowTrackActions), true);
 
@@ -44,7 +46,13 @@ public sealed partial class TrackListToolbar : UserControl
         set => SetValue(ShowTrackActionsProperty, value);
     }
 
-    public Control? SelectionHint
+    public Control? RemoveAction
+    {
+        get => GetValue(RemoveActionProperty);
+        set => SetValue(RemoveActionProperty, value);
+    }
+
+    public string? SelectionHint
     {
         get => GetValue(SelectionHintProperty);
         set => SetValue(SelectionHintProperty, value);

@@ -85,37 +85,6 @@ public abstract class PageViewModel : ObservableObject, IAsyncDisposable
         return RunOperationAsync(action);
     }
 
-    public Task AddTrackAsync(Guid playlistId, Track track) => AddTracksToPlaylistAsync(playlistId, [track]);
-
-    protected async Task<bool> AddTracksToPlaylistAsync(Guid playlistId, Track[] tracks)
-    {
-        if (!CanInteract || Context.Playlists.FirstOrDefault(p => p.Id == playlistId) is not { } target)
-            return false;
-        var insertAtStart = Context.Settings.Get<LibraryPreferences>().InsertAtStart;
-        var succeeded = false;
-        await ExecuteAsync(async ct =>
-        {
-            await _host.Settings.SaveAsync(ct);
-            var playlists = _host.Get<PlaylistService>();
-            var added = playlists.AddRange(target.Id, tracks, insertAtStart);
-            try
-            {
-                await _host.Get<LibraryService>().SaveAsync(ct);
-            }
-            catch
-            {
-                foreach (var item in added) playlists.Remove(target.Id, item.Id);
-                Context.RefreshLibrary();
-                throw;
-            }
-
-            Context.RefreshLibrary();
-            Notify(NotificationLevel.Success, LanguageManager.Keys.TracksAdded, added.Count, target.Name);
-            succeeded = true;
-        });
-        return succeeded;
-    }
-
     protected Task RunOperationAsync(Func<CancellationToken, Task> action, LinguaKey? status = null,
         bool showBusy = true, TimeSpan? busyDelay = null)
     {

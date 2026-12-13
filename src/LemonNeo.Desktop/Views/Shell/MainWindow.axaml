@@ -272,31 +272,45 @@
                         </StackPanel>
                     </Button>
                 </StackPanel>
-                <Grid Grid.Row="2" RowDefinitions="Auto,*">
-                    <Grid ColumnDefinitions="*,Auto" Margin="16,0,8,4">
+                <Grid Grid.Row="2" RowDefinitions="Auto,Auto,*">
+                    <Grid ColumnDefinitions="*,Auto,Auto,Auto" Margin="8,0,0,4">
                         <TextBlock
                             Classes="caption"
                             Text="{Translate {x:Static i18n:LanguageManager+Keys.Playlists}}"
                             VerticalAlignment="Center" />
-                        <Button
-                            AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.CreatePlaylist}}"
-                            Classes="ghost icon"
-                            Click="OnCreatePlaylist"
-                            Grid.Column="1"
-                            IsEnabled="{Binding SharedContext.IsInitialized}"
-                            ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.CreatePlaylist}}">
+                        <Button Classes="ghost compact icon" Grid.Column="1" Click="OnPlaylistSearch"
+                                AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.PlaylistSearch}}"
+                                ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.PlaylistSearch}}">
+                            <Path Classes="icon small" Data="{StaticResource Icon.Search}" />
+                        </Button>
+                        <Button Classes="ghost compact icon" Grid.Column="2" Click="OnPlaylistGroup"
+                                AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.GroupLists}}"
+                                ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.GroupLists}}">
+                            <Path Classes="icon small" Data="{StaticResource Icon.Group}" />
+                        </Button>
+                        <Button Classes="ghost compact icon" Grid.Column="3" Click="OnCreatePlaylist"
+                                AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.CreatePlaylist}}"
+                                IsEnabled="{Binding SharedContext.IsInitialized}"
+                                ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.CreatePlaylist}}">
                             <Path Classes="icon small" Data="{StaticResource Icon.Add}" />
                         </Button>
                     </Grid>
-                    <ListBox
-                        Grid.Row="1"
+                    <TextBox Grid.Row="1" Classes="toolbarSearch" Name="PlaylistSearchBox" IsVisible="False"
+                             KeyDown="OnPlaylistSearchKey" Margin="4,0,4,8" Text="{Binding PlaylistQuery}"
+                             PlaceholderText="{Translate {x:Static i18n:LanguageManager+Keys.PlaylistSearch}}" />
+                    <sharedControls:PlaylistListBox
+                        Grid.Row="2" ContextRequested="OnPlaylistContext"
                         IsEnabled="{Binding SharedContext.IsInitialized}"
-                        ItemsSource="{Binding Playlists}"
+                        ItemsSource="{Binding PlaylistRows}"
                         Name="PlaylistList"
                         SelectedItem="{Binding SelectedPlaylist}">
-                        <ListBox.ItemTemplate>
-                            <DataTemplate x:DataType="shellVm:PlaylistMenuItemViewModel">
-                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                        <ListBox.DataTemplates>
+                            <DataTemplate DataType="shellVm:PlaylistGroup">
+                                <TextBlock Classes="caption" Text="{Binding Heading}" Margin="12,10,8,4"
+                                           TextWrapping="Wrap" />
+                            </DataTemplate>
+                            <DataTemplate DataType="shellVm:PlaylistMenuItemViewModel">
+                                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
                                     <sharedControls:Artwork
                                         BorderBrush="{DynamicResource Brush.Border}"
                                         BorderThickness="1"
@@ -309,17 +323,20 @@
                                     <TextBlock
                                         Grid.Column="1"
                                         Text="{Binding Name}"
+                                        ToolTip.Tip="{Binding Name}"
                                         TextTrimming="CharacterEllipsis"
                                         VerticalAlignment="Center" />
-                                    <TextBlock
-                                        Classes="caption"
-                                        Grid.Column="2"
-                                        Text="{Binding TrackCount}"
-                                        VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="2" Spacing="4" Orientation="Horizontal" ToolTip.Tip="{Binding SourceHint}">
+                                        <Path Classes="icon small accent" IsVisible="{Binding IsPinned}" Data="{StaticResource Icon.Pin}" />
+                                        <Path Classes="icon small" IsVisible="{Binding IsRemote}" Data="{StaticResource Icon.RepeatAll}" />
+                                        <Path Classes="icon small" IsVisible="{Binding IsFolder}" Data="{StaticResource Icon.Folder}" />
+                                        <Path Classes="icon small accent" IsVisible="{Binding HasError}" Data="{StaticResource Icon.Warning}" />
+                                    </StackPanel>
+                                    <TextBlock Classes="caption" Grid.Column="3" Text="{Binding TrackCount}" VerticalAlignment="Center" />
                                 </Grid>
                             </DataTemplate>
-                        </ListBox.ItemTemplate>
-                    </ListBox>
+                        </ListBox.DataTemplates>
+                    </sharedControls:PlaylistListBox>
                 </Grid>
                 <StackPanel
                     Grid.Row="3"
@@ -574,6 +591,12 @@
                             IsEnabled="{Binding Playback.CanNext}"
                             ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.Next}}">
                             <Path Classes="icon transport" Data="{StaticResource Icon.Playback.Next}" />
+                        </Button>
+                        <Button Classes="ghost icon compact favorite" Classes.active="{Binding IsFavorite}" Click="OnQuickFavorite"
+                                IsEnabled="{Binding Playback.HasCurrentTrack}"
+                                AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.QuickFavorite}}"
+                                ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.QuickFavorite}}">
+                            <Path Classes="icon" Data="{StaticResource Icon.Heart}" />
                         </Button>
                         <Button
                             AutomationProperties.Name="{Binding Playback.ModeLabel}"

@@ -4,9 +4,12 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using LemonNeo.Application.Library;
 using LemonNeo.Desktop.Controls.Shared;
+using LemonNeo.Desktop.Services;
 using LemonNeo.Desktop.ViewModels.Library;
 using LemonNeo.Desktop.ViewModels.Shared;
+using LemonNeo.Desktop.ViewModels.Shell;
 using LemonNeo.Desktop.Views.Shell;
 
 namespace LemonNeo.Desktop.Views.Library;
@@ -41,6 +44,7 @@ public partial class LibraryView : UserControl
 
     internal (Guid? ItemId, bool After) PreviewFileDrop(DragEventArgs args, Control playbackBar)
     {
+        if (DataContext is LibraryViewModel { IsSorted: true }) return default;
         var position = args.GetPosition(TrackList);
         var top = LibraryTools.TranslatePoint(new Point(0, LibraryTools.Bounds.Height), TrackList)?.Y ?? 0;
         var bottom = playbackBar.TranslatePoint(default, TrackList)?.Y ?? TrackList.Bounds.Height;
@@ -63,6 +67,51 @@ public partial class LibraryView : UserControl
                 TrackList.ScrollIntoView(row);
                 TrackList.Focus();
             }, DispatcherPriority.Loaded);
+    }
+
+    private void OnSort(object? sender, RoutedEventArgs args)
+    {
+        if (sender is not Button button || DataContext is not LibraryViewModel vm ||
+            TopLevel.GetTopLevel(this)?.DataContext is not MainViewModel shell) return;
+        var menu = new MenuFlyout();
+        var text = shell.SharedContext.Text;
+        foreach (var option in Enum.GetValues<TrackSort>())
+            menu.Items.Add(PlaylistMenu.Item(button, text["Sort" + option], vm.Sort == option ? "Done" : null, () =>
+            {
+                vm.SortBy(option);
+                return Task.CompletedTask;
+            }));
+        if (vm.IsSorted && vm.CanEditPlaylist)
+        {
+            menu.Items.Add(new Separator());
+            menu.Items.Add(PlaylistMenu.Item(button, text[LanguageManager.Keys.SaveOrder], "Save", vm.SaveOrderAsync));
+        }
+        menu.ShowAt(button);
+    }
+
+    private async void OnMoveToPlaylist(object? sender, RoutedEventArgs args)
+    {
+        if (DataContext is LibraryViewModel vm && TopLevel.GetTopLevel(this) is MainWindow window)
+            await window.MoveToPlaylistAsync(vm.ActionTracks);
+    }
+
+    private async void OnDuplicates(object? sender, RoutedEventArgs args)
+    {
+        if (DataContext is not LibraryViewModel { CanEditPlaylist: true, SelectedPlaylist: { } playlist } vm ||
+            TopLevel.GetTopLevel(this) is not MainWindow { DataContext: MainViewModel shell } owner) return;
+        var context = shell.SharedContext;
+        var initial = PlaylistDuplicates.Review(playlist, KeepTrack.Oldest);
+        if (initial.Count == 0)
+        {
+            context.Notifications.Show(context.Text[LanguageManager.Keys.NoDuplicates]);
+            return;
+        }
+        var ids = playlist.Items.Select(i => i.Id).ToArray();
+        var result = await new DuplicatesDialog(context.Text, playlist.Name, null, keep =>
+            keep == KeepTrack.Oldest ? initial : PlaylistDuplicates.Review(playlist, keep))
+            .ShowDialog<HashSet<int>?>(owner);
+        if (result is { Count: > 0 } && vm.CanEditPlaylist && ReferenceEquals(vm.SelectedPlaylist, playlist))
+            await vm.RemovePlaylistTracksAsync(playlist.Id, result.Select(i => ids[i]).ToArray());
     }
 
     private async void OnEditPlaylist(object? sender, RoutedEventArgs args)

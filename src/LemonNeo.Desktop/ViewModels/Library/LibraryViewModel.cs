@@ -21,6 +21,7 @@ public sealed class LibraryViewModel : TrackListViewModel
         : base(context, navigation, playback, route)
     {
         _playlistId = playlistId;
+        PlayEntireCommand = new AsyncRelayCommand(() => PlayRowsAsync(null, true));
         RemoveTrackCommand = new AsyncRelayCommand(RemoveSelectedTrackAsync);
         MoveTrackUpCommand = new AsyncRelayCommand(() => MoveSelectedTrackAsync(-1));
         MoveTrackDownCommand = new AsyncRelayCommand(() => MoveSelectedTrackAsync(1));
@@ -90,14 +91,23 @@ public sealed class LibraryViewModel : TrackListViewModel
         SelectedPlaylist?.ArtworkUri);
     public bool CanMatchPlaylist => CanInteract && HasSelectedPlaylist && SelectedPlaylist!.Items.Count > 0;
     public bool HasSelectedPlaylist => IsLibrary && SelectedPlaylist is not null;
-    protected override bool HasPlayableTracks => HasSelectedPlaylist ? UnfilteredTracks.Count > 0 : base.HasPlayableTracks;
+    public AsyncRelayCommand PlayEntireCommand { get; }
+    public bool HasNarrowScope => HasSelectedPlaylist && (IsSelectionMode || !string.IsNullOrWhiteSpace(Filter));
+    public string PlayLabel => IsQueue ? _text[LanguageManager.Keys.PlayAll] :
+        IsSelectionMode ? _text.Format(LanguageManager.Keys.PlayMarked, ActionTracks.Count) :
+        !string.IsNullOrWhiteSpace(Filter) ? _text.Format(LanguageManager.Keys.PlayFiltered, Tracks.Count) :
+        _text[LanguageManager.Keys.PlayAll];
+    protected override bool HasPlayableTracks => IsSelectionMode && !IsQueue ? HasActionTracks : HasTracks;
 
     public bool CanEditTrack => CanInspectTrack && SelectedTrack!.PlaylistId is not null &&
                                 SelectedTrack.PlaylistItemId is not null &&
                                 !_host.Get<PlaylistService>().IsReadOnly(SelectedTrack.PlaylistId.Value);
 
     public bool CanRemoveTracks => CanEditPlaylist && HasActionTracks;
-    public bool CanReorderTracks => CanEditPlaylist && IsSelectionMode && string.IsNullOrWhiteSpace(Filter);
+    public TrackSort Sort { get; private set; }
+    public bool IsSorted => Sort != TrackSort.Manual;
+    public string? ReorderHint => CanReorderTracks ? _text[LanguageManager.Keys.DragTracksToReorder] : null;
+    public bool CanReorderTracks => CanEditPlaylist && !IsSorted && IsSelectionMode && string.IsNullOrWhiteSpace(Filter);
     public bool CanMoveUp => CanEditTrack && SelectedTrack!.Number > 1;
     public bool CanMoveDown => CanEditTrack && SelectedTrack!.Number < SelectedPlaylist?.Items.Count;
     public override string PageTitle => SelectedPlaylist?.Name ?? base.PageTitle;
@@ -132,15 +142,17 @@ public sealed class LibraryViewModel : TrackListViewModel
             ? _host.Get<PlaybackSessionService>().Queue.Items
                 .Select((i, index) => new TrackRow(i.Track, index + 1, _text, i.Id, playbackEntry: i.PlaylistEntry))
             : SelectedPlaylist is { } playlist
-                ? playlist.Items.OrderBy(i => FractionalPlaylistOrderingService.Parse(i.SortKey)).ThenBy(i => i.Id)
+                ? TrackSorting.Order(playlist, Sort)
                     .Select((i, index) =>
                         new TrackRow(i.Track, index + 1, _text, PlaylistId: playlist.Id, PlaylistItemId: i.Id))
-                : Playlists.SelectMany(p => p.Items).Select(i => i.Track).DistinctBy(t => t.Id).OrderBy(t => t.Title)
-                    .Select((t, index) => new TrackRow(t, index + 1, _text));
+                : [];
     }
 
-    public override Task PlayAsync(TrackRow? selected = null)
+    public override Task PlayAsync(TrackRow? selected = null) => PlayRowsAsync(selected, false);
+
+    private Task PlayRowsAsync(TrackRow? selected, bool entire)
     {
+        if (selected is null && !entire) ApplyFilter();
         return Playback.ExecutePlaybackAsync(async ct =>
         {
             var session = _host.Get<PlaybackSessionService>();
@@ -151,17 +163,38 @@ public sealed class LibraryViewModel : TrackListViewModel
                 return;
             }
 
-            var rows = HasSelectedPlaylist ? UnfilteredTracks : Tracks;
+            IList<TrackRow> rows = entire ? UnfilteredTracks :
+                IsSelectionMode && selected is null ? ActionTracks.ToArray() : Tracks;
             var index = selected is null ? 0 : rows.IndexOf(selected);
             if (rows.Count == 0 || index < 0) return;
-            var tracks = rows.Select(row => new PlaybackQueueItem
-            {
-                Track = row.Track,
-                PlaylistEntry = row.PlaybackEntry
-            }).ToArray();
+            var tracks = rows.Select(row => row.ToQueueItem()).ToArray();
             await session.PlayItemsAsync(tracks, index, cancellationToken: ct);
         });
     }
+
+    internal void SortBy(TrackSort sort)
+    {
+        Sort = sort;
+        RefreshProjection();
+        OnPropertyChanged(nameof(IsSorted));
+    }
+
+    internal Task SaveOrderAsync() => ExecuteAsync(async ct =>
+    {
+        if (SelectedPlaylist is not { } playlist || IsMirrored || !IsSorted) return;
+        var service = _host.Get<PlaylistService>();
+        var previous = TrackSorting.Order(playlist, TrackSort.Manual).Select(i => i.Id).ToArray();
+        service.SaveOrder(playlist.Id, UnfilteredTracks.Select(r => r.PlaylistItemId!.Value).ToArray());
+        try { await _host.Get<LibraryService>().SaveAsync(ct); }
+        catch
+        {
+            service.SaveOrder(playlist.Id, previous);
+            throw;
+        }
+        SortBy(TrackSort.Manual);
+        Context.RefreshLibrary();
+        Notify(NotificationLevel.Success, LanguageManager.Keys.LibrarySaved);
+    });
 
     public Task ReloadLibraryAsync()
     {
@@ -169,46 +202,6 @@ public sealed class LibraryViewModel : TrackListViewModel
         {
             await _host.Get<LibraryService>().LoadAsync(ct);
             Context.RefreshLibrary();
-        });
-    }
-
-    public Task CreatePlaylistAsync(string name, string? description = null, string? folderPath = null,
-        bool synchronize = false)
-    {
-        return ExecuteAsync(async ct =>
-        {
-            ArgumentException.ThrowIfNullOrWhiteSpace(name);
-            var playlists = _host.Get<PlaylistService>();
-            Playlist playlist;
-            FolderImportResult? import = null;
-            if (folderPath is null)
-            {
-                playlist = playlists.Create(name, description);
-            }
-            else
-            {
-                var importer = _host.Get<FolderImportService>();
-                var scan = await Task.Run(() => importer.ScanAsync(folderPath, cancellationToken: ct), ct);
-                ct.ThrowIfCancellationRequested();
-                if (synchronize)
-                {
-                    playlist = _host.Get<PlaylistSyncService>().ImportFolder(scan, name, description);
-                    import = new FolderImportResult(playlist, scan.Tracks.Count, scan.SkippedFiles);
-                }
-                else
-                {
-                    import = importer.ImportScan(scan, name);
-                    playlist = playlists.Update(import.Playlist.Id, name, description);
-                }
-            }
-
-            await _host.Get<LibraryService>().SaveAsync(ct);
-            Context.RefreshLibrary();
-            if (ReferenceEquals(Navigation.Current, this))
-                await Navigation.NavigateAsync(DesktopRoutes.Library, playlist.Id);
-            if (import is null) Notify(NotificationLevel.Success, LanguageManager.Keys.PlaylistCreated, playlist.Name);
-            else Notify(import.SkippedFiles.Count > 0 ? NotificationLevel.Warning : NotificationLevel.Success,
-                LanguageManager.Keys.Imported, import.ImportedTracks, import.SkippedFiles.Count);
         });
     }
 
@@ -247,7 +240,7 @@ public sealed class LibraryViewModel : TrackListViewModel
         {
             _host.Get<PlaylistService>().Delete(id);
             await _host.Get<LibraryService>().SaveAsync(ct);
-            if (ReferenceEquals(Navigation.Current, this) && SelectedPlaylist?.Id == id)
+            if (ReferenceEquals(Navigation.Current, this) && _playlistId == id)
                 await Navigation.NavigateAsync(DesktopRoutes.Library);
             Context.RefreshLibrary();
             Notify(NotificationLevel.Success, LanguageManager.Keys.LibrarySaved);
@@ -278,7 +271,7 @@ public sealed class LibraryViewModel : TrackListViewModel
         return RemovePlaylistTracksAsync(row.PlaylistId!.Value, [row.PlaylistItemId!.Value]);
     }
 
-    private Task RemovePlaylistTracksAsync(Guid playlistId, IReadOnlyList<Guid> ids)
+    internal Task RemovePlaylistTracksAsync(Guid playlistId, IReadOnlyList<Guid> ids)
     {
         return ExecuteAsync(async ct =>
         {
@@ -385,10 +378,10 @@ public sealed class LibraryViewModel : TrackListViewModel
         base.RaiseInteractionProperties();
         foreach (var name in new[]
                  {
-                     nameof(CanEditPlaylist), nameof(CanEditTrack), nameof(CanMoveUp), nameof(CanMoveDown),
+                     nameof(PlayLabel), nameof(HasNarrowScope), nameof(CanEditPlaylist), nameof(CanEditTrack), nameof(CanMoveUp), nameof(CanMoveDown),
                      nameof(HasSelectedPlaylist), nameof(CanEditPlaylistArtwork), nameof(PlaylistArtworkUri),
                      nameof(SelectedPlaylist), nameof(EmptyTitle), nameof(EmptyDescription), nameof(CanRemoveTracks),
-                     nameof(CanReorderTracks), nameof(IsMirrored), nameof(SyncPauseLabel), nameof(SyncDescription),
+                     nameof(CanReorderTracks), nameof(ReorderHint), nameof(IsMirrored), nameof(SyncPauseLabel), nameof(SyncDescription),
                      nameof(SyncDetails), nameof(CanMatchPlaylist)
                  }) OnPropertyChanged(name);
     }

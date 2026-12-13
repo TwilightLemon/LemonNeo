@@ -4,6 +4,8 @@ using LemonNeo.Desktop.Services;
 
 namespace LemonNeo.Desktop.ViewModels.Shell;
 
+public sealed record PlaylistGroup(string? Heading, bool IsPinned = false, string? SourceId = null);
+
 public sealed class PlaylistMenuItemViewModel : ObservableObject
 {
     private string _name = "";
@@ -18,6 +20,22 @@ public sealed class PlaylistMenuItemViewModel : ObservableObject
     }
 
     public Guid Id { get; }
+    public PlaylistGroup Group { get; private set; } = new(null);
+    public bool IsPinned => Group.IsPinned;
+    public bool IsFolder { get; private set; }
+    public bool IsRemote { get; private set; }
+    public bool HasError { get; private set; }
+    public string? SourceHint { get; private set; }
+
+    internal void SetGroup(PlaylistGroup group, PlaylistMirror? mirror, string source)
+    {
+        Group = group;
+        HasError = mirror?.LastError is not null;
+        IsFolder = !HasError && mirror?.SourceKind == PlaylistSourceKind.Folder;
+        IsRemote = !HasError && mirror?.SourceKind == PlaylistSourceKind.Provider;
+        SourceHint = mirror?.LastError ?? mirror?.DirectoryPath ?? source;
+        OnPropertyChanged(string.Empty);
+    }
     public ArtworkService ArtworkLoader { get; }
 
     public Uri? ArtworkUri

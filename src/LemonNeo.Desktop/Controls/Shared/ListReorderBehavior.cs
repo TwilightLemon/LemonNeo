@@ -13,6 +13,7 @@ public sealed class ListReorderBehavior
 {
     private readonly Func<bool> _canReorder;
     private readonly ListBox _list;
+    private readonly Func<object, object, bool>? _canDrop;
     private readonly Func<object, object, bool, Task> _move;
     private readonly DispatcherTimer _scrollTimer = new() { Interval = TimeSpan.FromMilliseconds(40) };
     private bool _after;
@@ -25,11 +26,13 @@ public sealed class ListReorderBehavior
     private bool _suppressTap;
     private ListBoxItem? _target;
 
-    public ListReorderBehavior(ListBox list, Func<bool> canReorder, Func<object, object, bool, Task> move)
+    public ListReorderBehavior(ListBox list, Func<bool> canReorder, Func<object, object, bool, Task> move,
+        Func<object, object, bool>? canDrop = null)
     {
         _list = list;
         _canReorder = canReorder;
         _move = move;
+        _canDrop = canDrop;
         list.AddHandler(InputElement.PointerPressedEvent, OnPressed, RoutingStrategies.Tunnel, true);
         list.AddHandler(InputElement.PointerMovedEvent, OnMoved, RoutingStrategies.Tunnel, true);
         list.AddHandler(InputElement.PointerReleasedEvent, OnReleased, RoutingStrategies.Tunnel, true);
@@ -107,6 +110,8 @@ public sealed class ListReorderBehavior
         var nearest = double.PositiveInfinity;
         foreach (var item in _list.GetRealizedContainers().OfType<ListBoxItem>())
         {
+            if (_canDrop is not null && _sourceItem is not null &&
+                (item.DataContext is not { } candidate || !_canDrop(_sourceItem, candidate))) continue;
             if (item.TranslatePoint(default, _list) is not { } origin) continue;
             var bounds = new Rect(origin, item.Bounds.Size);
             if (_position.X < 0 || _position.X > _list.Bounds.Width) continue;

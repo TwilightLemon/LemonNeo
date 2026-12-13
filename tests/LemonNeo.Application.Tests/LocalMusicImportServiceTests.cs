@@ -72,6 +72,52 @@ public sealed class LocalMusicImportServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task SaveOrderRequiresCompleteEditableList()
+    {
+        var p = (await _import.ImportAsync([Write("a.wav"), Write("b.wav")], [], "Default")).Destination!;
+        var ids = p.Items.Select(i => i.Id).Reverse().ToArray();
+        Assert.Throws<ArgumentException>(() => _playlists.SaveOrder(p.Id, [ids[0], ids[0]]));
+        Assert.Throws<ArgumentException>(() => _playlists.SaveOrder(p.Id, [ids[0]]));
+        _playlists.SaveOrder(p.Id, ids);
+        await _library.SaveAsync();
+        await _library.LoadAsync();
+        Assert.Equal(["b", "a"], Titles(_playlists.GetRequired(p.Id)));
+        var folder = Directory.CreateDirectory(Path.Combine(_root, "Album")).FullName;
+        var synced = (await _import.ImportAsync([], [folder], "Default")).Destination!;
+        Assert.Throws<InvalidOperationException>(() => _playlists.SaveOrder(synced.Id, []));
+    }
+
+    [Fact]
+    public async Task TransferPreservesOccurrenceAndRequestedOrderAcrossReload()
+    {
+        var source = (await _import.ImportAsync([Write("a.wav"), Write("b.wav")], [], "First")).Destination!;
+        var target = _playlists.Create("Other");
+        await _import.ImportAsync([Write("c.wav")], [], "First", target.Id);
+        var ids = source.Items.Select(i => i.Id).Reverse().ToArray();
+        await _playlists.TransferAsync(source.Id, target.Id, ids, true);
+        await _library.LoadAsync();
+        Assert.Empty(_playlists.GetRequired(source.Id).Items);
+        var saved = _playlists.GetRequired(target.Id);
+        Assert.Equal(["b", "a", "c"], Titles(saved));
+        Assert.Contains(saved.Items, i => i.Id == ids[0]);
+    }
+
+    [Fact]
+    public async Task CancelReviewLeavesLooseFilesAndFoldersUnchanged()
+    {
+        var file = Write("again.wav");
+        await _import.ImportAsync([file], [], "Default");
+        var result = await _import.ImportAsync([file], [_root], "Default", review: async (_, saved, incoming) =>
+        {
+            Assert.Single(PlaylistDuplicates.Incoming(saved, incoming));
+            await Task.Yield();
+            return null;
+        });
+        Assert.Null(result.Destination);
+        Assert.Single(Assert.Single(_library.Current.Playlists).Items);
+    }
+
+    [Fact]
     public async Task MixedDropCreatesSeparateRecursiveMirrorsAndKeepsLooseTracksEditable()
     {
         var album = Directory.CreateDirectory(Path.Combine(_root, "Album")).FullName;

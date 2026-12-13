@@ -204,6 +204,9 @@
     <Style Selector="Path.icon.accent, Button.nav.active Path.icon, Button.icon.active Path.icon">
         <Setter Property="Stroke" Value="{DynamicResource Brush.AccentText}" />
     </Style>
+    <Style Selector="Button.favorite.active Path.icon">
+        <Setter Property="Fill" Value="{DynamicResource Brush.AccentText}" />
+    </Style>
     <Style Selector="Button.danger Path.icon">
         <Setter Property="Stroke" Value="{DynamicResource Brush.Danger}" />
     </Style>

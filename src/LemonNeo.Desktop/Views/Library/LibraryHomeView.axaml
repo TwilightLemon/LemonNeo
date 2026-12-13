@@ -1,0 +1,193 @@
+<UserControl
+    x:Class="LemonNeo.Desktop.Views.Library.LibraryHomeView"
+    x:DataType="vm:LibraryHomeViewModel"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:i18n="using:LemonNeo.Desktop.Services"
+    xmlns:vm="using:LemonNeo.Desktop.ViewModels.Library"
+    xmlns:shared="using:LemonNeo.Desktop.Controls.Shared"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <DataTemplate x:Key="ChartRow" x:DataType="vm:HomeChartRow">
+            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" RowSpacing="7" Margin="0,12,0,0">
+                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
+                <TextBlock Grid.Column="1" Margin="12,0,0,0" Classes="muted" Text="{Binding Count}" />
+                <ProgressBar Grid.Row="1" Grid.ColumnSpan="2" Maximum="1" Value="{Binding Fraction, Mode=OneWay}"
+                             Background="{DynamicResource Brush.AccentSoft}" Foreground="{DynamicResource Brush.Accent}"
+                             Height="5" CornerRadius="3" />
+            </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
+    <UserControl.Styles>
+        <Style Selector="TextBlock.metric">
+            <Setter Property="FontSize" Value="22" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="Border.rule">
+            <Setter Property="Background" Value="{DynamicResource Brush.TextSecondary}" />
+            <Setter Property="Opacity" Value="0.24" />
+            <Setter Property="Width" Value="1" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Path.expand">
+            <Setter Property="RenderTransform" Value="rotate(90deg)" />
+        </Style>
+        <Style Selector="Path.expand.expanded">
+            <Setter Property="RenderTransform" Value="rotate(-90deg)" />
+        </Style>
+        <Style Selector="Button.shortcut">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="8,8" />
+            <Setter Property="Margin" Value="4,0" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+    </UserControl.Styles>
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled" Margin="0,0,-12,0" Padding="0,0,12,0">
+        <StackPanel Margin="{DynamicResource Space.PlaybackInset}" IsEnabled="{Binding CanInteract}">
+            <Border Background="{DynamicResource Brush.AccentSoft}" CornerRadius="18" ClipToBounds="True">
+                <Grid ColumnDefinitions="*,Auto" MinHeight="182">
+                    <StackPanel Margin="26,20,0,22" VerticalAlignment="Center">
+                        <TextBlock Classes="muted" Text="{Binding DateLabel}" />
+                        <TextBlock FontSize="30" FontWeight="Bold" Margin="0,4,0,0" Text="{Binding Greeting}" TextWrapping="Wrap" />
+                        <StackPanel Orientation="Horizontal" Spacing="20" Margin="0,18,0,0" IsVisible="{Binding HasTracks}">
+                            <StackPanel Spacing="3">
+                                <TextBlock Classes="metric" Text="{Binding PlaylistCount}" />
+                                <TextBlock Classes="caption" Text="{Translate {x:Static i18n:LanguageManager+Keys.LibraryPlaylistTotal}}" />
+                            </StackPanel>
+                            <Border Classes="rule" />
+                            <StackPanel Spacing="3">
+                                <TextBlock Classes="metric" Text="{Binding TrackCount}" />
+                                <TextBlock Classes="caption" Text="{Translate {x:Static i18n:LanguageManager+Keys.LibraryUniqueTracks}}" />
+                            </StackPanel>
+                            <Border Classes="rule" />
+                            <StackPanel Spacing="3">
+                                <TextBlock Classes="metric" Text="{Binding Duration}" />
+                                <TextBlock Classes="caption" Text="{Translate {x:Static i18n:LanguageManager+Keys.LibraryKnownDuration}}" />
+                            </StackPanel>
+                        </StackPanel>
+                        <TextBlock Margin="0,14,0,0" TextWrapping="Wrap" IsVisible="{Binding !HasTracks}"
+                                   Text="{Translate {x:Static i18n:LanguageManager+Keys.LibraryDescription}}" />
+                    </StackPanel>
+                    <Viewbox Grid.Column="1" Width="218" VerticalAlignment="Center" IsHitTestVisible="False">
+                        <Canvas Width="218" Height="182">
+                            <Ellipse Width="269" Height="269" Canvas.Left="6" Canvas.Top="-17"
+                                     Fill="{DynamicResource Brush.Accent}" Opacity="0.32" />
+                            <Grid Width="218" Height="218" Canvas.Left="32" Canvas.Top="3">
+                                <Ellipse Fill="#1D1F25" Stroke="#393B42" StrokeThickness="3" />
+                                <Ellipse Margin="6" Stroke="#50515A" />
+                                <Ellipse Margin="11" Stroke="#34353D" StrokeThickness="6" />
+                                <Ellipse Margin="19" Stroke="#44444D" />
+                                <Ellipse Margin="24" Stroke="#2A2B32" StrokeThickness="6" />
+                                <Ellipse Margin="32" Stroke="#45464D" />
+                                <Ellipse Margin="37" Stroke="#303139" StrokeThickness="6" />
+                                <Ellipse Margin="45" Stroke="#494A51" />
+                                <Ellipse Margin="51" Stroke="#38383E" StrokeThickness="5" />
+                                <Path Fill="#20FFFFFF" Data="M 109 109 L 11 69 A 106 106 0 0 1 43 26 Z M 109 109 L 207 149 A 106 106 0 0 1 175 192 Z" />
+                                <Path Fill="#14FFFFFF" Data="M 109 109 L 46 24 A 106 106 0 0 1 61 15 Z M 109 109 L 172 194 A 106 106 0 0 1 157 203 Z" />
+                                <Ellipse Margin="62" Fill="{DynamicResource Brush.Accent}" />
+                                <Ellipse Margin="68" Stroke="{DynamicResource Brush.OnAccent}" Opacity="0.45" />
+                                <Path Data="{StaticResource Icon.Music}" Fill="{DynamicResource Brush.OnAccent}"
+                                      Width="33" Height="33" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Grid>
+                            <Path Canvas.Left="3" Canvas.Top="30" Fill="{DynamicResource Brush.AccentText}"
+                                  Data="M13 0 Q14 12 26 13 Q14 14 13 26 Q12 14 0 13 Q12 12 13 0 Z" />
+                            <Path Canvas.Left="35" Canvas.Top="18" Fill="{DynamicResource Brush.AccentText}"
+                                  Data="M6 0 Q7 5 12 6 Q7 7 6 12 Q5 7 0 6 Q5 5 6 0 Z" />
+                        </Canvas>
+                    </Viewbox>
+                </Grid>
+            </Border>
+            <UniformGrid Rows="1" Margin="-4,14,-4,0">
+                <Button Classes="shortcut primary" Command="{Binding SurpriseCommand}" IsVisible="{Binding HasTracks}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Path Classes="icon small" Data="{StaticResource Icon.Shuffle}" />
+                        <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.HomeSurprise}}" />
+                    </StackPanel>
+                </Button>
+                <Button Classes="shortcut" Classes.primary="{Binding !HasTracks}" Click="OnCreate">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Path Classes="icon small" Data="{StaticResource Icon.Add}" />
+                        <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.CreatePlaylist}}" />
+                    </StackPanel>
+                </Button>
+                <Button Classes="shortcut" Name="ImportFolderButton" Click="OnCreate">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Path Classes="icon small" Data="{StaticResource Icon.Folder}" />
+                        <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.ImportFolder}}" />
+                    </StackPanel>
+                </Button>
+                <Button Classes="shortcut" Command="{Binding NavigateCommand}" CommandParameter="Online">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Path Classes="icon small" Data="{StaticResource Icon.Download}" />
+                        <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.HomeImportOnline}}" />
+                    </StackPanel>
+                </Button>
+            </UniformGrid>
+            <Border Classes="card" Margin="0,24,0,0" Padding="22" IsVisible="{Binding !HasTracks}">
+                <StackPanel HorizontalAlignment="Center" Spacing="10">
+                    <Path Classes="icon large accent" Data="{StaticResource Icon.AddToPlaylist}" />
+                    <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.HomeDrop}}" />
+                    <Button Classes="ghost compact" Command="{Binding NavigateCommand}" CommandParameter="Search" HorizontalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Path Classes="icon small accent" Data="{StaticResource Icon.Search}" />
+                            <TextBlock Foreground="{DynamicResource Brush.AccentText}" Text="{Translate {x:Static i18n:LanguageManager+Keys.Search}}" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Border>
+            <StackPanel IsVisible="{Binding HasPlaylists}" Margin="0,20,0,0" Spacing="8">
+                <Grid ColumnDefinitions="*,Auto" MinHeight="32">
+                    <TextBlock Classes="section" Text="{Binding ListHeading}" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Classes="ghost compact" Command="{Binding ToggleAllCommand}" IsVisible="{Binding CanExpand}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock Text="{Binding ToggleLabel}" />
+                            <Path Classes="icon small expand" Classes.expanded="{Binding IsExpanded}" Data="{StaticResource Icon.Forward}" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+                <ItemsControl Margin="-5,-5" ItemsSource="{Binding Playlists}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><UniformGrid Columns="{Binding PlaylistColumns}" /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:HomePlaylist">
+                            <Border Margin="5" CornerRadius="12" Background="{DynamicResource Brush.Surface}">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <Button Classes="ghost" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                            Padding="10" Command="{Binding Open}" CommandParameter="{Binding Id}" ToolTip.Tip="{Binding Name}">
+                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                                            <shared:Artwork Width="54" Height="54" CornerRadius="7" Loader="{Binding Loader}" SourceUri="{Binding Artwork}" />
+                                            <StackPanel Grid.Column="1" Spacing="5" VerticalAlignment="Center">
+                                                <TextBlock FontWeight="SemiBold" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Classes="caption" Text="{Binding Summary}" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Button>
+                                    <Button Grid.Column="1" Classes="icon ghost compact" Margin="0,0,10,0" VerticalAlignment="Center"
+                                            Command="{Binding Play}" CommandParameter="{Binding Id}" IsVisible="{Binding CanPlay}"
+                                            ToolTip.Tip="{Binding PlayLabel}" AutomationProperties.Name="{Binding PlayLabel}">
+                                        <Path Classes="icon small" Data="{StaticResource Icon.PlayOutline}" />
+                                    </Button>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+            <UniformGrid Rows="1" Margin="-6,24,-6,12" IsVisible="{Binding HasTracks}">
+                <Border Classes="card" Margin="6,0" Padding="18" IsVisible="{Binding HasArtists}">
+                    <StackPanel Spacing="4">
+                        <TextBlock Classes="section" Text="{Translate {x:Static i18n:LanguageManager+Keys.HomeArtists}}" />
+                        <ItemsControl ItemsSource="{Binding Artists}" ItemTemplate="{StaticResource ChartRow}" />
+                    </StackPanel>
+                </Border>
+                <Border Classes="card" Margin="6,0" Padding="18">
+                    <StackPanel Spacing="4">
+                        <TextBlock Classes="section" Text="{Translate {x:Static i18n:LanguageManager+Keys.HomeSources}}" />
+                        <ItemsControl ItemsSource="{Binding Sources}" ItemTemplate="{StaticResource ChartRow}" />
+                    </StackPanel>
+                </Border>
+            </UniformGrid>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

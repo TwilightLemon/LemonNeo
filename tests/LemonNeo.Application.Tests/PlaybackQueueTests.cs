@@ -7,6 +7,31 @@ namespace LemonNeo.Application.Tests;
 
 public sealed class PlaybackQueueTests
 {
+    [Theory]
+    [InlineData(PlaybackMode.Shuffle)]
+    [InlineData(PlaybackMode.RepeatAll)]
+    [InlineData(PlaybackMode.RepeatOne)]
+    public void InsertNextKeepsCurrentAndSurvivesRestore(PlaybackMode mode)
+    {
+        var queue = new PlaybackQueue();
+        var track = new Track { Id = new("local", "1"), Title = "song" };
+        queue.Replace([track, track], 1);
+        queue.SetMode(mode);
+        var current = queue.CurrentItem!;
+        var first = new PlaybackQueueItem { Track = track };
+        var second = new PlaybackQueueItem { Track = track };
+        queue.InsertItems([first, second], true);
+        queue.InsertItems([current], false);
+        queue.Restore(queue.Snapshot());
+        Assert.Equal(current, queue.CurrentItem);
+        Assert.Equal(5, queue.Items.DistinctBy(i => i.Id).Count());
+        Assert.Equal(first, queue.GetNextCandidates()[0]);
+        Assert.Equal(first, queue.MoveNext());
+        Assert.Equal(second, queue.GetNextCandidates()[0]);
+        queue.Select(second.Id);
+        if (mode == PlaybackMode.RepeatOne) Assert.Equal(second, Assert.Single(queue.GetNextCandidates()));
+    }
+
     [Fact]
     public void SnapshotsShareArraysDuringPlaybackAndKeepOldContentsAfterEdits()
     {

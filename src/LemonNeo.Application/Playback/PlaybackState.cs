@@ -10,6 +10,7 @@ public sealed record PlaybackQueueState
     public Guid? CurrentItemId { get; init; }
     public PlaybackMode Mode { get; init; }
     public ImmutableArray<Guid> ShuffleOrder { get; init; } = [];
+    public ImmutableArray<Guid> PlayNextIds { get; init; } = [];
     public int ShuffleCursor { get; init; } = -1;
     public PlaybackRequest Request { get; init; } = new();
     public DateTimeOffset UpdatedAt { get; init; } = DateTimeOffset.UtcNow;

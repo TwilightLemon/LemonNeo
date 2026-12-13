@@ -2,7 +2,9 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LemonNeo.Application.Library;
+using LemonNeo.Abstractions.Providers;
 using LemonNeo.Core.Library;
+using LemonNeo.Core.Music;
 using LemonNeo.Desktop.Config;
 using LemonNeo.Desktop.Services;
 using LemonNeo.Desktop.ViewModels.Accounts;
@@ -19,7 +21,7 @@ using LemonNeo.Desktop.ViewModels.Tools;
 namespace LemonNeo.Desktop.ViewModels.Shell;
 
 /// <summary>The shell presents startup state and owns navigation; the controller owns startup execution.</summary>
-public sealed class MainViewModel : PageViewModel
+public sealed partial class MainViewModel : PageViewModel
 {
     private bool _isLyricsExpanded;
     private bool _isQueueOpen;
@@ -44,12 +46,16 @@ public sealed class MainViewModel : PageViewModel
         Navigation.PropertyChanged += OnNavigationChanged;
         Navigation.Initialize();
         Context.LibraryChanged += OnLibraryChanged;
+        Playback.MetadataChanged += RefreshFavorite;
+        Context.LibraryChanged += RefreshFavorite;
     }
 
     public DesktopContext SharedContext => Context;
     public PlaybackViewModel Playback { get; }
     public DesktopNavigation Navigation { get; }
-    public ObservableCollection<PlaylistMenuItemViewModel> Playlists { get; } = [];
+    private readonly TrackCollection<object> _playlistRows = [];
+    public ObservableCollection<object> PlaylistRows => _playlistRows;
+    private IEnumerable<PlaylistMenuItemViewModel> Playlists => _playlistRows.OfType<PlaylistMenuItemViewModel>();
     public VisualEffectsPreferences VisualEffects => Context.Settings.Get<VisualEffectsPreferences>();
 
     public PlaylistMenuItemViewModel? SelectedPlaylist
@@ -64,22 +70,62 @@ public sealed class MainViewModel : PageViewModel
         }
     }
 
-    public LibraryViewModel Library =>
-        Navigation.GetPage<LibraryViewModel>(DesktopRoutes.Library, _selectedPlaylist?.Id);
+    public Task CreatePlaylistAsync(string name, string? description = null, string? folderPath = null,
+        bool synchronize = false)
+    {
+        var origin = Navigation.Current;
+        return ExecuteAsync(async ct =>
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(name);
+            var playlists = _host.Get<PlaylistService>();
+            Playlist playlist;
+            FolderImportResult? import = null;
+            if (folderPath is null)
+            {
+                playlist = playlists.Create(name, description);
+            }
+            else
+            {
+                var importer = _host.Get<FolderImportService>();
+                var scan = await Task.Run(() => importer.ScanAsync(folderPath, cancellationToken: ct), ct);
+                ct.ThrowIfCancellationRequested();
+                if (synchronize)
+                {
+                    playlist = _host.Get<PlaylistSyncService>().ImportFolder(scan, name, description);
+                    import = new FolderImportResult(playlist, scan.Tracks.Count, scan.SkippedFiles);
+                }
+                else
+                {
+                    import = importer.ImportScan(scan, name);
+                    playlist = playlists.Update(import.Playlist.Id, name, description);
+                }
+            }
+
+            await _host.Get<LibraryService>().SaveAsync(ct);
+            Context.RefreshLibrary();
+            if (ReferenceEquals(Navigation.Current, origin))
+                await Navigation.NavigateAsync(DesktopRoutes.Library, playlist.Id);
+            if (import is null) Notify(NotificationLevel.Success, LanguageManager.Keys.PlaylistCreated, playlist.Name);
+            else Notify(import.SkippedFiles.Count > 0 ? NotificationLevel.Warning : NotificationLevel.Success,
+                LanguageManager.Keys.Imported, import.ImportedTracks, import.SkippedFiles.Count);
+        });
+    }
 
     internal Playlist? FileDropPlaylist => Navigation.Current is LibraryViewModel { CanEditPlaylist: true } page
         ? page.SelectedPlaylist
         : _host.Get<PlaylistService>().DefaultImportPlaylist;
 
     internal Task ImportDropAsync(IReadOnlyList<string> files, IReadOnlyList<string> folders,
-        Guid? itemId, bool after)
+        Guid? itemId, bool after,
+        Func<string, Track[], Track[], Task<Track[]?>> review)
     {
         var page = Navigation.Current;
         var playlistId = FileDropPlaylist?.Id;
         return ExecuteAsync(async ct =>
         {
             var result = await _host.Get<LocalMusicImportService>().ImportAsync(files, folders,
-                _text[LanguageManager.Keys.DefaultImportPlaylist], playlistId, itemId, after, ct);
+                _text[LanguageManager.Keys.DefaultImportPlaylist], playlistId, itemId, after, ct, review);
+            if (result.Destination is null && result.SkippedFiles == 0) return;
             Context.RefreshLibrary();
             if (result.Destination is { } destination && ReferenceEquals(page, Navigation.Current) &&
                 !Navigation.IsNavigating && !ct.IsCancellationRequested)
@@ -201,6 +247,7 @@ public sealed class MainViewModel : PageViewModel
     {
         return route switch
         {
+            DesktopRoutes.Library when playlist is null => new LibraryHomeViewModel(Context, Navigation, Playback),
             DesktopRoutes.Library or DesktopRoutes.Queue => new LibraryViewModel(Context, Navigation, Playback, route,
                 playlist),
             DesktopRoutes.Search => CreateSearchPage(),
@@ -236,40 +283,98 @@ public sealed class MainViewModel : PageViewModel
 
     private void OnLibraryChanged(object? sender, EventArgs args)
     {
-        var values = Context.Playlists;
-        for (var i = Playlists.Count - 1; i >= 0; i--)
-            if (!values.Any(p => p.Id == Playlists[i].Id))
-                Playlists.RemoveAt(i);
-        for (var i = 0; i < values.Count; i++)
+        var preferences = Preferences;
+        var mirrors = _host.Get<LibraryService>().Current.Mirrors.ToDictionary(m => m.PlaylistId);
+        var providers = _host.Get<IProviderRegistry>();
+        var pinned = preferences.PinnedPlaylists.ToHashSet();
+        var query = PlaylistQuery.Trim();
+        var entries = Context.Playlists.Select(playlist =>
         {
-            var playlist = values[i];
-            var artworkUri = PlaylistArtworkFiles.Resolve(_host.StorageLocations.LibraryDirectory, playlist.ArtworkUri);
-            var existing = Playlists.FirstOrDefault(p => p.Id == playlist.Id);
-            if (existing is null)
+            var mirror = mirrors.GetValueOrDefault(playlist.Id);
+            var source = mirror switch
             {
-                Playlists.Insert(i, new PlaylistMenuItemViewModel(playlist, artworkUri, _host.Get<ArtworkService>()));
-            }
-            else
+                null => _text[LanguageManager.Keys.LocalLists],
+                { SourceKind: PlaylistSourceKind.Folder } => _text[LanguageManager.Keys.FolderLists],
+                _ => providers.Get(mirror.ProviderId)?.Descriptor.Name ?? mirror.ProviderId
+            };
+            var folder = preferences.PlaylistFolders.GetValueOrDefault(playlist.Id);
+            var group = pinned.Contains(playlist.Id) ? new PlaylistGroup(null, IsPinned: true) :
+                preferences.Grouping switch
+                {
+                    PlaylistGrouping.Source => new PlaylistGroup(source, SourceId: mirror?.ProviderId),
+                    PlaylistGrouping.Folder => new PlaylistGroup(folder ?? _text[LanguageManager.Keys.NoFolder]),
+                    _ => new PlaylistGroup(null)
+                };
+            return (playlist, mirror, source, folder, group);
+        }).Where(e => e.playlist.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
+                      e.folder?.Contains(query, StringComparison.CurrentCultureIgnoreCase) == true)
+          .GroupBy(e => e.group)
+          .OrderByDescending(g => g.Key.IsPinned)
+          .ThenBy(g => g.Key.Heading, StringComparer.CurrentCultureIgnoreCase);
+
+        var items = Playlists.ToDictionary(p => p.Id);
+        var headings = _playlistRows.OfType<PlaylistGroup>().ToDictionary(g => g);
+        var rows = new List<object>();
+        foreach (var group in entries)
+        {
+            if (group.Key.Heading is not null)
+                rows.Add(headings.GetValueOrDefault(group.Key, group.Key));
+            foreach (var entry in group)
             {
-                existing.Update(playlist, artworkUri);
-                var index = Playlists.IndexOf(existing);
-                if (index != i) Playlists.Move(index, i);
+                var playlist = entry.playlist;
+                var artworkUri = PlaylistArtworkFiles.Resolve(_host.StorageLocations.LibraryDirectory, playlist.ArtworkUri);
+                if (items.TryGetValue(playlist.Id, out var item))
+                    item.Update(playlist, artworkUri);
+                else
+                    item = new PlaylistMenuItemViewModel(playlist, artworkUri, _host.Get<ArtworkService>());
+                item.SetGroup(group.Key, entry.mirror, entry.source);
+                rows.Add(item);
             }
         }
-
+        _playlistRows.Update(rows, replaceResults: false);
         SyncPlaylistSelection();
+    }
+
+    private string _playlistQuery = "";
+    public string PlaylistQuery
+    {
+        get => _playlistQuery;
+        set
+        {
+            if (SetProperty(ref _playlistQuery, value ?? "")) OnLibraryChanged(this, EventArgs.Empty);
+        }
+    }
+
+    internal bool CanArrange => CanInteract && string.IsNullOrWhiteSpace(PlaylistQuery);
+
+    internal static bool CanDropPlaylist(object source, object target) =>
+        source is PlaylistMenuItemViewModel from && target is PlaylistMenuItemViewModel to &&
+        from.Id != to.Id && from.Group == to.Group;
+
+    internal Task OrganizeAsync(Func<LibraryPreferences, LibraryPreferences> update) => ExecuteAsync(async ct =>
+    {
+        Context.Settings.Apply(update);
+        await _host.Settings.SaveAsync(ct);
+        OnLibraryChanged(this, EventArgs.Empty);
+    });
+
+    protected override void RefreshLocalizedProperties()
+    {
+        base.RefreshLocalizedProperties();
+        if (Context.IsInitialized) OnLibraryChanged(this, EventArgs.Empty);
     }
 
     public Task ReorderPlaylistsAsync(PlaylistMenuItemViewModel source, PlaylistMenuItemViewModel target, bool after)
     {
-        if (!CanInteract || source.Id == target.Id) return Task.CompletedTask;
+        if (!CanArrange || !CanDropPlaylist(source, target) || !Playlists.Contains(source) || !Playlists.Contains(target))
+            return Task.CompletedTask;
+        var order = Context.Playlists.Select(p => p.Id).ToArray();
+        var members = Playlists.Where(p => p.Group == source.Group).Select(p => p.Id).ToHashSet();
+        var updated = LibraryPreferences.ReorderGroup(order, members, source.Id, target.Id, after);
+        if (order.SequenceEqual(updated)) return Task.CompletedTask;
         return ExecuteAsync(async ct =>
         {
-            var ids = Context.Playlists.Select(p => p.Id).ToList();
-            if (!ids.Contains(target.Id) || !ids.Remove(source.Id)) return;
-            ids.Insert(ids.IndexOf(target.Id) + (after ? 1 : 0), source.Id);
-            Context.Settings.Apply<LibraryPreferences>(preferences =>
-                preferences with { PlaylistOrder = ids.ToArray() });
+            Context.Settings.Apply<LibraryPreferences>(preferences => preferences with { PlaylistOrder = updated });
             await _host.Settings.SaveAsync(ct);
             Context.RefreshLibrary();
             Notify(NotificationLevel.Success, LanguageManager.Keys.Saved);
@@ -309,6 +414,8 @@ public sealed class MainViewModel : PageViewModel
     {
         await Context.Synchronization.DisposeAsync();
         Context.LibraryChanged -= OnLibraryChanged;
+        Playback.MetadataChanged -= RefreshFavorite;
+        Context.LibraryChanged -= RefreshFavorite;
         Navigation.PropertyChanged -= OnNavigationChanged;
         _visualEffectsSubscription.Dispose();
         Context.DecoderControls.Dispose();

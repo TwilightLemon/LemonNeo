@@ -3,10 +3,8 @@ using System.ComponentModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
 using LemonNeo.Abstractions.Providers;
-using LemonNeo.Application.Library;
 using LemonNeo.Core.Library;
 using LemonNeo.Core.Music;
-using LemonNeo.Desktop.Config;
 using LemonNeo.Desktop.Services;
 using LemonNeo.Desktop.ViewModels.Playback;
 
@@ -15,17 +13,15 @@ namespace LemonNeo.Desktop.ViewModels.Shared;
 public abstract class TrackListViewModel : PageViewModel
 {
     protected readonly DesktopNavigation Navigation;
-    private readonly IDisposable _preferencesSubscription;
     private readonly DispatcherTimer _filterTimer;
     private readonly TrackCollection<TrackRow> _tracks = [];
     private TrackRow[] _rows = [];
     private string _filter = "";
-    private string _appliedFilter = "";
+    private string? _appliedFilter = "";
     private bool _hasPlayingTrack;
     private bool _isSelectionMode;
     private bool _needsRefresh;
     private TrackRow? _selectedTrack;
-    private Playlist? _targetPlaylist;
     private bool _updatingSelection;
 
     protected TrackListViewModel(DesktopContext context, DesktopNavigation navigation, PlaybackViewModel playback,
@@ -45,16 +41,14 @@ public abstract class TrackListViewModel : PageViewModel
         OpenCatalogItemCommand = new AsyncRelayCommand<CatalogItem>(item =>
             CanInteract && !IsSelectionMode && item is not null
                 ? Navigation.OpenCatalogItemAsync(item) : Task.CompletedTask);
-        AddToPlaylistCommand = new AsyncRelayCommand(async () => await AddSelectedTracksAsync());
+        PlayNextCommand = new AsyncRelayCommand(() => Playback.QueueAsync(ActionTracks, true));
+        AppendCommand = new AsyncRelayCommand(() => Playback.QueueAsync(ActionTracks, false));
         ToggleSelectionCommand = new RelayCommand(() => IsSelectionMode = !IsSelectionMode);
         SelectAllCommand = new RelayCommand(() => SetSelection(true));
         ClearSelectionCommand = new RelayCommand(() => SetSelection(false));
         Context.LibraryChanged += OnLibraryChanged;
         Playback.PropertyChanged += OnPlaybackPropertyChanged;
         Playback.MetadataChanged += OnPlaybackChanged;
-        _preferencesSubscription =
-            Context.Settings.Subscribe<LibraryPreferences>(_ => OnPropertyChanged(nameof(InsertAtStart)));
-        _targetPlaylist = EditablePlaylists.FirstOrDefault();
     }
 
     public PlaybackViewModel Playback { get; }
@@ -68,15 +62,6 @@ public abstract class TrackListViewModel : PageViewModel
         set
         {
             if (SetProperty(ref _selectedTrack, value)) RaiseInteractionProperties();
-        }
-    }
-
-    public Playlist? TargetPlaylist
-    {
-        get => _targetPlaylist;
-        set
-        {
-            if (SetProperty(ref _targetPlaylist, value)) RaiseInteractionProperties();
         }
     }
 
@@ -104,9 +89,6 @@ public abstract class TrackListViewModel : PageViewModel
         : SelectedTrack is { } row ? [row] : [];
 
     public bool HasActionTracks => CanInteract && ActionTracks.Count > 0;
-    public bool CanAddToPlaylist => HasActionTracks && TargetPlaylist is not null &&
-                                    !_host.Get<PlaylistService>().IsReadOnly(TargetPlaylist.Id);
-
     public bool IsSelectionMode
     {
         get => _isSelectionMode;
@@ -135,12 +117,6 @@ public abstract class TrackListViewModel : PageViewModel
         ? LanguageManager.Keys.FinishSelection
         : LanguageManager.Keys.ManageTracks];
 
-    public bool InsertAtStart
-    {
-        get => Context.Settings.Get<LibraryPreferences>().InsertAtStart;
-        set => Context.Settings.Apply<LibraryPreferences>(preferences => preferences with { InsertAtStart = value });
-    }
-
     public bool HasPlayingTrack => _hasPlayingTrack;
 
     public string TrackSummary => _text.Format(LanguageManager.Keys.TrackSummary, Tracks.Count,
@@ -151,7 +127,8 @@ public abstract class TrackListViewModel : PageViewModel
     public AsyncRelayCommand PlaySelectedCommand { get; }
     public RelayCommand InspectTrackCommand { get; }
     public AsyncRelayCommand<CatalogItem> OpenCatalogItemCommand { get; }
-    public AsyncRelayCommand AddToPlaylistCommand { get; }
+    public AsyncRelayCommand PlayNextCommand { get; }
+    public AsyncRelayCommand AppendCommand { get; }
     public RelayCommand ToggleSelectionCommand { get; }
     public RelayCommand SelectAllCommand { get; }
     public RelayCommand ClearSelectionCommand { get; }
@@ -189,6 +166,12 @@ public abstract class TrackListViewModel : PageViewModel
         SelectedTrack = saved.SelectedKey is { } key ? Tracks.FirstOrDefault(row => RowKey(row) == key) : null;
     }
 
+
+    protected void RefreshProjection()
+    {
+        _appliedFilter = null; // Sorting can move every row. Publish a single collection reset.
+        RefreshTracks();
+    }
 
     protected virtual void RefreshTracks()
     {
@@ -235,7 +218,7 @@ public abstract class TrackListViewModel : PageViewModel
         ApplyFilter();
     }
 
-    private void ApplyFilter()
+    protected void ApplyFilter()
     {
         _filterTimer.Stop();
         var selected = SelectedTrack;
@@ -299,13 +282,6 @@ public abstract class TrackListViewModel : PageViewModel
             nameof(HasPlayingTrack));
     }
 
-    public Task<bool> AddSelectedTracksAsync()
-    {
-        return CanAddToPlaylist && TargetPlaylist is { } target
-            ? AddTracksToPlaylistAsync(target.Id, ActionTracks.Select(row => row.Track).ToArray())
-            : Task.FromResult(false);
-    }
-
     private void OnLibraryChanged(object? sender, EventArgs args)
     {
         OnPropertyChanged(nameof(EditablePlaylists));
@@ -314,7 +290,6 @@ public abstract class TrackListViewModel : PageViewModel
             MarkTracksDirty();
             return;
         }
-        TargetPlaylist = EditablePlaylists.FirstOrDefault(p => p.Id == TargetPlaylist?.Id) ?? EditablePlaylists.FirstOrDefault();
         RefreshTracks();
         base.RefreshLocalizedProperties();
     }
@@ -327,7 +302,6 @@ public abstract class TrackListViewModel : PageViewModel
 
     public override Task ActivateAsync()
     {
-        TargetPlaylist = EditablePlaylists.FirstOrDefault(p => p.Id == TargetPlaylist?.Id) ?? EditablePlaylists.FirstOrDefault();
         if (_needsRefresh) RefreshTracks();
         else RefreshPlayingTracks();
         return Task.CompletedTask;
@@ -343,7 +317,7 @@ public abstract class TrackListViewModel : PageViewModel
         base.RaiseInteractionProperties();
         foreach (var name in new[]
                  {
-                     nameof(CanPlay), nameof(CanInspectTrack), nameof(CanAddToPlaylist), nameof(HasActionTracks),
+                     nameof(CanPlay), nameof(CanInspectTrack), nameof(HasActionTracks),
                      nameof(SelectionSummary), nameof(SelectionModeLabel)
                  }) OnPropertyChanged(name);
     }
@@ -360,7 +334,6 @@ public abstract class TrackListViewModel : PageViewModel
         Context.LibraryChanged -= OnLibraryChanged;
         Playback.PropertyChanged -= OnPlaybackPropertyChanged;
         Playback.MetadataChanged -= OnPlaybackChanged;
-        _preferencesSubscription.Dispose();
         _filterTimer.Stop();
         _filterTimer.Tick -= OnFilterTick;
         foreach (var row in _rows) row.PropertyChanged -= OnRowChanged;
