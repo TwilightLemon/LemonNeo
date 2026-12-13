@@ -70,9 +70,46 @@ public sealed partial class MainViewModel : PageViewModel
         }
     }
 
-    public LibraryViewModel Library =>
-        Navigation.Current is LibraryViewModel { IsLibrary: true } current ? current :
-            Navigation.GetPage<LibraryViewModel>(DesktopRoutes.Library, _selectedPlaylist?.Id);
+    public Task CreatePlaylistAsync(string name, string? description = null, string? folderPath = null,
+        bool synchronize = false)
+    {
+        var origin = Navigation.Current;
+        return ExecuteAsync(async ct =>
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(name);
+            var playlists = _host.Get<PlaylistService>();
+            Playlist playlist;
+            FolderImportResult? import = null;
+            if (folderPath is null)
+            {
+                playlist = playlists.Create(name, description);
+            }
+            else
+            {
+                var importer = _host.Get<FolderImportService>();
+                var scan = await Task.Run(() => importer.ScanAsync(folderPath, cancellationToken: ct), ct);
+                ct.ThrowIfCancellationRequested();
+                if (synchronize)
+                {
+                    playlist = _host.Get<PlaylistSyncService>().ImportFolder(scan, name, description);
+                    import = new FolderImportResult(playlist, scan.Tracks.Count, scan.SkippedFiles);
+                }
+                else
+                {
+                    import = importer.ImportScan(scan, name);
+                    playlist = playlists.Update(import.Playlist.Id, name, description);
+                }
+            }
+
+            await _host.Get<LibraryService>().SaveAsync(ct);
+            Context.RefreshLibrary();
+            if (ReferenceEquals(Navigation.Current, origin))
+                await Navigation.NavigateAsync(DesktopRoutes.Library, playlist.Id);
+            if (import is null) Notify(NotificationLevel.Success, LanguageManager.Keys.PlaylistCreated, playlist.Name);
+            else Notify(import.SkippedFiles.Count > 0 ? NotificationLevel.Warning : NotificationLevel.Success,
+                LanguageManager.Keys.Imported, import.ImportedTracks, import.SkippedFiles.Count);
+        });
+    }
 
     internal Playlist? FileDropPlaylist => Navigation.Current is LibraryViewModel { CanEditPlaylist: true } page
         ? page.SelectedPlaylist
@@ -210,6 +247,7 @@ public sealed partial class MainViewModel : PageViewModel
     {
         return route switch
         {
+            DesktopRoutes.Library when playlist is null => new LibraryHomeViewModel(Context, Navigation, Playback),
             DesktopRoutes.Library or DesktopRoutes.Queue => new LibraryViewModel(Context, Navigation, Playback, route,
                 playlist),
             DesktopRoutes.Search => CreateSearchPage(),

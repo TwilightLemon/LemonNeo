@@ -2,6 +2,7 @@ using LemonNeo.Abstractions.Providers;
 using LemonNeo.Core.Library;
 using LemonNeo.Core.Music;
 using LemonNeo.Desktop.Services;
+using LemonNeo.Desktop.ViewModels.Library;
 using LemonNeo.Desktop.ViewModels.Tools;
 using Xunit;
 
@@ -32,6 +33,33 @@ public sealed class LibraryOverviewViewModelTests
         library.Playlists.Clear();
         model.Refresh();
         Assert.Equal(["0", "0", "0", "—"], model.Statistics.Select(statistic => statistic.Value));
+    }
+
+    [Fact]
+    public void HomeChartsCountEachTrackOncePerArtistAndSource()
+    {
+        var duet = Song("1") with
+        {
+            Artists = [new() { Name = " Echo " }, new() { Name = "echo" }, new() { Name = "Luna" }]
+        };
+        var local = Song("1") with { Id = new("local", "1"), Artists = [new() { Name = "ECHO" }] };
+        var totals = LibraryStatistics.Calculate([Playlist("A", duet, Song("2")), Playlist("B", duet, local)]);
+
+        Assert.Equal([("Echo", 2), ("Luna", 1)], totals.Artists());
+        Assert.Equal([("test", 2), ("local", 1)], totals.Sources());
+        Assert.Equal("—", totals.DurationText);
+    }
+
+    [Fact]
+    public void HomeChartsHandleEmptyPlaylistsAndMissingArtistMetadata()
+    {
+        var empty = LibraryStatistics.Calculate([Playlist("Empty")]);
+        Assert.Empty(empty.Artists());
+        Assert.Empty(empty.Sources());
+
+        var single = LibraryStatistics.Calculate([Playlist("Unknown", Song("1", 10))]);
+        Assert.Empty(single.Artists());
+        Assert.Equal(("test", 1), Assert.Single(single.Sources()));
     }
 
     [Fact]

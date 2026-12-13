@@ -445,10 +445,9 @@ public partial class MainWindow : Window
 
     internal async Task ShowCreatePlaylistAsync(bool importFolder = false)
     {
-        if (DataContext is not MainViewModel { SharedContext.IsInitialized: true } shell) return;
-        var vm = shell.Library;
+        if (DataContext is not MainViewModel { CanInteract: true } shell) return;
         var result = await new PlaylistDialog(null, importFolder).ShowDialog<PlaylistEditResult?>(this);
-        if (result is not null) await vm.CreatePlaylistAsync(result.Name, result.Description, result.FolderPath,
+        if (result is not null) await shell.CreatePlaylistAsync(result.Name, result.Description, result.FolderPath,
             result.Synchronize);
     }
 

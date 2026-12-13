@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using LemonNeo.Abstractions.Providers;
 using LemonNeo.Core.Library;
 using LemonNeo.Desktop.Services;
+using LemonNeo.Desktop.ViewModels.Library;
 using LemonNeo.Desktop.ViewModels.Shared;
 
 namespace LemonNeo.Desktop.ViewModels.Tools;
@@ -30,17 +31,13 @@ public sealed class LibraryOverviewViewModel(
     public void Refresh()
     {
         var library = getLibrary();
-        var entries = library.Playlists.SelectMany(playlist => playlist.Items).ToArray();
-        var unique = entries.GroupBy(item => item.Track.Id)
-            .Select(group => group.FirstOrDefault(item => item.Track.Duration is not null) ?? group.First()).ToArray();
-        var durations = unique.Where(item => item.Track.Duration is not null).ToArray();
+        var totals = LibraryStatistics.Calculate(library.Playlists);
         LibraryStatistic[] statistics =
         [
-            new(text[LanguageManager.Keys.LibraryPlaylistTotal], library.Playlists.Count.ToString("N0", text.Culture)),
-            new(text[LanguageManager.Keys.LibraryUniqueTracks], unique.Length.ToString("N0", text.Culture)),
-            new(text[LanguageManager.Keys.LibraryTrackEntries], entries.Length.ToString("N0", text.Culture)),
-            new(text[LanguageManager.Keys.LibraryKnownDuration], durations.Length == 0 ? "—" :
-                TrackRow.FormatTime(TimeSpan.FromSeconds(durations.Sum(item => item.Track.Duration!.Value.TotalSeconds))))
+            new(text[LanguageManager.Keys.LibraryPlaylistTotal], totals.PlaylistCount.ToString("N0", text.Culture)),
+            new(text[LanguageManager.Keys.LibraryUniqueTracks], totals.Unique.Count.ToString("N0", text.Culture)),
+            new(text[LanguageManager.Keys.LibraryTrackEntries], totals.EntryCount.ToString("N0", text.Culture)),
+            new(text[LanguageManager.Keys.LibraryKnownDuration], totals.DurationText)
         ];
         if (!Statistics.SequenceEqual(statistics)) Statistics = statistics;
 

@@ -145,8 +145,7 @@ public sealed class LibraryViewModel : TrackListViewModel
                 ? TrackSorting.Order(playlist, Sort)
                     .Select((i, index) =>
                         new TrackRow(i.Track, index + 1, _text, PlaylistId: playlist.Id, PlaylistItemId: i.Id))
-                : Playlists.SelectMany(p => p.Items).Select(i => i.Track).DistinctBy(t => t.Id).OrderBy(t => t.Title)
-                    .Select((t, index) => new TrackRow(t, index + 1, _text));
+                : [];
     }
 
     public override Task PlayAsync(TrackRow? selected = null) => PlayRowsAsync(selected, false);
@@ -206,46 +205,6 @@ public sealed class LibraryViewModel : TrackListViewModel
         });
     }
 
-    public Task CreatePlaylistAsync(string name, string? description = null, string? folderPath = null,
-        bool synchronize = false)
-    {
-        return ExecuteAsync(async ct =>
-        {
-            ArgumentException.ThrowIfNullOrWhiteSpace(name);
-            var playlists = _host.Get<PlaylistService>();
-            Playlist playlist;
-            FolderImportResult? import = null;
-            if (folderPath is null)
-            {
-                playlist = playlists.Create(name, description);
-            }
-            else
-            {
-                var importer = _host.Get<FolderImportService>();
-                var scan = await Task.Run(() => importer.ScanAsync(folderPath, cancellationToken: ct), ct);
-                ct.ThrowIfCancellationRequested();
-                if (synchronize)
-                {
-                    playlist = _host.Get<PlaylistSyncService>().ImportFolder(scan, name, description);
-                    import = new FolderImportResult(playlist, scan.Tracks.Count, scan.SkippedFiles);
-                }
-                else
-                {
-                    import = importer.ImportScan(scan, name);
-                    playlist = playlists.Update(import.Playlist.Id, name, description);
-                }
-            }
-
-            await _host.Get<LibraryService>().SaveAsync(ct);
-            Context.RefreshLibrary();
-            if (ReferenceEquals(Navigation.Current, this))
-                await Navigation.NavigateAsync(DesktopRoutes.Library, playlist.Id);
-            if (import is null) Notify(NotificationLevel.Success, LanguageManager.Keys.PlaylistCreated, playlist.Name);
-            else Notify(import.SkippedFiles.Count > 0 ? NotificationLevel.Warning : NotificationLevel.Success,
-                LanguageManager.Keys.Imported, import.ImportedTracks, import.SkippedFiles.Count);
-        });
-    }
-
     public Task UpdatePlaylistAsync(Playlist playlist, string name, string? description,
         bool artworkChanged, Uri? artworkFile)
     {
@@ -281,7 +240,7 @@ public sealed class LibraryViewModel : TrackListViewModel
         {
             _host.Get<PlaylistService>().Delete(id);
             await _host.Get<LibraryService>().SaveAsync(ct);
-            if (ReferenceEquals(Navigation.Current, this) && SelectedPlaylist?.Id == id)
+            if (ReferenceEquals(Navigation.Current, this) && _playlistId == id)
                 await Navigation.NavigateAsync(DesktopRoutes.Library);
             Context.RefreshLibrary();
             Notify(NotificationLevel.Success, LanguageManager.Keys.LibrarySaved);
