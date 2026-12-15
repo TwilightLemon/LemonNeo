@@ -7,6 +7,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using LemonNeo.Desktop.Config;
 using LemonNeo.Desktop.Platform;
 using LemonNeo.Desktop.ViewModels.Lyrics;
 
@@ -14,7 +15,6 @@ namespace LemonNeo.Desktop.Views.Lyrics;
 
 public partial class DesktopLyricsWindow : Window
 {
-    private const double MinimumToolbarLength = 480;
     private const double MinimumLyricFontSize = 16;
     private const double ReferenceWindowLength = 760;
     private readonly Cursor _diagonalResize = new(StandardCursorType.TopLeftCorner);
@@ -28,12 +28,17 @@ public partial class DesktopLyricsWindow : Window
     private WindowEdge? _resizingEdge;
     private LyricsViewModel? _viewModel;
     private bool _isVertical;
+    private double _toolbarSize;
+
+    // Five center buttons, room for two actions at each end, the readout and spacing.
+    private double MinimumToolbarLength => 9 * _toolbarSize + 180;
 
     internal event EventHandler? Locked;
 
     public DesktopLyricsWindow()
     {
         InitializeComponent();
+        ApplyToolbarSize(DesktopLyricsPreferences.DefaultToolbarSize);
         DesktopLyricsPlatform.Configure(this);
         AddHandler(PointerPressedEvent, OnResizePressed, RoutingStrategies.Tunnel);
         AddHandler(PointerMovedEvent, OnResizeMoved, RoutingStrategies.Tunnel);
@@ -78,6 +83,7 @@ public partial class DesktopLyricsWindow : Window
         _viewModel = DataContext as LyricsViewModel;
         if (DataContext is not LyricsViewModel vm) return;
         _viewModel!.PropertyChanged += OnLyricsPreferenceChanged;
+        ApplyToolbarSize(vm.DesktopToolbarSize);
         ApplyDisplayMode(vm.IsVerticalDesktopLyrics, false);
         Width = vm.DesktopLyricWindowWidth;
         Height = vm.DesktopLyricWindowHeight;
@@ -85,9 +91,23 @@ public partial class DesktopLyricsWindow : Window
 
     private void OnLyricsPreferenceChanged(object? sender, PropertyChangedEventArgs args)
     {
-        if (args.PropertyName == nameof(LyricsViewModel.IsVerticalDesktopLyrics) && _viewModel is { } vm &&
-            _isVertical != vm.IsVerticalDesktopLyrics)
+        if (_viewModel is not { } vm) return;
+        if (args.PropertyName == nameof(LyricsViewModel.DesktopToolbarSize))
+            ApplyToolbarSize(vm.DesktopToolbarSize);
+        if (args.PropertyName == nameof(LyricsViewModel.IsVerticalDesktopLyrics) && _isVertical != vm.IsVerticalDesktopLyrics)
             ApplyDisplayMode(vm.IsVerticalDesktopLyrics, true);
+    }
+
+    internal void ApplyToolbarSize(double size)
+    {
+        if (_toolbarSize == size) return;
+        _toolbarSize = size;
+        Toolbar.Resources["Toolbar.ButtonSize"] = size;
+        Toolbar.Resources["Toolbar.IconSize"] = Math.Round(size * .62);
+        Toolbar.Resources["Toolbar.TransportSize"] = Math.Round(size * .75);
+        ToolbarTiming.Resources["Font.Caption"] = Math.Max(11, Math.Round(size * .4));
+        if (_isVertical) MinHeight = MinimumToolbarLength;
+        else MinWidth = MinimumToolbarLength;
     }
 
     internal void ApplyDisplayMode(bool vertical, bool swapSize)
@@ -97,8 +117,8 @@ public partial class DesktopLyricsWindow : Window
         _isVertical = vertical;
         MinWidth = vertical ? 110 : MinimumToolbarLength;
         MinHeight = vertical ? MinimumToolbarLength : 110;
-        DesktopLayout.ColumnDefinitions = new ColumnDefinitions(vertical ? "40,*" : "*");
-        DesktopLayout.RowDefinitions = new RowDefinitions(vertical ? "*" : "40,*");
+        DesktopLayout.ColumnDefinitions = new ColumnDefinitions(vertical ? "Auto,*" : "*");
+        DesktopLayout.RowDefinitions = new RowDefinitions(vertical ? "*" : "Auto,*");
         Grid.SetColumn(LyricsScaleBox, vertical ? 1 : 0);
         Grid.SetRow(LyricsScaleBox, vertical ? 0 : 1);
         // Clear the old length constraints before measuring the new orientation.

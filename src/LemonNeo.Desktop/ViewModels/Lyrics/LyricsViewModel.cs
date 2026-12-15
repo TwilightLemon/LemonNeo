@@ -112,6 +112,16 @@ public sealed class LyricsViewModel : PageViewModel
     public int? DesktopLyricWindowX => _desktopPreferences.WindowX;
     public int? DesktopLyricWindowY => _desktopPreferences.WindowY;
 
+    public double DesktopToolbarSize
+    {
+        get => _desktopPreferences.ToolbarSize;
+        set
+        {
+            var size = DesktopLyricsPreferences.NormalizeToolbarSize(value);
+            if (size != DesktopToolbarSize) ApplyDesktopPreferences(p => p with { ToolbarSize = size });
+        }
+    }
+
     public double DesktopLyricFontSize
     {
         get => _desktopPreferences.FontSize;
@@ -258,7 +268,8 @@ public sealed class LyricsViewModel : PageViewModel
         foreach (var name in new[]
                  {
                      nameof(DesktopLyricLineCount), nameof(IsSingleDesktopLine), nameof(IsTwoDesktopLines),
-                     nameof(DesktopLyricFontSize), nameof(DesktopShowRomanization), nameof(DesktopShowTranslation),
+                     nameof(DesktopLyricFontSize), nameof(DesktopToolbarSize),
+                     nameof(DesktopShowRomanization), nameof(DesktopShowTranslation),
                      nameof(DesktopLyricWindowWidth), nameof(DesktopLyricWindowHeight),
                      nameof(DesktopLyricWindowX), nameof(DesktopLyricWindowY), nameof(DesktopLyricFontFamilies),
                      nameof(IsVerticalDesktopLyrics), nameof(IsHorizontalDesktopLyrics)

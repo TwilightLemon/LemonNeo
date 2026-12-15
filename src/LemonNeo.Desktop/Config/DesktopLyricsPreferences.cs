@@ -17,4 +17,14 @@ public sealed record DesktopLyricsPreferences(
     int? WindowX = null,
     int? WindowY = null,
     LyricDisplayMode DisplayMode = LyricDisplayMode.Horizontal,
-    string LyricFontFamilies = "");
+    string LyricFontFamilies = "",
+    double ToolbarSize = DesktopLyricsPreferences.DefaultToolbarSize)
+{
+    public const double DefaultToolbarSize = 20;
+    public const double MinimumToolbarSize = 16;
+    public const double MaximumToolbarSize = 40;
+
+    internal static double NormalizeToolbarSize(double size) => double.IsFinite(size)
+        ? Math.Clamp(Math.Round(size), MinimumToolbarSize, MaximumToolbarSize)
+        : DefaultToolbarSize;
+}

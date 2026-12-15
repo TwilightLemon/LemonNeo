@@ -5,7 +5,6 @@
     CanResize="True"
     Height="300"
     MinHeight="110"
-    MinWidth="480"
     ShowActivated="False"
     ShowInTaskbar="False"
     SizeToContent="Manual"
@@ -19,6 +18,7 @@
     x:Class="LemonNeo.Desktop.Views.Lyrics.DesktopLyricsWindow"
     x:DataType="lyricsVm:LyricsViewModel"
     xmlns="https://github.com/avaloniaui"
+    xmlns:config="using:LemonNeo.Desktop.Config"
     xmlns:i18n="using:LemonNeo.Desktop.Services"
     xmlns:lyricsControls="using:LemonNeo.Desktop.Controls.Lyrics"
     xmlns:lyricsViews="using:LemonNeo.Desktop.Views.Lyrics"
@@ -40,18 +40,24 @@
             <Setter Property="Opacity" Value="1" />
             <Setter Property="IsHitTestVisible" Value="True" />
         </Style>
-        <Style Selector="Button.desktopControl">
+        <Style Selector="Button.desktopControl, Button.lyricTiming">
             <Setter Property="Foreground" Value="White" />
-            <Setter Property="Width" Value="34" />
-            <Setter Property="Height" Value="34" />
-            <Setter Property="MinHeight" Value="34" />
-            <Setter Property="Padding" Value="7" />
-        </Style>
-        <Style Selector="Button.desktopControl Path.icon:not(.transport)">
-            <Setter Property="Stroke" Value="White" />
-        </Style>
-        <Style Selector="Button.desktopControl.transport">
+            <Setter Property="Height" Value="{DynamicResource Toolbar.ButtonSize}" />
+            <Setter Property="MinHeight" Value="0" />
             <Setter Property="Padding" Value="0" />
+        </Style>
+        <Style Selector="Button.desktopControl, Button.lyricTiming.icon">
+            <Setter Property="Width" Value="{DynamicResource Toolbar.ButtonSize}" />
+            <Setter Property="MinWidth" Value="0" />
+        </Style>
+        <Style Selector="Button.desktopControl Path.icon:not(.transport), Button.lyricTiming Path.icon">
+            <Setter Property="Stroke" Value="White" />
+            <Setter Property="MaxWidth" Value="{DynamicResource Toolbar.IconSize}" />
+            <Setter Property="MaxHeight" Value="{DynamicResource Toolbar.IconSize}" />
+        </Style>
+        <Style Selector="Button.desktopControl Path.icon.transport">
+            <Setter Property="MaxWidth" Value="{DynamicResource Toolbar.TransportSize}" />
+            <Setter Property="MaxHeight" Value="{DynamicResource Toolbar.TransportSize}" />
         </Style>
     </Window.Styles>
     <!--  A nearly transparent input surface receives hover/drag on both native backends.  -->
@@ -61,8 +67,8 @@
         Name="HoverCard"
         Padding="16,6,16,14"
         PointerPressed="OnDragWindow">
-        <Grid Name="DesktopLayout" RowDefinitions="40,*">
-            <Border Name="Toolbar" VerticalAlignment="Center">
+        <Grid Name="DesktopLayout" RowDefinitions="Auto,*">
+            <Border Name="Toolbar" Padding="3" VerticalAlignment="Center">
                 <Grid Name="ToolbarLayout" ColumnDefinitions="*,Auto,Auto,*">
                     <Button
                         AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.LockDesktopLyrics}}"
@@ -147,6 +153,20 @@
                                         Spacing="16"
                                         Width="240">
                                         <TextBlock Classes="section" Text="{Translate {x:Static i18n:LanguageManager+Keys.DesktopLyrics}}" />
+                                        <StackPanel Spacing="8">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.DesktopToolbarSize}}" />
+                                                <TextBlock Classes="muted" Grid.Column="1" Text="{Binding DesktopToolbarSize, StringFormat={}{0:0}}" />
+                                            </Grid>
+                                            <Slider
+                                                AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.DesktopToolbarSize}}"
+                                                IsSnapToTickEnabled="True"
+                                                Maximum="{x:Static config:DesktopLyricsPreferences.MaximumToolbarSize}"
+                                                Minimum="{x:Static config:DesktopLyricsPreferences.MinimumToolbarSize}"
+                                                Name="DesktopToolbarSizeSlider"
+                                                TickFrequency="1"
+                                                Value="{Binding DesktopToolbarSize, Mode=TwoWay}" />
+                                        </StackPanel>
                                         <StackPanel Spacing="8">
                                             <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.LyricsDisplayMode}}" />
                                             <Grid ColumnDefinitions="*,*">

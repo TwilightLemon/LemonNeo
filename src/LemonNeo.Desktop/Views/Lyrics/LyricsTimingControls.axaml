@@ -6,10 +6,10 @@
     xmlns:i18n="using:LemonNeo.Desktop.Services"
     xmlns:lyricsVm="using:LemonNeo.Desktop.ViewModels.Lyrics"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <Grid ColumnDefinitions="34,56,34" HorizontalAlignment="Center">
+    <Grid ColumnDefinitions="Auto,Auto,Auto" ColumnSpacing="2" HorizontalAlignment="Center">
         <Button
             AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.AdvanceLyrics}}"
-            Classes="ghost icon compact"
+            Classes="ghost icon compact lyricTiming"
             Command="{Binding AdvanceCommand}"
             Name="AdvanceLyricsButton"
             ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.AdvanceLyrics}}">
@@ -18,10 +18,11 @@
         <Button
             AutomationProperties.HelpText="{Binding OffsetLabel}"
             AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.ResetLyricsTiming}}"
-            Classes="ghost compact"
+            Classes="ghost compact lyricTiming"
             Command="{Binding ResetCommand}"
             Grid.Column="1"
             HorizontalAlignment="Stretch"
+            MinWidth="56"
             Name="ResetLyricsTimingButton"
             Padding="0"
             ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.ResetLyricsTiming}}">
@@ -33,7 +34,7 @@
         </Button>
         <Button
             AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.DelayLyrics}}"
-            Classes="ghost icon compact"
+            Classes="ghost icon compact lyricTiming"
             Command="{Binding DelayCommand}"
             Grid.Column="2"
             Name="DelayLyricsButton"

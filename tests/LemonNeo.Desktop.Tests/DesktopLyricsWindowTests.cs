@@ -4,6 +4,7 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using LemonNeo.Desktop.Config;
 using LemonNeo.Desktop.Controls.Lyrics;
 using LemonNeo.Desktop.ViewModels.Lyrics;
 using LemonNeo.Desktop.Views.Lyrics;
@@ -14,6 +15,41 @@ namespace LemonNeo.Desktop.Tests;
 [Collection("Avalonia")]
 public sealed class DesktopLyricsWindowTests
 {
+    [Fact]
+    public void MissingToolbarSizeDefaultsToTwentyAndSavedValuesAreBounded()
+    {
+        var legacy = System.Text.Json.JsonSerializer.Deserialize<DesktopLyricsPreferences>("{}")!;
+        Assert.Equal(20, legacy.ToolbarSize);
+        Assert.Equal(20, DesktopLyricsPreferences.NormalizeToolbarSize(double.NaN));
+        Assert.Equal(16, DesktopLyricsPreferences.NormalizeToolbarSize(2));
+        Assert.Equal(40, DesktopLyricsPreferences.NormalizeToolbarSize(75));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ToolbarResizesInPlaceWithoutChangingTheLyricFontSetting(bool vertical) =>
+        WithWindow(vertical, (window, lyrics) =>
+        {
+            var toolbar = window.FindControl<Border>("Toolbar")!;
+            var buttons = toolbar.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("icon")).ToList();
+            Assert.Equal(8, buttons.Count);
+            var initialFont = lyrics.FontSize;
+            foreach (var size in new[] { 20, 16, 40, 24 })
+            {
+                if (size != 20) window.ApplyToolbarSize(size);
+                window.Width = window.MinWidth;
+                window.Height = window.MinHeight;
+                Layout(window);
+                Assert.All(buttons, button => Assert.Equal(new Size(size, size), button.Bounds.Size));
+                Assert.Equal(size + 6, vertical ? toolbar.Bounds.Width : toolbar.Bounds.Height);
+                Assert.Equal(initialFont, lyrics.FontSize);
+                var timing = window.FindControl<LayoutTransformControl>("ToolbarTiming")!;
+                var actions = window.FindControl<StackPanel>("ToolbarActions")!;
+                Assert.True(vertical ? timing.Bounds.Bottom <= actions.Bounds.Top : timing.Bounds.Right <= actions.Bounds.Left);
+            }
+        });
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -91,11 +127,13 @@ public sealed class DesktopLyricsWindowTests
             Assert.InRange(EffectiveSize(), 15.9, small + 0.1);
             var viewports = lyrics.GetVisualDescendants().OfType<LyricLineViewport>().Where(v => v.IsEffectivelyVisible).ToList();
             Assert.Equal(6, viewports.Count);
+            var toolbar = window.FindControl<Border>("Toolbar")!;
+            var toolbarEnd = toolbar.TranslatePoint(new Point(toolbar.Bounds.Width, toolbar.Bounds.Height), window)!.Value;
             foreach (var viewport in viewports)
             {
                 var start = viewport.TranslatePoint(default, window)!.Value;
                 var end = viewport.TranslatePoint(new Point(viewport.Bounds.Width, viewport.Bounds.Height), window)!.Value;
-                Assert.True(start.X >= (vertical ? 62 : 22) - 1 && start.Y >= (vertical ? 12 : 52) - 1);
+                Assert.True(start.X >= (vertical ? toolbarEnd.X : 22) - 1 && start.Y >= (vertical ? 12 : toolbarEnd.Y) - 1);
                 Assert.True(end.X <= window.Bounds.Width - 21 && end.Y <= window.Bounds.Height - 19);
             }
         });

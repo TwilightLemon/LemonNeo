@@ -60,6 +60,7 @@ public static class DesktopPreferences
         settings.Register(nameof(DesktopLyricsPreferences), new DesktopLyricsPreferences(), value => value with
         {
             LineCount = Math.Clamp(value.LineCount, 1, 2),
+            ToolbarSize = DesktopLyricsPreferences.NormalizeToolbarSize(value.ToolbarSize),
             FontSize = double.IsFinite(value.FontSize) ? Math.Clamp(value.FontSize, 16, 100) : 28,
             WindowWidth = double.IsFinite(value.WindowWidth) ? Math.Clamp(value.WindowWidth, 110, 3000) : 760,
             WindowHeight = double.IsFinite(value.WindowHeight) ? Math.Clamp(value.WindowHeight, 110, 3000) : 300,

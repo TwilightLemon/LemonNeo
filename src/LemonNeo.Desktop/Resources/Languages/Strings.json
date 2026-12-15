@@ -213,6 +213,7 @@
   "NoTrackDescription": "Choose something from your library and press play.",
   "NoLyrics": "No lyrics available",
   "LyricsDisplaySettings": "Lyrics display",
+  "DesktopToolbarSize": "Toolbar size",
   "LyricsTiming": "Lyric timing",
   "AdvanceLyrics": "Show lyrics 0.5 s earlier",
   "DelayLyrics": "Show lyrics 0.5 s later",
