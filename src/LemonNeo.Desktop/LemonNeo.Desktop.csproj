@@ -3,7 +3,7 @@
         <OutputType>WinExe</OutputType>
         <ApplicationIcon>Resources/Icons/App.ico</ApplicationIcon>
         <ApplicationManifest>Properties/app.manifest</ApplicationManifest>
-        <Version>0.1.4</Version>
+        <Version>0.1.5</Version>
         <IsLemonNeoHost>true</IsLemonNeoHost>
         <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
         <AvaloniaVersion>12.2.0</AvaloniaVersion>

@@ -12,7 +12,7 @@ public sealed partial class OnlineViewModel : PageViewModel
 {
     private readonly Dictionary<string, string> _playlistSelections = [];
     private bool _activated;
-    [ObservableProperty] private bool _synchronizeImportedPlaylist;
+    [ObservableProperty] private bool _synchronizeImportedPlaylist = true;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(RemoteEmptyTitle))]
