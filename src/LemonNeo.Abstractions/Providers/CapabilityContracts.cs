@@ -104,18 +104,19 @@ public interface IPlaylistExportProvider
 
 public interface IPlaybackProvider
 {
-    /// <summary>External ID schemes whose values this provider accepts as RemoteId.</summary>
-    IReadOnlyCollection<MusicIdScheme> AcceptedIdSchemes { get; }
+    /// <summary>The ID used for source selection and audio caching.</summary>
+    MusicIdScheme PrimaryIdScheme { get; }
 
-    /// <summary>
-    ///     Resolves only the requested quality using an ID scoped to this provider.
-    ///     Automatic means the highest supported quality. Return null when unavailable;
-    ///     do not retry at lower qualities. If the remote service silently downgrades,
-    ///     return its actual quality in PlaybackSource.Quality for host arbitration.
-    /// </summary>
+    /// <summary>Other IDs understood within the same recording. Never trigger playback on their own.</summary>
+    IReadOnlyCollection<MusicIdScheme> AdditionalIdSchemes => [];
+
+    IReadOnlyCollection<MusicIdScheme> AcceptedIdSchemes => [PrimaryIdScheme, .. AdditionalIdSchemes];
+
+    /// <summary>Resolve one recording at one quality. Report the actual quality on downgrade.
+    /// The host owns fallback, source selection and caching.</summary>
     Task<PlaybackSource?> ResolvePlaybackAsync(
-        MusicItemId trackId,
-        PlaybackRequest request,
+        ExternalMusicIdentity identity,
+        AudioQuality quality,
         CancellationToken cancellationToken = default);
 }
 

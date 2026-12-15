@@ -4,6 +4,7 @@
         <Project Path="tests/LemonNeo.Desktop.Tests/LemonNeo.Desktop.Tests.csproj" />
         <Project Path="tests/LemonNeo.Audio.Tests/LemonNeo.Audio.Tests.csproj" />
         <Project Path="tests/LemonNeo.Plugin.QqMusic.Tests/LemonNeo.Plugin.QqMusic.Tests.csproj" />
+        <Project Path="tests/LemonNeo.Plugin.Kugou.Tests/LemonNeo.Plugin.Kugou.Tests.csproj" />
     </Folder>
     <Folder Name="/external/">
         <Project Path="external/Lyricify-Lyrics-Helper/Lyricify.Lyrics.Helper/Lyricify.Lyrics.Helper.csproj" />
@@ -27,5 +28,6 @@
         <Project Path="plugins/LemonNeo.Plugin.MockMusic/LemonNeo.Plugin.MockMusic.csproj" />
         <Project Path="plugins/LemonNeo.Plugin.Netease/LemonNeo.Plugin.Netease.csproj" />
         <Project Path="plugins/LemonNeo.Plugin.QqMusic/LemonNeo.Plugin.QqMusic.csproj" />
+        <Project Path="plugins/LemonNeo.Plugin.Kugou/LemonNeo.Plugin.Kugou.csproj" />
     </Folder>
 </Solution>

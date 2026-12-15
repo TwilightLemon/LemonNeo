@@ -11,6 +11,57 @@ namespace LemonNeo.Application.Tests;
 
 public sealed class PlaybackSourceDiscoveryServiceTests
 {
+    [Theory]
+    [InlineData("hash-a", "hash-b")]
+    [InlineData("shared", "shared")]
+    public async Task QualityPreferenceCanLeaveLowCacheAndTryEachRecording(string first, string second)
+    {
+        var directory = Directory.CreateTempSubdirectory("LemonNeo-quality-");
+        try
+        {
+            var source = new SourceProvider { PrimaryIdScheme = new("kugou", "audio-hash") };
+            var registry = new ProviderRegistry([source]);
+            var cache = new PlaybackAudioCache(() => directory.FullName, NullLogger<PlaybackAudioCache>.Instance);
+            var discovery = new PlaybackSourceDiscoveryService(registry,
+                new MetadataService(registry, new TrackLookupService(registry)), cache);
+            var cachedId = new ExternalMusicId("netease", "1", "song-id");
+            using var writer = cache.Start(cachedId, new HttpPlaybackSource
+                { Uri = new("https://example.invalid/low.mp3"), Quality = AudioQuality.Low });
+            Assert.NotNull(writer);
+            writer.SetExpectedLength(3);
+            writer.Write(new byte[] { 1, 2, 3 });
+            writer.Complete();
+            writer.SetAudioInfo(null);
+
+            var track = new Track
+            {
+                Id = new("library", "song"), Title = "Song",
+                ExternalIdentities =
+                [
+                    new([cachedId]), new([new("netease", "2", "song-id")]),
+                    new([new("qqmusic", "3", "song-id"), new("qqmusic", "a", "song-mid")]),
+                    new([new("qqmusic", "4", "song-id"), new("qqmusic", "b", "song-mid")]),
+                    new([new("kugou", first, "audio-hash"), new("kugou", "5", "song-id")]),
+                    new([new("kugou", second, "audio-hash"), new("kugou", "6", "song-id")])
+                ]
+            };
+            var initial = await discovery.FindAsync(track, new() { PreferCachedResources = true });
+            Assert.True(Assert.Single(initial.Candidates).IsCached);
+            Assert.Empty(source.Attempts);
+            var result = await discovery.FindAsync(track, new(AudioQuality.HiRes));
+            var selected = Assert.Single(result.Candidates);
+            Assert.Equal(AudioQuality.HiRes, selected.Source.Quality);
+            Assert.Equal(track.ExternalIdentities[5], selected.Identity);
+            Assert.Equal(track.ExternalIdentities.Skip(4), source.Attempts);
+            source.Attempts.Clear();
+            var preview = await discovery.FindAsync(track, new(AudioQuality.HiRes, source.Id, selected.SourceId)
+                { RequiredIdentity = selected.Identity });
+            Assert.Equal(selected.Identity, Assert.Single(preview.Candidates).Identity);
+            Assert.Equal(selected.Identity, Assert.Single(source.Attempts));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     [Fact]
     public async Task OnlinePreloadWaitsForNetworkPermissionAndCanBeCancelledBeforeLookup()
     {
@@ -43,17 +94,19 @@ public sealed class PlaybackSourceDiscoveryServiceTests
     {
         public string Id => "stream";
         public ProviderDescriptor Descriptor => new("Test", "Test playback source");
-        public IReadOnlyCollection<MusicIdScheme> AcceptedIdSchemes => [];
-        public int Calls { get; private set; }
+        public MusicIdScheme PrimaryIdScheme { get; init; } = new("stream", "track-id");
+        public List<ExternalMusicIdentity> Attempts { get; } = [];
+        public int Calls => Attempts.Count;
 
-        public Task<PlaybackSource?> ResolvePlaybackAsync(MusicItemId trackId, PlaybackRequest request,
+        public Task<PlaybackSource?> ResolvePlaybackAsync(ExternalMusicIdentity identity, AudioQuality quality,
             CancellationToken cancellationToken = default)
         {
-            Calls++;
+            Attempts.Add(identity);
+            if (identity.GetValue("song-id") == "5") return Task.FromResult<PlaybackSource?>(null);
             return Task.FromResult<PlaybackSource?>(new HttpPlaybackSource
             {
                 Uri = new Uri("https://example.invalid/song.flac"),
-                Quality = AudioQuality.HiRes
+                Quality = quality
             });
         }
     }

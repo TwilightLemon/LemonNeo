@@ -9,8 +9,8 @@ internal static partial class TrackMatchScorer
     public static (double Confidence, string Level) Compare(Track original, Track candidate)
     {
         // A partial identity collision (e.g. matching MID but a different numeric ID) is unsafe.
-        var conflict = HasConflictingSongId(original, candidate);
-        if (!conflict && (original.Id == candidate.Id || SharesSongId(original, candidate))) return (1, "Same ID");
+        var (shared, conflict) = CompareIdentities(original, candidate);
+        if (!conflict && (original.Id == candidate.Id || shared)) return (1, "Same ID");
 
         // The original determines which evidence is available. Dropping a missing candidate
         // field from the denominator would let a sparse result tie a confirmed release.
@@ -132,22 +132,31 @@ internal static partial class TrackMatchScorer
         return 1d - (double)row[^1] / length;
     }
 
-    private static bool SharesSongId(Track original, Track candidate) =>
-        original.ExternalIds.Any(id => IsSongId(id) && candidate.ExternalIds.Any(other =>
-            SameScheme(id, other) && string.Equals(id.Value, other.Value, StringComparison.Ordinal)));
-
-    private static bool HasConflictingSongId(Track original, Track candidate) =>
-        original.ExternalIds.Any(id => IsSongId(id) && candidate.ExternalIds.Any(other =>
-            SameScheme(id, other) && !string.IsNullOrWhiteSpace(other.Value) &&
-            !string.Equals(id.Value, other.Value, StringComparison.Ordinal)));
+    private static (bool Shared, bool Conflict) CompareIdentities(Track original, Track candidate)
+    {
+        var shared = false;
+        foreach (var ns in candidate.ExternalIdentities.GroupBy(g => g.Namespace, StringComparer.OrdinalIgnoreCase))
+        {
+            var comparable = false;
+            var matched = false;
+            foreach (var left in original.ExternalIdentities.Where(g => ns.Key.Equals(g.Namespace,
+                         StringComparison.OrdinalIgnoreCase)))
+            foreach (var right in ns)
+            {
+                var common = left.Ids.Where(id => IsSongId(id) && right.GetValue(id.Kind) is not null).ToArray();
+                if (common.Length == 0) continue;
+                comparable = true;
+                if (common.All(id => right.GetValue(id.Kind) == id.Value)) matched = true;
+            }
+            if (comparable && !matched) return (false, true);
+            shared |= matched;
+        }
+        return (shared, false);
+    }
 
     private static bool IsSongId(ExternalMusicId id) => !string.IsNullOrWhiteSpace(id.Value) &&
         (string.Equals(id.Kind, "song-id", StringComparison.OrdinalIgnoreCase) ||
          string.Equals(id.Kind, "song-mid", StringComparison.OrdinalIgnoreCase));
-
-    private static bool SameScheme(ExternalMusicId id, ExternalMusicId other) =>
-        string.Equals(id.Namespace, other.Namespace, StringComparison.OrdinalIgnoreCase) &&
-        string.Equals(id.Kind, other.Kind, StringComparison.OrdinalIgnoreCase);
 
     private static HashSet<string> NormalizeArtists(Track track) =>
         track.Artists.SelectMany(artist => ArtistSeparator().Split(SearchText(artist.Name)))

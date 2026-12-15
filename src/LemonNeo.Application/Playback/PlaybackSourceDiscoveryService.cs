@@ -14,6 +14,7 @@ public sealed record PlaybackSourceCandidate(
     string ResolutionMethod,
     bool IsCached = false)
 {
+    public required ExternalMusicIdentity Identity { get; init; }
     public Track? ExpandedTrack { get; init; }
 }
 
@@ -45,8 +46,10 @@ public sealed class PlaybackSourceDiscoveryService(
     {
         cancellationToken.ThrowIfCancellationRequested();
         var search = new Search(this, request, cancellationToken, allowNetwork);
-        var known = GetIdentities(track).Where(identity => request.RequiredSourceId is null ||
-            MusicCacheIdentity.Normalize(identity.Id) == MusicCacheIdentity.Normalize(request.RequiredSourceId)).ToList();
+        var known = GetIdentities(track).Where(identity =>
+            (request.RequiredSourceId is null ||
+             MusicCacheIdentity.Normalize(identity.Id) == MusicCacheIdentity.Normalize(request.RequiredSourceId)) &&
+            (request.RequiredIdentity is null || request.RequiredIdentity.Equals(identity.Group))).ToList();
         var qualities = AudioQualities.SearchOrder(request.Quality).ToArray();
         var files = known.Where(i => LocalFileScheme.Accepts(i.Id)).ToArray();
         PlaybackSourceCandidate? first = null;
@@ -60,7 +63,7 @@ public sealed class PlaybackSourceDiscoveryService(
         known.RemoveAll(i => LocalFileScheme.Accepts(i.Id));
         first ??= await ResolveBestAsync(known);
         IdentityExpansion? expansion = null;
-        if (first is null && expandMetadata && request.RequiredSourceId is null)
+        if (first is null && expandMetadata && request.RequiredSourceId is null && request.RequiredIdentity is null)
         {
             var schemes = SelectedProviders(request).SelectMany(p => p.AcceptedIdSchemes).ToArray();
             if (schemes.Length > 0)
@@ -68,7 +71,11 @@ public sealed class PlaybackSourceDiscoveryService(
                 if (allowNetwork is not null) await allowNetwork.WaitAsync(cancellationToken);
                 expansion = await metadataService.ExpandAsync(track, schemes, cancellationToken);
                 foreach (var error in expansion.Errors) search.Errors[$"metadata/{error.Key}"] = error.Value;
-                var extra = expansion.Ids.Select(id => new SourceIdentity(id, track, null, $"metadata-match:{id.Namespace}"))
+                var extra = expansion.Groups.SelectMany(group =>
+                {
+                    var updated = IdentityExpansion.Apply(track, group);
+                    return GetIdentities(updated).Where(i => group.Ids.Contains(i.Id));
+                }).Select(i => i with { Method = $"metadata-match:{i.Id.Namespace}" })
                     .Where(i => ProvidersFor(i, request).Any()).ToArray();
                 first = await ResolveBestAsync(extra);
                 known.AddRange(extra);
@@ -81,7 +88,7 @@ public sealed class PlaybackSourceDiscoveryService(
         if (inspect)
             foreach (var identity in known)
             {
-                if (first?.SourceId == identity.Id) continue;
+                if (first is not null && identity.Matches(first)) continue;
                 if (await ResolveBestAsync([identity]) is { } alternative) Add(alternative);
             }
         return new PlaybackSourceDiscoveryResult(candidates, search.Errors,
@@ -89,7 +96,7 @@ public sealed class PlaybackSourceDiscoveryService(
 
         void Add(PlaybackSourceCandidate candidate)
         {
-            var updated = expansion?.ForSource(track, candidate.SourceId);
+            var updated = expansion?.ForSource(track, candidate.SourceId, candidate.Identity);
             candidates.Add(updated is null || ReferenceEquals(updated, track)
                 ? candidate : candidate with { ExpandedTrack = updated });
         }
@@ -108,13 +115,12 @@ public sealed class PlaybackSourceDiscoveryService(
     private static IEnumerable<SourceIdentity> GetIdentities(Track track)
     {
         var native = MusicCacheIdentity.FromTrackId(track.Id);
-        yield return new SourceIdentity(native, track, track.Id.ProviderId, "provider-native-id");
-        foreach (var id in track.ExternalIds.DistinctBy(MusicCacheIdentity.GetKey))
+        if (!track.ExternalIds.Any(id => MusicCacheIdentity.Normalize(id) == MusicCacheIdentity.Normalize(native)))
+            yield return new SourceIdentity(native, new ExternalMusicIdentity([native]), track, "provider-native-id");
+        foreach (var group in track.ExternalIdentities)
+        foreach (var id in group.Ids)
         {
-            if (MusicCacheIdentity.GetKey(id) == MusicCacheIdentity.GetKey(native)) continue;
-            yield return new SourceIdentity(id, track,
-                string.Equals(id.Kind, "track-id", StringComparison.OrdinalIgnoreCase) ? id.Namespace : null,
-                $"declared-id:{id.Namespace}/{id.Kind}");
+            yield return new SourceIdentity(id, group, track, $"declared-id:{id.Namespace}/{id.Kind}");
         }
     }
 
@@ -128,12 +134,15 @@ public sealed class PlaybackSourceDiscoveryService(
     private IEnumerable<PlaybackSourceProviderRegistration> ProvidersFor(SourceIdentity identity,
         PlaybackRequest request)
     {
-        return SelectedProviders(request).Where(p => identity.NativeProviderId is { } native
-            ? string.Equals(p.ProviderId, native, StringComparison.OrdinalIgnoreCase)
-            : p.AcceptedIdSchemes.Any(s => s.Accepts(identity.Id)));
+        return SelectedProviders(request).Where(p => p.PlaybackProvider.PrimaryIdScheme.Accepts(identity.Id));
     }
 
-    private sealed record SourceIdentity(ExternalMusicId Id, Track Track, string? NativeProviderId, string Method);
+    private sealed record SourceIdentity(ExternalMusicId Id, ExternalMusicIdentity Group, Track Track, string Method)
+    {
+        public string? NativeProviderId => string.Equals(Id.Kind, "track-id", StringComparison.OrdinalIgnoreCase)
+            ? Id.Namespace : null;
+        public bool Matches(PlaybackSourceCandidate candidate) => Id == candidate.SourceId && Group.Equals(candidate.Identity);
+    }
 
     // All state is local to a single search, including URLs silently downgraded by third parties.
     private sealed class Search(
@@ -142,7 +151,7 @@ public sealed class PlaybackSourceDiscoveryService(
         CancellationToken cancellationToken,
         Task? allowNetwork = null)
     {
-        private readonly Dictionary<(string Identity, string Provider, AudioQuality Quality), PlaybackSource?>
+        private readonly Dictionary<(ExternalMusicIdentity Identity, string Provider, AudioQuality Quality), PlaybackSource?>
             _attempts = [];
 
         private readonly List<PlaybackSourceCandidate> _deferred = [];
@@ -153,7 +162,7 @@ public sealed class PlaybackSourceDiscoveryService(
         public PlaybackSourceCandidate? UnknownFor(SourceIdentity identity)
         {
             return _deferred.FirstOrDefault(c =>
-                MusicCacheIdentity.GetKey(c.SourceId) == MusicCacheIdentity.GetKey(identity.Id) &&
+                identity.Matches(c) &&
                 c.Source.Quality is null);
         }
 
@@ -169,7 +178,7 @@ public sealed class PlaybackSourceDiscoveryService(
                 identity.Track,
                 new FilePlaybackSource(identity.Id.Value),
                 identity.Id,
-                identity.Method);
+                identity.Method) { Identity = identity.Group };
         }
 
         public async Task<PlaybackSourceCandidate?> FindCachedAsync(IReadOnlyList<SourceIdentity> identities,
@@ -196,21 +205,20 @@ public sealed class PlaybackSourceDiscoveryService(
                 _cacheChecks[key] = cached = await owner._audioCache.TryGetAsync(identity.Id, quality, cancellationToken);
             return cached is null ? null : new PlaybackSourceCandidate(
                 provider?.ProviderId ?? identity.NativeProviderId ?? identity.Id.Namespace,
-                identity.Track, cached, identity.Id, "cache", true);
+                identity.Track, cached, identity.Id, "cache", true) { Identity = identity.Group };
         }
 
         public async Task<PlaybackSourceCandidate?> ResolveAsync(SourceIdentity identity, AudioQuality quality)
         {
             if (await ResolveCachedAsync(identity, quality) is { } cached) return cached;
 
-            var key = MusicCacheIdentity.GetKey(identity.Id);
             var retained = _deferred
-                .Where(c => MusicCacheIdentity.GetKey(c.SourceId) == key && c.Source.Quality >= quality)
+                .Where(c => identity.Matches(c) && c.Source.Quality >= quality)
                 .OrderByDescending(c => c.Source.Quality).FirstOrDefault();
             if (retained is not null) return retained;
             foreach (var provider in owner.ProvidersFor(identity, request))
             {
-                if (_deferred.Any(c => MusicCacheIdentity.GetKey(c.SourceId) == key &&
+                if (_deferred.Any(c => identity.Matches(c) &&
                                        c.ProviderId == provider.ProviderId && c.Source.Quality is null)) continue;
                 var candidate = await ResolveProviderAsync(identity, provider, quality);
                 if (candidate is null) continue;
@@ -224,15 +232,13 @@ public sealed class PlaybackSourceDiscoveryService(
         private async Task<PlaybackSourceCandidate?> ResolveProviderAsync(
             SourceIdentity identity, PlaybackSourceProviderRegistration provider, AudioQuality quality)
         {
-            var attempt = (MusicCacheIdentity.GetKey(identity.Id), provider.ProviderId, quality);
+            var attempt = (identity.Group, provider.ProviderId, quality);
             if (!_attempts.TryGetValue(attempt, out var source))
             {
                 try
                 {
                     if (allowNetwork is not null) await allowNetwork.WaitAsync(cancellationToken);
-                    var qualityRequest = request.Quality == quality ? request : request with { Quality = quality };
-                    source = await provider.PlaybackProvider.ResolvePlaybackAsync(
-                        new MusicItemId(provider.ProviderId, identity.Id.Value), qualityRequest, cancellationToken);
+                    source = await provider.PlaybackProvider.ResolvePlaybackAsync(identity.Group, quality, cancellationToken);
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException)
                 {
@@ -248,7 +254,7 @@ public sealed class PlaybackSourceDiscoveryService(
                 ? identity.Track
                 : identity.Track with { Id = new MusicItemId(provider.ProviderId, identity.Id.Value) };
             return new PlaybackSourceCandidate(provider.ProviderId, resolvedTrack, source, identity.Id,
-                identity.Method);
+                identity.Method) { Identity = identity.Group };
         }
     }
 }

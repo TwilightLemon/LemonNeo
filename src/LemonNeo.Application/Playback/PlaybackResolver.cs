@@ -102,7 +102,7 @@ public sealed class PlaybackResolver(
             }
             return new PreparedPlayback(stream, queueTrack,
                 new PlaybackSourceDetails(source, candidate.IsCached ? null : candidate.ProviderId,
-                    candidate.SourceId, candidate.IsCached), download);
+                    candidate.SourceId, candidate.IsCached) { Identity = candidate.Identity }, download);
         }
         catch (Exception exception)
         {

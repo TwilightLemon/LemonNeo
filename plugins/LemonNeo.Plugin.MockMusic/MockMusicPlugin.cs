@@ -133,11 +133,11 @@ public sealed class MockMusicPlugin :
         "Mock Music",
         "Deterministic music data for the Lemon Neo prototype.");
 
-    public IReadOnlyCollection<MusicIdScheme> AcceptedIdSchemes => [];
+    public MusicIdScheme PrimaryIdScheme { get; } = new("mock", "track-id");
 
     public Task<PlaybackSource?> ResolvePlaybackAsync(
-        MusicItemId trackId,
-        PlaybackRequest request,
+        ExternalMusicIdentity identity,
+        AudioQuality quality,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();

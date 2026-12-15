@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include="QRCoder" Version="1.9.0"/>
+        <ProjectReference Include="../../src/LemonNeo.Core/LemonNeo.Core.csproj"/>
+        <ProjectReference Include="../../src/LemonNeo.Abstractions/LemonNeo.Abstractions.csproj"/>
+    </ItemGroup>
+    <ItemGroup>
+        <InternalsVisibleTo Include="LemonNeo.Plugin.Kugou.Tests"/>
+        <None Include="plugin.json" CopyToOutputDirectory="PreserveNewest"/>
+    </ItemGroup>
+</Project>

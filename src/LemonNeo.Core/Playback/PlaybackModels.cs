@@ -88,6 +88,8 @@ public sealed record PlaybackRequest(
     bool UseQualityPreference = false)
 {
     public bool PreferCachedResources { get; init; }
+
+    public ExternalMusicIdentity? RequiredIdentity { get; init; }
 }
 
 public enum PlaybackMode

@@ -7,8 +7,11 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.VisualTree;
+using LemonNeo.Core.Playback;
 using LemonNeo.Desktop.Controls.Lyrics;
 using LemonNeo.Desktop.Services;
+using LemonNeo.Desktop.ViewModels.Metadata;
+using LemonNeo.Desktop.ViewModels.Playback;
 using LemonNeo.Desktop.ViewModels.Shared;
 using LemonNeo.Desktop.Views.Metadata;
 using LemonNeo.Desktop.Views.Playback;
@@ -19,6 +22,7 @@ using Xunit;
 
 namespace LemonNeo.Desktop.Tests;
 
+[Collection("Avalonia")]
 public sealed class PageStyleTests
 {
     [Fact]
@@ -129,6 +133,46 @@ public sealed class PageStyleTests
     });
 
     [Fact]
+    public Task TrackDetailsRemoveWholeRecordingsAndNeverExposeIndividualIdInputs() =>
+        WithPage(() => new TrackEditorView(), page =>
+        {
+            using var text = new LocalizationService();
+            var track = new Core.Music.Track
+            {
+                Id = new("local", "song"), Title = "Song",
+                ExternalIdentities =
+                [
+                    new([new("qqmusic", "256080893", "song-id"), new("qqmusic", "004JF8VZ3W3BHc", "song-mid")]),
+                    new([new("netease", "1432456851", "song-id")]),
+                    new([new("netease", "1432459913", "song-id")])
+                ]
+            };
+            var editor = new TrackEditorViewModel(track, text);
+            var section = page.FindControl<ContentControl>("ExternalIdentitiesEditor")!;
+            section.Content = editor;
+            page.UpdateLayout();
+            var controls = section.GetVisualDescendants().ToArray();
+            Assert.Empty(controls.OfType<TextBox>());
+            var buttons = controls.OfType<Button>().ToArray();
+            Assert.Equal(3, buttons.Length);
+            Assert.Equal(track.ExternalIds.Select(id => id.Value), controls.OfType<SelectableTextBlock>().Select(t => t.Text));
+            Assert.Single(controls.OfType<TextBlock>(), block => block.Text == "qqmusic");
+            Assert.Equal(2, controls.OfType<TextBlock>().Count(block => block.Text == "netease"));
+            Assert.Same(editor.RemoveExternalIdentityCommand, buttons[0].Command);
+            buttons[0].Command!.Execute(buttons[0].CommandParameter);
+            page.UpdateLayout();
+            Assert.Equal(track.ExternalIdentities.Skip(1), editor.Build().ExternalIdentities);
+            var remaining = section.GetVisualDescendants().OfType<Button>().ToArray();
+            Assert.Equal(2, remaining.Length);
+            foreach (var button in remaining) button.Command!.Execute(button.CommandParameter);
+            page.UpdateLayout();
+            Assert.Empty(editor.Build().ExternalIdentities);
+            Assert.Empty(section.GetVisualDescendants().OfType<Button>());
+            Assert.Contains(section.GetVisualDescendants().OfType<TextBlock>(),
+                block => block.IsVisible && block.Text == text[LanguageManager.Keys.NoExternalIdentities]);
+        });
+
+    [Fact]
     public Task EditorTemplatesStayLocalToTheEditor() => WithPage(() => new TrackEditorView(), editor =>
     {
         foreach (var key in new[] { "PlaylistOptionTemplate", "MetadataMatchTemplate", "PlaybackSourceTemplate" })
@@ -190,6 +234,48 @@ public sealed class PageStyleTests
         Assert.DoesNotContain(spinners[0].GetVisualDescendants().OfType<Border>(), b => b.Classes.Contains("stepper"));
         Assert.Contains(spinners[1].GetVisualDescendants().OfType<Border>(), b => b.Classes.Contains("stepper"));
     });
+
+    [Fact]
+    public Task QualityPopupHighlightsTheCurrentTierAndKeepsEachCommandParameter() =>
+        WithPage(() => new Border(), page =>
+        {
+            var window = Assert.IsType<MainWindow>(TopLevel.GetTopLevel(page));
+            var popup = window.FindControl<Popup>("SourceDetailsPopup")!;
+            var options = window.FindControl<ItemsControl>("TrackQualityOptions")!;
+            var current = new TrackQualityOption(7, AudioQuality.Lossless, "Lossless", "CD quality", true);
+            var alternative = new TrackQualityOption(7, AudioQuality.High, "High", "320 kbps", false);
+            var details = window.FindControl<Expander>("SourceTechnicalDetails")!;
+            options.ItemsSource = new TrackQualityOption[]
+            {
+                current, alternative, new(7, AudioQuality.HiRes, "Hi-Res", "High resolution", false),
+                new(7, AudioQuality.Automatic, "Automatic", "Best available", false),
+                new(7, AudioQuality.Medium, "Medium", "192 kbps", false),
+                new(7, AudioQuality.Low, "Low", "128 kbps", false)
+            };
+            Assert.IsType<StackPanel>(options.Parent).IsVisible = true;
+            popup.IsOpen = true;
+            try
+            {
+                options.UpdateLayout();
+                var buttons = options.GetVisualDescendants().OfType<Button>().ToArray();
+                Assert.Equal(6, buttons.Length);
+                Assert.False(details.IsExpanded);
+                Assert.All(buttons, button => Assert.True(button.Bounds.Width > 0));
+                Assert.Equal(buttons[0].TranslatePoint(default, options)!.Value.Y,
+                    buttons[2].TranslatePoint(default, options)!.Value.Y);
+                Assert.True(buttons[3].TranslatePoint(default, options)!.Value.Y >
+                            buttons[0].TranslatePoint(default, options)!.Value.Y);
+                Assert.Same(current, buttons[0].CommandParameter);
+                Assert.Contains("primary", buttons[0].Classes);
+                Assert.Same(alternative, buttons[1].CommandParameter);
+                Assert.DoesNotContain("primary", buttons[1].Classes);
+                details.IsExpanded = true;
+                details.UpdateLayout();
+                Assert.True(window.FindControl<SelectableTextBlock>("PlaybackSourceLocation")!.IsEffectivelyVisible);
+            }
+            finally { popup.IsOpen = false; }
+            Assert.False(details.IsExpanded);
+        });
 
     [Fact]
     public Task SidebarSplitterRetainsKeyboardResizing() => WithPage(() => new Border(), page =>

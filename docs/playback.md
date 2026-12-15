@@ -37,6 +37,11 @@ error even when an audio cache entry exists. Remove the binding in track details
 select another source to play a different resource. A complete folder mirror scan removes
 disappeared files. A disconnected folder or an incomplete scan leaves the last snapshot intact.
 
+Each entry in `Track.ExternalIdentities` describes one recording. A track may carry several
+recordings from the same platform. The resolver attempts each group independently, even if
+two recordings share the same primary ID. The cache key still uses the primary ID and quality.
+Inspecting and then playing a source pins its group as well as its primary ID.
+
 The resolver checks known IDs across the requested quality order before expanding. Cache
 preference checks all eligible cached qualities first. Otherwise each ID checks its cache at
 the current quality before asking providers. Desktop and Console source inspection use the
@@ -61,6 +66,16 @@ song ID and MID. Playback commits after activation. Lyrics commit after a valid 
 the current request and track snapshot. Failed, cancelled and preview-only lookups cannot
 commit. Existing conflicting values and concurrent edits are protected. A later lookup can
 restore a deleted ID. The track's native identity and descriptive metadata stay intact.
+
+## Temporary quality preference
+
+The desktop quality menu prepares the current queue track again with a temporary preference.
+It does not pin the previous provider or recording. This search skips the cache-first pass,
+checks caches within each quality tier and uses the usual fallback order. The original stream
+remains active during preparation. At handoff the session applies the current profile, position,
+volume and pause state. A failed preparation or an attempted upgrade that would lower quality
+leaves the old stream active. Newly discovered IDs follow the ordinary activation rules.
+The queue request and saved quality preference stay unchanged.
 
 ## Notifications
 

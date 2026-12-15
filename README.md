@@ -112,10 +112,17 @@ Metadata is not tied to whichever service a track came from:
 | `LemonNeo.Plugin.MacNowPlaying` | macOS Now Playing | macOS |
 | `LemonNeo.Plugin.Netease` | Netease Cloud Music user library | all |
 | `LemonNeo.Plugin.QqMusic` | QQ Music user library | all |
+| `LemonNeo.Plugin.Kugou` | Kugou Music library, catalogue and authorized playback | all |
 | `LemonNeo.Plugin.GdStudioNetease` | Alternative Netease playback source | all |
 | `LemonNeo.Plugin.Lyricify` | Lyrics | all |
 | `LemonNeo.Plugin.MockMusic` | Reference implementation for plugin authors | all |
 
+In **Accounts → Kugou Music**, scan the sign-in code with 酷狗概念版 and confirm on your phone.
+Open **Import playlists** to import a list or follow its updates. Playback depends on the rights
+of the signed-in account. Click the quality badge beside the track title to request a different
+quality for this track. LemonNeo checks available sources and falls back to another quality
+when necessary. The badge shows the actual quality. Global preferences stay unchanged.
+QQ and WeChat web sign-in are experimental and disabled by default. See [Kugou integration notes](docs/plugins.md#kugou-music).
 
 ## Configuration and storage
 

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace LemonNeo.Core.Music;
 
 public readonly record struct MusicItemId(string ProviderId, string RemoteId)
@@ -78,5 +80,24 @@ public sealed record Track
     public AlbumRef? Album { get; init; }
     public TimeSpan? Duration { get; init; }
     public Uri? ArtworkUri { get; init; }
-    public IReadOnlyList<ExternalMusicId> ExternalIds { get; init; } = [];
+    private readonly IReadOnlyList<ExternalMusicIdentity> _identities = [];
+    public IReadOnlyList<ExternalMusicIdentity> ExternalIdentities
+    {
+        get => _identities;
+        init
+        {
+            _identities = Array.AsReadOnly(value.Distinct().ToArray());
+            _externalIds = Array.AsReadOnly(_identities.SelectMany(group => group.Ids).ToArray());
+        }
+    }
+
+    private readonly IReadOnlyList<ExternalMusicId> _externalIds = [];
+
+    // Read legacy library JSON and flat catalogue results. Persist only explicit groups.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWriting)]
+    public IReadOnlyList<ExternalMusicId> ExternalIds
+    {
+        get => _externalIds;
+        init => ExternalIdentities = ExternalMusicIdentity.FromFlat(value);
+    }
 }

@@ -9,4 +9,7 @@ public sealed record PlaybackSourceDetails(
     PlaybackSource Source,
     string? ProviderId,
     ExternalMusicId SourceId,
-    bool IsCached);
+    bool IsCached)
+{
+    public ExternalMusicIdentity? Identity { get; init; }
+}

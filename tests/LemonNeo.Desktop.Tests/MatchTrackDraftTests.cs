@@ -16,6 +16,21 @@ public sealed class MatchTrackDraftTests
         }, confidence, "");
 
     [Fact]
+    public void EditorAddsASecondRecordingEvenWhenTheHashIsShared()
+    {
+        using var text = new LocalizationService();
+        static ExternalMusicIdentity Group(string song) =>
+            new([new("kugou", "hash", "audio-hash"), new("kugou", song, "song-id")]);
+        var track = new Track { Id = new("local", "a"), Title = "Song", ExternalIdentities = [Group("1")] };
+        var editor = new TrackEditorViewModel(track, text);
+        Assert.Equal(1, editor.AddExternalIdentities([Group("1"), Group("2")]));
+        Assert.Equal([Group("1"), Group("2")], editor.Build().ExternalIdentities);
+        editor.RemoveExternalIdentityCommand.Execute(editor.ExternalIdentities[0]);
+        Assert.Equal(Group("2"), Assert.Single(editor.Build().ExternalIdentities));
+        Assert.Equal(Group("1"), Assert.Single(track.ExternalIdentities));
+    }
+
+    [Fact]
     public void ReviewKeepsLowScoringChoicesAndManualEditsUntilReset()
     {
         using var text = new LocalizationService();

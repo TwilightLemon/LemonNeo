@@ -7,7 +7,8 @@ namespace LemonNeo.Desktop.ViewModels.Metadata;
 public sealed record PlaybackSourceRow(PlaybackSourceCandidate Candidate, LocalizationService Text)
 {
     public string Provider => Candidate.ProviderId;
-    public string Identity => $"{Candidate.SourceId.Namespace}:{Candidate.SourceId.Kind}:{Candidate.SourceId.Value}";
+    public string Identity => string.Join(" · ", Candidate.Identity.Ids.Select(id =>
+        $"{id.Namespace}:{id.Kind}:{id.Value}"));
     public string Quality => Text["AudioQuality" + (Candidate.Source.Quality?.ToString() ?? "Unknown")];
     public string Method => Candidate.ResolutionMethod;
 

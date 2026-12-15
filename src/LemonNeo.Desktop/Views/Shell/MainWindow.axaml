@@ -16,6 +16,7 @@
     WindowStartupLocation="CenterScreen"
     x:Class="LemonNeo.Desktop.Views.Shell.MainWindow"
     x:DataType="shellVm:MainViewModel"
+    xmlns:converters="using:Avalonia.Data.Converters"
     xmlns="https://github.com/avaloniaui"
     xmlns:backgroundControls="using:LemonNeo.Desktop.Controls.Backgrounds"
     xmlns:i18n="using:LemonNeo.Desktop.Services"
@@ -836,114 +837,96 @@
                 Name="SourceDetailsCard"
                 Padding="20"
                 Width="420">
-                <ScrollViewer HorizontalScrollBarVisibility="Disabled" MaxHeight="440">
+                <ScrollViewer HorizontalScrollBarVisibility="Disabled" MaxHeight="480" Name="SourceDetailsScroll">
                     <StackPanel Spacing="16">
-                        <TextBlock FontWeight="SemiBold" Text="{Translate {x:Static i18n:LanguageManager+Keys.PlaybackSourceDetails}}" />
-                        <Grid
-                            ColumnDefinitions="Auto,*"
-                            ColumnSpacing="16"
-                            RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
-                            RowSpacing="8">
-                            <TextBlock Classes="caption" Text="{Translate {x:Static i18n:LanguageManager+Keys.PlaybackSourceType}}" />
-                            <SelectableTextBlock
-                                Grid.Column="1"
-                                Text="{Binding Playback.SourceType}" />
-                            <TextBlock
-                                Classes="caption"
-                                Grid.Row="1"
-                                Text="{Translate {x:Static i18n:LanguageManager+Keys.ProviderId}}" />
-                            <SelectableTextBlock
-                                Grid.Column="1"
-                                Grid.Row="1"
-                                Text="{Binding Playback.SourceProvider}" />
-                            <TextBlock
-                                Classes="caption"
-                                Grid.Row="2"
-                                Text="{Translate {x:Static i18n:LanguageManager+Keys.Namespace}}" />
-                            <SelectableTextBlock
-                                Grid.Column="1"
-                                Grid.Row="2"
-                                Text="{Binding Playback.SourceNamespace}" />
-                            <TextBlock
-                                Classes="caption"
-                                Grid.Row="3"
-                                Text="{Translate {x:Static i18n:LanguageManager+Keys.PlaybackSourceKind}}" />
-                            <SelectableTextBlock
-                                Grid.Column="1"
-                                Grid.Row="3"
-                                Text="{Binding Playback.SourceKind}" />
-                            <TextBlock
-                                Classes="caption"
-                                Grid.Row="4"
-                                Text="{Translate {x:Static i18n:LanguageManager+Keys.PlaybackSourceId}}" />
-                            <SelectableTextBlock
-                                Grid.Column="1"
-                                Grid.Row="4"
-                                Text="{Binding Playback.SourceId}" />
-                            <TextBlock
-                                Classes="caption"
-                                Grid.Row="5"
-                                Text="{Translate {x:Static i18n:LanguageManager+Keys.PlaybackSourceQuality}}" />
-                            <SelectableTextBlock
-                                Grid.Column="1"
-                                Grid.Row="5"
-                                Text="{Binding Playback.QualityLabel}" />
-                            <TextBlock
-                                Classes="caption"
-                                Grid.Row="6"
-                                Text="{Binding Playback.BitrateOrigin}" />
-                            <SelectableTextBlock
-                                Grid.Column="1"
-                                Grid.Row="6"
-                                Text="{Binding Playback.SourceBitrate}" />
-                            <TextBlock
-                                Classes="caption"
-                                Grid.Row="7"
-                                Text="{Translate {x:Static i18n:LanguageManager+Keys.PlaybackSourcePlayer}}" />
-                            <SelectableTextBlock
-                                Grid.Column="1"
-                                Grid.Row="7"
-                                Text="{Binding Playback.SourcePlayer}" />
-                            <TextBlock
-                                Classes="caption"
-                                Grid.Row="8"
-                                Text="{Translate {x:Static i18n:LanguageManager+Keys.PlaybackCodec}}" />
-                            <SelectableTextBlock
-                                Grid.Column="1"
-                                Grid.Row="8"
-                                Text="{Binding Playback.SourceCodec}" />
-                            <TextBlock
-                                Classes="caption"
-                                Grid.Row="9"
-                                Text="{Translate {x:Static i18n:LanguageManager+Keys.PlaybackSampleRate}}" />
-                            <SelectableTextBlock
-                                Grid.Column="1"
-                                Grid.Row="9"
-                                Text="{Binding Playback.SourceSampleRate}" />
-                            <TextBlock
-                                Classes="caption"
-                                Grid.Row="10"
-                                Text="{Translate {x:Static i18n:LanguageManager+Keys.PlaybackBitDepth}}" />
-                            <SelectableTextBlock
-                                Grid.Column="1"
-                                Grid.Row="10"
-                                Text="{Binding Playback.SourceBitDepth}" />
-                            <TextBlock
-                                Classes="caption"
-                                Grid.Row="11"
-                                Text="{Translate {x:Static i18n:LanguageManager+Keys.PlaybackChannels}}" />
-                            <SelectableTextBlock
-                                Grid.Column="1"
-                                Grid.Row="11"
-                                Text="{Binding Playback.SourceChannels}" />
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                            <Border Background="{DynamicResource Brush.AccentSoft}" CornerRadius="12" Width="44" Height="44">
+                                <Path
+                                    Data="M2,10 V14 M7,5 V19 M12,2 V22 M17,7 V17 M22,10 V14"
+                                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                                    Stroke="{DynamicResource Brush.AccentText}" StrokeThickness="2.5" StrokeLineCap="Round" />
+                            </Border>
+                            <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                                <TextBlock FontSize="17" FontWeight="SemiBold" Text="{Binding Playback.SourceHeading}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Classes="caption" Text="{Binding Playback.SourceType}" IsVisible="{Binding Playback.ShowSourceType}" />
+                            </StackPanel>
+                            <Border Grid.Column="2" VerticalAlignment="Center" Background="{DynamicResource Brush.AccentSoft}" CornerRadius="7" Padding="10,4">
+                                <TextBlock FontWeight="SemiBold" Foreground="{DynamicResource Brush.AccentText}" Text="{Binding Playback.QualityLabel}" />
+                            </Border>
                         </Grid>
-                        <StackPanel Spacing="6">
-                            <TextBlock Classes="caption" Text="{Translate {x:Static i18n:LanguageManager+Keys.PlaybackSourceLocation}}" />
-                            <SelectableTextBlock
-                                FontSize="{DynamicResource Font.Caption}"
-                                Name="PlaybackSourceLocation"
-                                Text="{Binding Playback.SourceLocation}" />
+                        <SelectableTextBlock
+                            Text="{Binding Playback.SourceSpecs}" TextWrapping="Wrap"
+                            IsVisible="{Binding Playback.SourceSpecs, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}" />
+                        <Border Height="1" Background="{DynamicResource Brush.Border}" />
+                        <StackPanel IsVisible="{Binding Playback.CanSwitchQuality}" Spacing="10">
+                            <TextBlock FontWeight="SemiBold" Text="{Translate {x:Static i18n:LanguageManager+Keys.TrackQuality}}" />
+                            <ItemsControl ItemsSource="{Binding Playback.TrackQualityOptions}" Name="TrackQualityOptions" Margin="-4">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <UniformGrid Columns="3" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="playbackVm:TrackQualityOption">
+                                        <Button
+                                            AutomationProperties.Name="{Binding Label}"
+                                            AutomationProperties.HelpText="{Binding Description}"
+                                            Classes.primary="{Binding IsCurrent}"
+                                            Command="{Binding $parent[ItemsControl].((shellVm:MainViewModel)DataContext).Playback.SwitchQualityCommand}"
+                                            CommandParameter="{Binding}"
+                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                            VerticalAlignment="Stretch" Margin="4" Padding="10,9">
+                                            <StackPanel Spacing="4">
+                                                <Grid ColumnDefinitions="*,Auto">
+                                                    <TextBlock FontWeight="SemiBold" Text="{Binding Label}" TextWrapping="Wrap" />
+                                                    <Path Grid.Column="1" IsVisible="{Binding IsCurrent}" VerticalAlignment="Center"
+                                                          Data="M1,6 L5,10 L13,2" StrokeThickness="2" StrokeLineCap="Round"
+                                                          Stroke="{DynamicResource Brush.OnAccent}" />
+                                                </Grid>
+                                                <TextBlock FontSize="{DynamicResource Font.Caption}" Opacity="0.78"
+                                                           Text="{Binding Description}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <ProgressBar Height="3" IsIndeterminate="True" IsVisible="{Binding Playback.SwitchQualityCommand.IsRunning}" />
                         </StackPanel>
+                        <Expander
+                            Name="SourceTechnicalDetails"
+                            Header="{Translate {x:Static i18n:LanguageManager+Keys.PlaybackTechnicalDetails}}"
+                            Padding="12" IsExpanded="False">
+                            <StackPanel Spacing="12">
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14" RowSpacing="8"
+                                      RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
+                                    <TextBlock Classes="caption" Grid.Row="0" Text="{Translate {x:Static i18n:LanguageManager+Keys.ProviderId}}" />
+                                    <SelectableTextBlock Grid.Column="1" Grid.Row="0" Text="{Binding Playback.SourceProvider}" TextWrapping="Wrap" />
+                                    <TextBlock Classes="caption" Grid.Row="1" Text="{Translate {x:Static i18n:LanguageManager+Keys.Namespace}}" />
+                                    <SelectableTextBlock Grid.Column="1" Grid.Row="1" Text="{Binding Playback.SourceNamespace}" TextWrapping="Wrap" />
+                                    <TextBlock Classes="caption" Grid.Row="2" Text="{Translate {x:Static i18n:LanguageManager+Keys.PlaybackSourceKind}}" />
+                                    <SelectableTextBlock Grid.Column="1" Grid.Row="2" Text="{Binding Playback.SourceKind}" TextWrapping="Wrap" />
+                                    <TextBlock Classes="caption" Grid.Row="3" Text="{Translate {x:Static i18n:LanguageManager+Keys.PlaybackSourceId}}" />
+                                    <SelectableTextBlock Grid.Column="1" Grid.Row="3" Text="{Binding Playback.SourceId}" TextWrapping="Wrap" />
+                                    <TextBlock Classes="caption" Grid.Row="4" Text="{Translate {x:Static i18n:LanguageManager+Keys.PlaybackSourcePlayer}}" />
+                                    <SelectableTextBlock Grid.Column="1" Grid.Row="4" Text="{Binding Playback.SourcePlayer}" TextWrapping="Wrap" />
+                                    <TextBlock Classes="caption" Grid.Row="5" Text="{Translate {x:Static i18n:LanguageManager+Keys.PlaybackCodec}}" />
+                                    <SelectableTextBlock Grid.Column="1" Grid.Row="5" Text="{Binding Playback.SourceCodec}" TextWrapping="Wrap" />
+                                    <TextBlock Classes="caption" Grid.Row="6" Text="{Translate {x:Static i18n:LanguageManager+Keys.PlaybackSampleRate}}" />
+                                    <SelectableTextBlock Grid.Column="1" Grid.Row="6" Text="{Binding Playback.SourceSampleRate}" TextWrapping="Wrap" />
+                                    <TextBlock Classes="caption" Grid.Row="7" Text="{Translate {x:Static i18n:LanguageManager+Keys.PlaybackBitDepth}}" />
+                                    <SelectableTextBlock Grid.Column="1" Grid.Row="7" Text="{Binding Playback.SourceBitDepth}" TextWrapping="Wrap" />
+                                    <TextBlock Classes="caption" Grid.Row="8" Text="{Translate {x:Static i18n:LanguageManager+Keys.PlaybackChannels}}" />
+                                    <SelectableTextBlock Grid.Column="1" Grid.Row="8" Text="{Binding Playback.SourceChannels}" TextWrapping="Wrap" />
+                                    <TextBlock Classes="caption" Grid.Row="9" Text="{Binding Playback.BitrateOrigin}" />
+                                    <SelectableTextBlock Grid.Column="1" Grid.Row="9" Text="{Binding Playback.SourceBitrate}" TextWrapping="Wrap" />
+                                </Grid>
+                                <StackPanel Spacing="5">
+                                    <TextBlock Classes="caption" Text="{Translate {x:Static i18n:LanguageManager+Keys.PlaybackSourceLocation}}" />
+                                    <SelectableTextBlock FontSize="{DynamicResource Font.Caption}" Name="PlaybackSourceLocation"
+                                                         Text="{Binding Playback.SourceLocation}" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Expander>
                     </StackPanel>
                 </ScrollViewer>
             </Border>

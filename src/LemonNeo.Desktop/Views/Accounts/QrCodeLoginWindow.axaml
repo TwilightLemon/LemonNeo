@@ -1,0 +1,54 @@
+<Window
+    CanResize="False"
+    Classes="acrylicDialog"
+    SizeToContent="Height"
+    Width="392"
+    WindowStartupLocation="CenterOwner"
+    x:Class="LemonNeo.Desktop.Views.Accounts.QrCodeLoginWindow"
+    x:DataType="accountsVm:QrCodeLoginViewModel"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:accountsVm="using:LemonNeo.Desktop.ViewModels.Accounts"
+    xmlns:i18n="using:LemonNeo.Desktop.Services"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel Margin="28" Spacing="20">
+        <TextBlock
+            FontSize="18"
+            FontWeight="SemiBold"
+            Text="{Binding Instruction}"
+            TextAlignment="Center"
+            TextWrapping="Wrap" />
+        <Grid Height="228" HorizontalAlignment="Center" Width="228">
+            <Border
+                Background="White"
+                CornerRadius="8"
+                IsVisible="{Binding HasCode}"
+                Padding="12">
+                <Image
+                    AutomationProperties.Name="{Binding Instruction}"
+                    RenderOptions.BitmapInterpolationMode="None"
+                    Source="{Binding Code}"
+                    Stretch="Uniform" />
+            </Border>
+            <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsLoading}" VerticalAlignment="Bottom" />
+            <TextBlock
+                IsVisible="{Binding !HasCode}"
+                Text="{Binding Status}"
+                TextAlignment="Center"
+                TextWrapping="Wrap"
+                VerticalAlignment="Center" />
+        </Grid>
+        <TextBlock IsVisible="{Binding HasCode}" Text="{Binding Status}" TextAlignment="Center" TextWrapping="Wrap" />
+        <StackPanel HorizontalAlignment="Center" Orientation="Horizontal" Spacing="10">
+            <Button
+                Classes="ghost"
+                Click="OnCancel"
+                Content="{Translate {x:Static i18n:LanguageManager+Keys.Cancel}}"
+                IsCancel="True" />
+            <Button
+                Classes="primary"
+                Command="{Binding RefreshCodeCommand}"
+                Content="{Translate {x:Static i18n:LanguageManager+Keys.QrRefresh}}"
+                IsEnabled="{Binding !IsLoading}" />
+        </StackPanel>
+    </StackPanel>
+</Window>
