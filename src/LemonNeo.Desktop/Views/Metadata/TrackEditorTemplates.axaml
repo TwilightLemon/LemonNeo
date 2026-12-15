@@ -1,0 +1,96 @@
+<ResourceDictionary
+    xmlns="https://github.com/avaloniaui"
+    xmlns:core="using:LemonNeo.Core.Library"
+    xmlns:i18n="using:LemonNeo.Desktop.Services"
+    xmlns:metadataVm="using:LemonNeo.Desktop.ViewModels.Metadata"
+    xmlns:sharedControls="using:LemonNeo.Desktop.Controls.Shared"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <DataTemplate x:DataType="core:Playlist" x:Key="PlaylistOptionTemplate">
+        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+    </DataTemplate>
+    <DataTemplate x:DataType="metadataVm:MetadataMatchRow" x:Key="MetadataMatchTemplate">
+        <Border
+            Background="{DynamicResource Brush.SurfaceRaised}"
+            BorderBrush="{DynamicResource Brush.Border}"
+            BorderThickness="1"
+            CornerRadius="12"
+            Margin="0,8"
+            Padding="16">
+            <StackPanel Spacing="6">
+                <Grid ColumnDefinitions="56,*">
+                    <sharedControls:Artwork
+                        CornerRadius="8"
+                        Height="44"
+                        HorizontalAlignment="Left"
+                        Loader="{Binding ArtworkLoader}"
+                        SourceUri="{Binding ArtworkUri}"
+                        Width="44" />
+                    <StackPanel Grid.Column="1" Spacing="6">
+                        <TextBlock
+                            FontWeight="SemiBold"
+                            Text="{Binding Title}"
+                            TextWrapping="Wrap" />
+                        <TextBlock
+                            Classes="muted"
+                            Text="{Binding Artists}"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                </Grid>
+                <WrapPanel>
+                    <TextBlock
+                        Classes="caption"
+                        Margin="0,0,16,0"
+                        Text="{Binding Source}" />
+                    <TextBlock
+                        Classes="caption"
+                        Margin="0,0,16,0"
+                        Text="{Binding Confidence}" />
+                    <TextBlock Classes="caption" Text="{Binding Level}" />
+                </WrapPanel>
+                <TextBlock
+                    Classes="caption"
+                    Text="{Binding Album}"
+                    TextWrapping="Wrap" />
+                <SelectableTextBlock Text="{Binding ExternalIds}" />
+                <WrapPanel Margin="0,8,0,0">
+                    <Button
+                        Command="{Binding ReplaceMetadataCommand}"
+                        CommandParameter="{Binding}"
+                        Content="{Translate {x:Static i18n:LanguageManager+Keys.ReplaceMatchMetadata}}"
+                        Margin="0,0,10,8"
+                        Name="ReplaceMatchMetadataButton" />
+                    <Button
+                        Command="{Binding AddExternalIdsCommand}"
+                        CommandParameter="{Binding}"
+                        Content="{Translate {x:Static i18n:LanguageManager+Keys.AddMatchExternalIds}}"
+                        Margin="0,0,10,8"
+                        Name="AddMatchExternalIdsButton" />
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+    </DataTemplate>
+    <DataTemplate x:DataType="metadataVm:PlaybackSourceRow" x:Key="PlaybackSourceTemplate">
+        <StackPanel Spacing="6">
+            <WrapPanel>
+                <TextBlock
+                    FontWeight="SemiBold"
+                    Margin="0,0,16,0"
+                    Text="{Binding Provider}" />
+                <TextBlock
+                    Classes="muted"
+                    Margin="0,0,16,0"
+                    Text="{Binding Quality}" />
+                <TextBlock Classes="muted" Text="{Binding Method}" />
+            </WrapPanel>
+            <TextBlock
+                Classes="caption"
+                Text="{Binding Identity}"
+                TextWrapping="Wrap" />
+            <TextBlock
+                Classes="caption"
+                MaxHeight="60"
+                Text="{Binding Location}"
+                TextWrapping="Wrap" />
+        </StackPanel>
+    </DataTemplate>
+</ResourceDictionary>

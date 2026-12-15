@@ -7,6 +7,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Styling;
+using Avalonia.Threading;
 using LemonNeo.Abstractions.Settings;
 using LemonNeo.Application.Library;
 using LemonNeo.Application.Playback;
@@ -31,6 +32,8 @@ public partial class MainWindow : Window
         AvaloniaProperty.Register<MainWindow, bool>(nameof(IsDesktopLyricsOpen));
 
     private DesktopLyricsWindow? _desktopLyrics;
+    private Size _normalSize;
+    private bool _maximized;
     private bool _preserveDesktopLyricsPreference;
     private CancellationTokenSource? _queueAnimation;
     private bool _seeking;
@@ -116,6 +119,19 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        SidebarColumn.MinWidth = MainWindowPreferences.MinSidebarWidth;
+        // Constrain the rendered width without losing the user's preferred width on a smaller screen.
+        ShellRoot.SizeChanged += (_, args) => SidebarColumn.MaxWidth = MainWindowPreferences.SidebarLimit(args.NewSize.Width);
+        SizeChanged += (_, args) =>
+        {
+            if (WindowState == WindowState.Normal && args.NewSize.Width >= MinWidth && args.NewSize.Height >= MinHeight)
+                _normalSize = args.NewSize;
+        };
+        PropertyChanged += (_, args) =>
+        {
+            if (args.Property == WindowStateProperty && WindowState is WindowState.Normal or WindowState.Maximized)
+                _maximized = WindowState == WindowState.Maximized;
+        };
         AttachFileDrop();
         MainNotifications.MaxWidth = NotificationMaxWidth;
         _ = new ListReorderBehavior(PlaylistList, () => DataContext is MainViewModel { CanArrange: true },
@@ -146,6 +162,38 @@ public partial class MainWindow : Window
         Timeline.PropertyChanged += OnTimelinePropertyChanged;
         UpdateSeekTimes();
     }
+
+    private ColumnDefinition SidebarColumn => ShellRoot.ColumnDefinitions[0];
+
+    internal void RestoreLayout(MainWindowPreferences preferences)
+    {
+        SidebarColumn.Width = new GridLength(preferences.SidebarWidth);
+        var screen = Screens.ScreenFromWindow(this) ?? Screens.Primary;
+        var width = Math.Max(MinWidth, preferences.Width);
+        var height = Math.Max(MinHeight, preferences.Height);
+        if (screen is not null)
+        {
+            var area = screen.WorkingArea;
+            width = Math.Min(width, Math.Max(MinWidth, area.Width / DesktopScaling));
+            height = Math.Min(height, Math.Max(MinHeight, area.Height / DesktopScaling));
+            Position = new PixelPoint(area.X + Math.Max(0, area.Width - (int)Math.Round(width * DesktopScaling)) / 2,
+                area.Y + Math.Max(0, area.Height - (int)Math.Round(height * DesktopScaling)) / 2);
+        }
+        Width = width;
+        Height = height;
+        _normalSize = new Size(width, height);
+        // Let the native window apply its normal size before maximizing.
+        if (preferences.IsMaximized)
+            Dispatcher.UIThread.Post(() => WindowState = WindowState.Maximized, DispatcherPriority.Loaded);
+    }
+
+    internal MainWindowPreferences CaptureLayout(MainWindowPreferences current) => current with
+    {
+        Width = _normalSize.Width,
+        Height = _normalSize.Height,
+        SidebarWidth = SidebarColumn.Width.Value,
+        IsMaximized = _maximized
+    };
 
     /// <summary>Binds the window accelerators to the shared shortcut catalog and keeps them in sync.</summary>
     internal void AttachShortcuts(ShortcutService shortcuts)
@@ -178,6 +226,12 @@ public partial class MainWindow : Window
 
     private void OnToggleDesktopLyrics(object? sender, RoutedEventArgs args) => ToggleDesktopLyrics();
 
+    private void OnUnlockDesktopLyrics(object? sender, RoutedEventArgs args)
+    {
+        _desktopLyrics?.SetLocked(false);
+        DesktopLyricsUnlockButton.IsVisible = false;
+    }
+
     internal void ToggleDesktopLyrics()
     {
         if (_desktopLyrics is not null)
@@ -201,9 +255,11 @@ public partial class MainWindow : Window
         _preserveDesktopLyricsPreference = false;
         var window = new DesktopLyricsWindow { DataContext = vm.Lyrics };
         _desktopLyrics = window;
+        window.Locked += (_, _) => DesktopLyricsUnlockButton.IsVisible = true;
         window.Closed += (_, _) =>
         {
             _desktopLyrics = null;
+            DesktopLyricsUnlockButton.IsVisible = false;
             IsDesktopLyricsOpen = false;
             if (!_preserveDesktopLyricsPreference)
                 vm.SharedContext.Settings.Apply<DesktopLyricsPreferences>(value => value with { IsEnabled = false });
@@ -457,7 +513,7 @@ public partial class MainWindow : Window
             {
                 Navigation.Current: LibraryViewModel { CanEditPlaylistArtwork: true, SelectedPlaylist: { } playlist } vm
             }) return;
-        var result = await new PlaylistDialog(playlist, artworkLoader: vm.ArtworkLoader, artworkUri: vm.PlaylistArtworkUri,
+        var result = await new PlaylistDialog(playlist, artworkLoader: vm.ArtworkLoader, artworkUri: vm.CustomPlaylistArtworkUri,
             canEditDetails: vm.CanEditPlaylist).ShowDialog<PlaylistEditResult?>(this);
         if (result is not null)
             await vm.UpdatePlaylistAsync(playlist, result.Name, result.Description, result.ArtworkChanged, result.ArtworkFile);

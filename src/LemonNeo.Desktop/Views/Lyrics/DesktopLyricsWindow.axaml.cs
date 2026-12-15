@@ -25,6 +25,8 @@ public partial class DesktopLyricsWindow : Window
     private LyricsViewModel? _viewModel;
     private bool _isVertical;
 
+    internal event EventHandler? Locked;
+
     public DesktopLyricsWindow()
     {
         InitializeComponent();
@@ -97,8 +99,8 @@ public partial class DesktopLyricsWindow : Window
         Grid.SetRow(DesktopLyricsTimeline, vertical ? 0 : 1);
         ToolbarLayout.ColumnDefinitions = new ColumnDefinitions(vertical ? "*" : "*,Auto,*");
         ToolbarLayout.RowDefinitions = new RowDefinitions(vertical ? "Auto,Auto,Auto" : "*");
-        ToolbarDragHandle.HorizontalAlignment = vertical ? HorizontalAlignment.Center : HorizontalAlignment.Left;
-        ToolbarDragHandle.Margin = vertical ? new Thickness(0, 0, 0, 12) : default;
+        DesktopLyricsLockButton.HorizontalAlignment = vertical ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+        DesktopLyricsLockButton.Margin = vertical ? new Thickness(0, 0, 0, 12) : default;
         Grid.SetColumn(ToolbarButtons, vertical ? 0 : 1);
         Grid.SetRow(ToolbarButtons, vertical ? 1 : 0);
         ToolbarButtons.Orientation = vertical ? Orientation.Vertical : Orientation.Horizontal;
@@ -183,7 +185,7 @@ public partial class DesktopLyricsWindow : Window
 
     private WindowEdge? ResizeEdge(Point point)
     {
-        const int grip = 6;
+        const int grip = 12;
         var left = point.X >= 0 && point.X < grip;
         var right = point.X > Bounds.Width - grip && point.X <= Bounds.Width;
         var top = point.Y >= 0 && point.Y < grip;
@@ -218,6 +220,7 @@ public partial class DesktopLyricsWindow : Window
 
     private void OnResizeMoved(object? sender, PointerEventArgs args)
     {
+        if (!CanResize) return;
         if (_resizingEdge is { } edge)
         {
             var point = this.PointToScreen(args.GetPosition(this));
@@ -256,7 +259,7 @@ public partial class DesktopLyricsWindow : Window
 
     private void OnDragWindow(object? sender, PointerPressedEventArgs args)
     {
-        if (!args.GetCurrentPoint(this).Properties.IsLeftButtonPressed || args.Source is not Visual source) return;
+        if (!CanResize || !args.GetCurrentPoint(this).Properties.IsLeftButtonPressed || args.Source is not Visual source) return;
         if (source.GetSelfAndVisualAncestors().OfType<Button>().Any()) return;
         args.Handled = true;
         BeginMoveDrag(args);
@@ -272,6 +275,17 @@ public partial class DesktopLyricsWindow : Window
     {
         DesktopLyricsPlatform.SetSettingsInputEnabled(this, false);
         HoverCard.Classes.Set("settingsOpen", false);
+    }
+
+    private void OnLockWindow(object? sender, RoutedEventArgs args) => SetLocked(true);
+
+    internal void SetLocked(bool locked)
+    {
+        DesktopLyricsPlatform.SetLocked(this, locked);
+        HoverCard.IsHitTestVisible = !locked;
+        HoverCard.Classes.Set("locked", locked);
+        Cursor = null;
+        if (locked) Locked?.Invoke(this, EventArgs.Empty);
     }
 
     private void OnCloseWindow(object? sender, RoutedEventArgs args)

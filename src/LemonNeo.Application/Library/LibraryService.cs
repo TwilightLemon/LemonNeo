@@ -185,7 +185,6 @@ public sealed class LibraryService(ILibraryRepository repository)
                 AddedAt = item.AddedAt,
                 DecodeProfile = item.DecodeProfile,
                 HasMetadataOverride = item.HasMetadataOverride,
-                ExternalIdOverrides = item.ExternalIdOverrides.ToArray(),
                 Track = item.Track with
                 {
                     Artists = item.Track.Artists.ToArray(),

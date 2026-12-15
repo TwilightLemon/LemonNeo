@@ -13,7 +13,7 @@ public sealed partial class PlaybackSessionService
     private sealed class Preload(PlaybackQueueState queue, IReadOnlyList<PlaybackQueueItem> candidates,
         PlaybackRequest request, PlaybackResolver resolver)
     {
-        public PlaybackQueueState Queue { get; } = queue;
+        public PlaybackQueueState Queue { get; set; } = queue;
         public int Skipped { get; private set; }
         public PlaybackQueueItem Item => candidates[Skipped];
         public IReadOnlyList<PlaybackQueueItem> Remaining => Skipped == 0 ? candidates : candidates.Skip(Skipped).ToArray();

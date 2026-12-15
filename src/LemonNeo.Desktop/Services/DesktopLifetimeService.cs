@@ -12,7 +12,7 @@ public sealed class DesktopLifetimeService : IDisposable
     private readonly IClassicDesktopStyleApplicationLifetime _desktop;
     private readonly Action _exitApplication;
     private readonly Func<Task> _initialize;
-    private readonly bool _keepRunningOnClose;
+    private readonly Func<bool> _keepRunningOnClose;
     private readonly Action? _prepareForBackground;
     private readonly Func<Task> _shutdown;
     private readonly Window _window;
@@ -21,7 +21,7 @@ public sealed class DesktopLifetimeService : IDisposable
     private Task? _shutdownTask;
 
     public DesktopLifetimeService(IClassicDesktopStyleApplicationLifetime desktop, Window window,
-        bool keepRunningOnClose, Func<Task> initialize, Func<Task> shutdown,
+        Func<bool> keepRunningOnClose, Func<Task> initialize, Func<Task> shutdown,
         IActivatableLifetime? activationLifetime = null, Action? prepareForBackground = null,
         Action? exitApplication = null)
     {
@@ -59,8 +59,8 @@ public sealed class DesktopLifetimeService : IDisposable
     {
         if (_shutdownComplete) return;
         args.Cancel = true;
-        if (!_shutdownStarted && _keepRunningOnClose &&
-            args.CloseReason is WindowCloseReason.WindowClosing or WindowCloseReason.Undefined)
+        if (!_shutdownStarted && (args.CloseReason is WindowCloseReason.WindowClosing or WindowCloseReason.Undefined) &&
+            _keepRunningOnClose())
         {
             _prepareForBackground?.Invoke();
             _window.Hide();

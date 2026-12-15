@@ -1,0 +1,160 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:i18n="using:LemonNeo.Desktop.Services" xmlns:vm="using:LemonNeo.Desktop.ViewModels.Metadata"
+        xmlns:shared="using:LemonNeo.Desktop.Controls.Shared"
+        x:Class="LemonNeo.Desktop.Views.Metadata.MatchTracksDialog"
+        Classes="acrylicDialog" Width="980" Height="710" MinWidth="810" MinHeight="510"
+        Title="{Translate {x:Static i18n:LanguageManager+Keys.MatchTracks}}" WindowStartupLocation="CenterOwner">
+    <Window.Styles>
+        <Style Selector="ListBox#Tracks > ListBoxItem">
+            <Setter Property="Padding" Value="8,9" />
+        </Style>
+        <Style Selector="TextBlock.changed">
+            <Setter Property="Foreground" Value="{DynamicResource Brush.AccentText}" />
+        </Style>
+        <Style Selector="TextBox.changed">
+            <Setter Property="Background" Value="{DynamicResource Brush.Selection}" />
+        </Style>
+    </Window.Styles>
+    <Window.Resources>
+        <DataTemplate x:Key="FieldRow" x:DataType="vm:MatchField">
+            <Grid ColumnDefinitions="108,*,16,1.35*" ColumnSpacing="8" Margin="0,3">
+                <TextBlock Grid.ColumnSpan="{Binding LabelSpan}" Text="{Binding Label}" Classes.changed="{Binding Changed}" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Label}" />
+                <TextBlock Grid.Column="1" Text="{Binding Before}" IsVisible="{Binding ShowBefore}" Classes="muted" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Before}" />
+                <Path Grid.Column="2" Classes="icon small accent" Data="{StaticResource Icon.ArrowRight}" IsVisible="{Binding Changed}" />
+                <TextBox Grid.Column="3" Classes="toolbarSearch" Classes.changed="{Binding Changed}"
+                         Text="{Binding Value, Mode=TwoWay}" AutomationProperties.Name="{Binding Label}" />
+            </Grid>
+        </DataTemplate>
+    </Window.Resources>
+    <Grid RowDefinitions="Auto,*,Auto" RowSpacing="16" Margin="22,16,22,20">
+        <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="12">
+            <Path Classes="icon large accent" Data="{StaticResource Icon.MatchTracks}" />
+            <TextBlock Grid.Column="1" Classes="section" Text="{Translate {x:Static i18n:LanguageManager+Keys.MatchTracks}}" />
+            <TextBlock Grid.Column="2" Name="PlaylistLabel" Classes="muted" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+        </Grid>
+        <Grid Grid.Row="1" ColumnDefinitions="2*,5*" ColumnSpacing="16" Name="Workspace">
+            <Grid RowDefinitions="Auto,*">
+                <CheckBox Name="SelectChanges" IsVisible="False" Margin="8,0,0,6" Click="OnSelectChanges"
+                          Content="{Translate {x:Static i18n:LanguageManager+Keys.MatchSelectChanges}}" />
+                <ListBox Name="Tracks" Grid.Row="1" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         SelectionChanged="OnSelectTrack" SelectionMode="AlwaysSelected">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:MatchTrackDraft">
+                            <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8">
+                                <CheckBox IsVisible="{Binding Ready}" IsEnabled="{Binding HasChanges}" MinWidth="20"
+                                          IsChecked="{Binding Included, Mode=TwoWay}" AutomationProperties.Name="{Binding Original.Title}" />
+                                <shared:Artwork Grid.Column="1" Width="38" Height="38" CornerRadius="7"
+                                                Loader="{Binding Loader}" SourceUri="{Binding Cover}" />
+                                <StackPanel Grid.Column="2" Spacing="3" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Original.Title}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Original.Title}" />
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                                        <TextBlock Text="{Binding Artists}" Classes="caption" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Status}" Classes="caption" Classes.changed="{Binding HasChanges}" />
+                                    </Grid>
+                                </StackPanel>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </Grid>
+            <Border Grid.Column="1" Classes="card" Padding="0">
+                <Grid>
+                    <ScrollViewer Name="Setup">
+                        <StackPanel MaxWidth="360" Margin="24" VerticalAlignment="Center" Spacing="12">
+                            <TextBlock Classes="section" Text="{Translate {x:Static i18n:LanguageManager+Keys.MatchSources}}" />
+                            <TextBlock Name="Hint" Classes="muted" TextWrapping="Wrap"
+                                       Text="{Translate {x:Static i18n:LanguageManager+Keys.MatchSourceHint}}" />
+                            <StackPanel Name="Sources" Spacing="6" Margin="0,8" />
+                        </StackPanel>
+                    </ScrollViewer>
+                    <StackPanel Name="Searching" IsVisible="False" MaxWidth="320" VerticalAlignment="Center" Spacing="16">
+                        <Path Classes="icon extraLarge accent" Data="{StaticResource Icon.Search}" />
+                        <TextBlock Name="ProgressLabel" HorizontalAlignment="Center" />
+                        <ProgressBar Name="ProgressBar" />
+                    </StackPanel>
+                    <ScrollViewer Name="Review" IsVisible="False">
+                        <ContentControl Name="Details" Margin="18,14,22,16" HorizontalContentAlignment="Stretch">
+                            <ContentControl.ContentTemplate>
+                                <DataTemplate x:DataType="vm:MatchTrackDraft">
+                                    <StackPanel Spacing="8">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <TextBlock Text="{Binding SourceLabel}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                            <Button Grid.Column="1" Classes="ghost compact" Command="{Binding ResetCommand}">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <Path Classes="icon small" Data="{StaticResource Icon.Reset}" />
+                                                    <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.MatchReset}}" />
+                                                </StackPanel>
+                                            </Button>
+                                        </Grid>
+                                        <ItemsControl ItemsSource="{Binding Platforms}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:MatchPlatform">
+                                                    <Grid ColumnDefinitions="108,*" ColumnSpacing="8" Margin="0,3">
+                                                        <StackPanel VerticalAlignment="Center" Spacing="3">
+                                                            <TextBlock Text="{Binding Namespace}" TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock Text="{Binding Status}" IsVisible="{Binding HasChoices}" Classes="caption" />
+                                                        </StackPanel>
+                                                        <TextBlock Grid.Column="1" Margin="12,0" VerticalAlignment="Center" Classes="muted"
+                                                                   Text="{Binding Status}" IsVisible="{Binding !HasChoices}" />
+                                                        <ComboBox Grid.Column="1"
+                                                                  IsVisible="{Binding HasChoices}" MaxDropDownHeight="320"
+                                                                  ItemsSource="{Binding Choices}" SelectedItem="{Binding Selection, Mode=TwoWay}"
+                                                                  AutomationProperties.Name="{Binding Namespace}">
+                                                            <ComboBox.ItemTemplate>
+                                                                <DataTemplate x:DataType="vm:MatchChoice">
+                                                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" ToolTip.Tip="{Binding Hint}">
+                                                                        <shared:Artwork Width="34" Height="34" CornerRadius="6" IsVisible="{Binding HasTrack}"
+                                                                                        Loader="{Binding Loader}" SourceUri="{Binding Cover}" />
+                                                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center" MaxWidth="420">
+                                                                            <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                                                            <TextBlock Text="{Binding Details}" Classes="caption" IsVisible="{Binding HasTrack}" TextTrimming="CharacterEllipsis" />
+                                                                        </StackPanel>
+                                                                        <TextBlock Grid.Column="2" Text="{Binding Score}" Classes="changed" VerticalAlignment="Center" />
+                                                                    </Grid>
+                                                                </DataTemplate>
+                                                            </ComboBox.ItemTemplate>
+                                                        </ComboBox>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <TextBlock IsVisible="{Binding HasErrors}" Text="{Binding Errors}" Foreground="{DynamicResource Brush.Danger}" TextWrapping="Wrap" />
+                                        <Grid ColumnDefinitions="108,*,16,1.35*" ColumnSpacing="8" Margin="0,8,0,0">
+                                            <TextBlock Grid.Column="1" Classes="caption" Text="{Translate {x:Static i18n:LanguageManager+Keys.BeforeMatch}}" />
+                                            <TextBlock Grid.Column="3" Classes="caption" Margin="10,0" Text="{Translate {x:Static i18n:LanguageManager+Keys.AfterMatch}}" />
+                                        </Grid>
+                                        <ItemsControl ItemsSource="{Binding Fields}" ItemTemplate="{StaticResource FieldRow}" />
+                                        <TextBlock Classes="caption changed" Text="{Binding AlbumIdChange}" IsVisible="{Binding HasAlbumIdChange}" TextWrapping="Wrap" />
+                                        <StackPanel IsVisible="{Binding HasIds}" Spacing="6">
+                                            <TextBlock FontWeight="SemiBold" Text="{Translate {x:Static i18n:LanguageManager+Keys.ExternalIds}}" />
+                                            <TextBlock Classes="caption" IsVisible="{Binding HasExistingIds}" Text="{Binding ExistingIds}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding ExistingIds}" />
+                                            <ItemsControl ItemsSource="{Binding AddedIds}" ItemTemplate="{StaticResource FieldRow}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ContentControl.ContentTemplate>
+                        </ContentControl>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+        </Grid>
+        <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+            <TextBlock Name="Summary" Classes="muted" VerticalAlignment="Center" TextWrapping="Wrap" />
+            <Button Grid.Column="1" Name="CancelButton" IsCancel="True" Click="OnCancel" Content="{Translate {x:Static i18n:LanguageManager+Keys.Cancel}}" />
+            <Button Grid.Column="2" Name="SearchButton" Classes="primary" Click="OnSearch" IsDefault="True">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Path Classes="icon small" Data="{StaticResource Icon.Search}" />
+                    <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.MatchSearch}}" />
+                </StackPanel>
+            </Button>
+            <Button Grid.Column="2" Name="SaveButton" Classes="primary" IsVisible="False" Click="OnSave">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Path Classes="icon small" Data="{StaticResource Icon.Save}" />
+                    <TextBlock Name="SaveLabel" />
+                </StackPanel>
+            </Button>
+        </Grid>
+    </Grid>
+</Window>

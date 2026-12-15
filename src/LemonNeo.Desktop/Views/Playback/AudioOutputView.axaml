@@ -5,11 +5,11 @@
     x:Class="LemonNeo.Desktop.Views.Playback.AudioOutputView" x:DataType="vm:AudioOutputViewModel" x:Name="Panel">
     <StackPanel Spacing="7">
         <TextBlock Classes="caption" Text="{Translate {x:Static i18n:LanguageManager+Keys.AudioOutputBackend}}" />
-        <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Backends}" SelectedItem="{Binding SelectedBackend}"
+        <ComboBox ItemsSource="{Binding Backends}" SelectedItem="{Binding SelectedBackend}"
                   AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.AudioOutputBackend}}" />
         <TextBlock Classes="caption" Text="{Translate {x:Static i18n:LanguageManager+Keys.AudioOutputDevice}}" />
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-            <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Devices}" SelectedItem="{Binding SelectedDevice}"
+            <ComboBox ItemsSource="{Binding Devices}" SelectedItem="{Binding SelectedDevice}"
                       AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.AudioOutputDevice}}" />
             <Button Grid.Column="1" Command="{Binding RefreshDevicesCommand}" Content="{Translate {x:Static i18n:LanguageManager+Keys.AudioOutputRefreshDevices}}" />
         </Grid>

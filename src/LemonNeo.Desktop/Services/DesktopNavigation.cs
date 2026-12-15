@@ -136,18 +136,19 @@ public sealed class DesktopNavigation : ObservableObject, IAsyncDisposable
             if (_disposed) return;
             if (_currentEntry.Route == route && _currentEntry.Playlist == playlist) return;
             var entry = new HistoryEntry(route, playlist);
-            if (route == DesktopRoutes.MatchPlaylist)
-            {
-                entry.TransientPage = _factory(route, playlist);
-                entry.TransientPage.SetNavigationActive(false);
-                Own(entry.TransientPage);
-            }
             await NavigateToNewEntryAsync(entry);
         }
         finally
         {
             _gate.Release();
         }
+    }
+
+    internal async Task ShowAboutAsync()
+    {
+        await NavigateAsync(DesktopRoutes.Tools);
+        if (Host.NavigationStack.LastOrDefault() is ContentPage { Content: ToolsView tools })
+            tools.ShowAbout();
     }
 
     public async Task OpenEditorAsync(TrackRow row, bool isNew = false)
@@ -509,7 +510,6 @@ public sealed class DesktopNavigation : ObservableObject, IAsyncDisposable
             CatalogDetailViewModel => new CatalogDetailView(),
             LyricsViewModel => new LyricsView(), TrackEditorPageViewModel => new TrackEditorView(),
             ToolsViewModel => new ToolsView(),
-            MatchPlaylistPageViewModel => new MatchPlaylistView(),
             SettingsViewModel => new SettingsView(),
             _ => throw new ArgumentException($"No view registered for {model.GetType().Name}.")
         };

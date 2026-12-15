@@ -28,14 +28,14 @@
         <Style Selector="Border#HoverCard">
             <Setter Property="Background" Value="#01000000" />
         </Style>
-        <Style Selector="Border#HoverCard:pointerover, Border#HoverCard.settingsOpen">
+        <Style Selector="Border#HoverCard:not(.locked):pointerover, Border#HoverCard.settingsOpen">
             <Setter Property="Background" Value="#D9202328" />
         </Style>
         <Style Selector="Border#Toolbar">
             <Setter Property="Opacity" Value="0" />
             <Setter Property="IsHitTestVisible" Value="False" />
         </Style>
-        <Style Selector="Border#HoverCard:pointerover Border#Toolbar, Border#HoverCard.settingsOpen Border#Toolbar">
+        <Style Selector="Border#HoverCard:not(.locked):pointerover Border#Toolbar, Border#HoverCard.settingsOpen Border#Toolbar">
             <Setter Property="Opacity" Value="1" />
             <Setter Property="IsHitTestVisible" Value="True" />
         </Style>
@@ -46,12 +46,11 @@
             <Setter Property="MinHeight" Value="34" />
             <Setter Property="Padding" Value="7" />
         </Style>
+        <Style Selector="Button.desktopControl Path.icon:not(.transport)">
+            <Setter Property="Stroke" Value="White" />
+        </Style>
         <Style Selector="Button.desktopControl.transport">
             <Setter Property="Padding" Value="0" />
-        </Style>
-        <Style Selector="Button.lineMode.active">
-            <Setter Property="Background" Value="{DynamicResource Brush.AccentSoft}" />
-            <Setter Property="Foreground" Value="{DynamicResource Brush.AccentText}" />
         </Style>
     </Window.Styles>
     <!--  A nearly transparent input surface receives hover/drag on both native backends.  -->
@@ -64,13 +63,15 @@
         <Grid Name="DesktopLayout" RowDefinitions="40,*">
             <Border Name="Toolbar" VerticalAlignment="Center">
                 <Grid Name="ToolbarLayout" ColumnDefinitions="*,Auto,*">
-                    <Path
-                        Classes="icon onDark"
-                        Data="{StaticResource Icon.DragHandle}"
+                    <Button
+                        AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.LockDesktopLyrics}}"
+                        Classes="ghost icon desktopControl"
+                        Click="OnLockWindow"
                         HorizontalAlignment="Left"
-                        Name="ToolbarDragHandle"
-                        Opacity="0.75"
-                        ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.DragDesktopLyrics}}" />
+                        Name="DesktopLyricsLockButton"
+                        ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.LockDesktopLyrics}}">
+                        <Path Classes="icon" Data="{StaticResource Icon.Lock}" />
+                    </Button>
                     <StackPanel
                         Grid.Column="1"
                         Name="ToolbarButtons"
@@ -139,10 +140,10 @@
                                         <StackPanel Spacing="8">
                                             <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.LyricsDisplayMode}}" />
                                             <Grid ColumnDefinitions="*,*">
-                                                <Button Classes="lineMode" Classes.active="{Binding IsHorizontalDesktopLyrics}"
+                                                <Button Classes="choice" Classes.active="{Binding IsHorizontalDesktopLyrics}"
                                                     Command="{Binding HorizontalDesktopLyricsCommand}"
                                                     Content="{Translate {x:Static i18n:LanguageManager+Keys.HorizontalLyrics}}" Margin="0,0,4,0" />
-                                                <Button Grid.Column="1" Classes="lineMode" Classes.active="{Binding IsVerticalDesktopLyrics}"
+                                                <Button Grid.Column="1" Classes="choice" Classes.active="{Binding IsVerticalDesktopLyrics}"
                                                     Command="{Binding VerticalDesktopLyricsCommand}"
                                                     Content="{Translate {x:Static i18n:LanguageManager+Keys.VerticalLyrics}}" Margin="4,0,0,0" />
                                             </Grid>
@@ -159,13 +160,13 @@
                                             <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.DesktopLyricsLines}}" />
                                             <Grid ColumnDefinitions="*,*">
                                                 <Button
-                                                    Classes="lineMode"
+                                                    Classes="choice"
                                                     Classes.active="{Binding IsSingleDesktopLine}"
                                                     Command="{Binding SingleDesktopLineCommand}"
                                                     Content="{Translate {x:Static i18n:LanguageManager+Keys.SingleLyricLine}}"
                                                     Margin="0,0,4,0" />
                                                 <Button
-                                                    Classes="lineMode"
+                                                    Classes="choice"
                                                     Classes.active="{Binding IsTwoDesktopLines}"
                                                     Command="{Binding TwoDesktopLinesCommand}"
                                                     Content="{Translate {x:Static i18n:LanguageManager+Keys.TwoLyricLines}}"

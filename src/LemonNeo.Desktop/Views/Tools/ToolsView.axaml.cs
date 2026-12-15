@@ -11,6 +11,8 @@ public partial class ToolsView : UserControl
         InitializeComponent();
     }
 
+    internal void ShowAbout() => AboutTab.IsSelected = true;
+
     private void OnDependencyWebsiteClicked(object? sender, RoutedEventArgs args)
     {
         if (sender is not Control { Tag: string address } ||

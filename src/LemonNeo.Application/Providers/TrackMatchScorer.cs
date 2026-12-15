@@ -8,10 +8,12 @@ internal static partial class TrackMatchScorer
 {
     public static (double Confidence, string Level) Compare(Track original, Track candidate)
     {
-        if (original.Id == candidate.Id || SharesSongId(original, candidate)) return (1, "Same ID");
+        // A partial identity collision (e.g. matching MID but a different numeric ID) is unsafe.
+        var conflict = HasConflictingSongId(original, candidate);
+        if (!conflict && (original.Id == candidate.Id || SharesSongId(original, candidate))) return (1, "Same ID");
 
-        // Like Lyricify's CompareHelper, compare each field independently and redistribute
-        // the weight of optional fields when one side has no value.
+        // The original determines which evidence is available. Dropping a missing candidate
+        // field from the denominator would let a sparse result tie a confirmed release.
         var title = CompareTitle(original.Title, candidate.Title);
         var artists = NormalizeArtists(original);
         var candidateArtists = NormalizeArtists(candidate);
@@ -29,13 +31,14 @@ internal static partial class TrackMatchScorer
 
         if (title < 0.82) confidence = Math.Min(confidence, 0.69);
         if (artist is null or < 1) confidence = Math.Min(confidence, 0.79);
-        if (HasConflictingSongId(original, candidate)) return (Math.Min(confidence, 0.74), "Different song ID");
+        if (conflict) return (Math.Min(confidence, 0.74), "Different song ID");
 
         var editions = Editions(original);
         if (!editions.SetEquals(Editions(candidate)) ||
-            editions.Count > 0 && title < 0.95)
+            editions.Count > 0 && EditionTitle(original.Title) != EditionTitle(candidate.Title))
             return (Math.Min(confidence, 0.74), "Different edition");
         if (duration is 0) return (Math.Min(confidence, 0.74), "Different duration");
+        if (duration is 0.5) confidence = Math.Min(confidence, 0.84);
 
         return (Math.Min(confidence, 0.99), confidence switch
         {
@@ -53,6 +56,22 @@ internal static partial class TrackMatchScorer
         }
     }
 
+    internal static string SearchText(string text)
+    {
+        // Strip balanced annotations only. Preserve unpaired brackets and the original text
+        // when the entire title is enclosed. Do not normalize the user's explicit search input.
+        var result = text;
+        for (var depth = 0; depth < 8; depth++)
+        {
+            var next = Annotation().Replace(result, match =>
+                match.Index == 0 && match.Length < result.Length && char.IsLetterOrDigit(result[match.Length])
+                    ? match.Value : " ");
+            if (next == result) break;
+            result = next;
+        }
+        return string.IsNullOrWhiteSpace(result) ? text.Trim() : WhiteSpace().Replace(result.Trim(), " ");
+    }
+
     private static double CompareTitle(string left, string right)
     {
         var fullLeft = Normalize(left);
@@ -63,15 +82,26 @@ internal static partial class TrackMatchScorer
         var baseLeft = Normalize(TitleSuffix().Replace(left.Normalize(NormalizationForm.FormKC), ""));
         var baseRight = Normalize(TitleSuffix().Replace(right.Normalize(NormalizationForm.FormKC), ""));
         if (baseLeft.Length > 0 && baseLeft == baseRight) return 0.88;
+        var simpleLeft = Normalize(SearchText(left));
+        if (simpleLeft.Length > 0 && simpleLeft == Normalize(SearchText(right))) return 0.88;
         return Similarity(fullLeft, fullRight);
     }
 
-    private static double? CompareAlbum(string? left, string? right) =>
-        !string.IsNullOrWhiteSpace(left) && !string.IsNullOrWhiteSpace(right) ? CompareTitle(left, right) : null;
+    private static double? CompareAlbum(string? left, string? right)
+    {
+        if (string.IsNullOrWhiteSpace(left)) return null;
+        const double unconfirmedRelease = 0.4;
+        if (string.IsNullOrWhiteSpace(right)) return unconfirmedRelease;
+        // A deluxe/radio reissue can share title, artist and millisecond duration with the
+        // original. Reserve enough of the album weight to distinguish an exact release.
+        var similarity = CompareTitle(left, right);
+        return similarity == 1 ? 1 : similarity * unconfirmedRelease;
+    }
 
     private static double? CompareDuration(TimeSpan? left, TimeSpan? right)
     {
-        if (left is not { TotalSeconds: > 0 } actual || right is not { TotalSeconds: > 0 } candidate) return null;
+        if (left is not { TotalSeconds: > 0 } actual) return null;
+        if (right is not { TotalSeconds: > 0 } candidate) return 0.8;
         var difference = Math.Abs((actual - candidate).TotalSeconds);
         return difference switch
         {
@@ -120,7 +150,7 @@ internal static partial class TrackMatchScorer
         string.Equals(id.Kind, other.Kind, StringComparison.OrdinalIgnoreCase);
 
     private static HashSet<string> NormalizeArtists(Track track) =>
-        track.Artists.SelectMany(artist => ArtistSeparator().Split(artist.Name))
+        track.Artists.SelectMany(artist => ArtistSeparator().Split(SearchText(artist.Name)))
             .Select(Normalize).Where(name => name.Length > 0).ToHashSet();
 
     private static string Normalize(string? value)
@@ -132,23 +162,42 @@ internal static partial class TrackMatchScorer
         return text.ToString();
     }
 
-    private static HashSet<string> Editions(Track track) => EditionPattern().Matches($"{track.Title} {track.Album?.Title}")
-        .Select(match => match.Value.ToUpperInvariant() switch
-        {
-            "现场" or "現場" or "演唱会" or "演唱會" => "LIVE",
-            "混音" => "REMIX",
-            "伴奏" => "INSTRUMENTAL",
-            "翻唱版" => "COVER",
-            "REMASTERED" => "REMASTER",
-            var edition => edition
-        }).ToHashSet();
+    // Normalize equivalent version labels without dropping the venue, year or remix artist.
+    private static string EditionTitle(string title) =>
+        Normalize(EditionPattern().Replace(title.Normalize(NormalizationForm.FormKC), EditionName));
 
-    [GeneratedRegex(@"\b(?:live|remix|acoustic|instrumental|karaoke|demo|cover|remaster(?:ed)?|radio edit)\b|现场|現場|演唱会|演唱會|混音|伴奏|翻唱版",
+    private static HashSet<string> Editions(Track track) => EditionPattern()
+        .Matches($"{track.Title} {track.Album?.Title}".Normalize(NormalizationForm.FormKC))
+        .Select(EditionName).ToHashSet();
+
+    private static string EditionName(Match match) => match.Value.ToUpperInvariant() switch
+    {
+        "现场" or "現場" or "演唱会" or "演唱會" => "LIVE",
+        "混音" => "REMIX",
+        "伴奏" or "OFF VOCAL" or "INST" => "INSTRUMENTAL",
+        "日语版" or "日文版" or "日語版" or "JAPANESE VER" or "JPN VER" => "JAPANESE VERSION",
+        "韩语版" or "韓語版" or "KOREAN VER" => "KOREAN VERSION",
+        "英文版" or "英语版" or "ENGLISH VER" => "ENGLISH VERSION",
+        "国语版" or "國語版" or "普通话版" or "MANDARIN VER" => "MANDARIN VERSION",
+        "粤语版" or "粵語版" or "广东话版" or "CANTONESE VER" => "CANTONESE VERSION",
+        "翻唱版" => "COVER",
+        "REMASTERED" => "REMASTER",
+        "TAYLOR’S VERSION" => "TAYLOR'S VERSION",
+        var edition => edition
+    };
+
+    [GeneratedRegex(@"\b(?:live|remix|acoustic|instrumental|karaoke|demo|cover|remaster(?:ed)?|radio edit|off vocal|inst|sped up|slowed|reverb|clean|taylor[’']s version|part\s+(?:[ivx]+|\d+)|(?:japanese|jpn|korean|english|mandarin|cantonese) ver(?:sion)?)\b|日语版|日文版|日語版|韩语版|韓語版|英文版|英语版|国语版|國語版|普通话版|粤语版|粵語版|广东话版|加速版|降速版|现场|現場|演唱会|演唱會|混音|伴奏|翻唱版",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex EditionPattern();
 
     [GeneratedRegex(@"(?:\s*(?:\([^()]+\)|\[[^\[\]]+\]|【[^【】]+】)|\s+[-–—]\s+.+)+\s*$")]
     private static partial Regex TitleSuffix();
+
+    [GeneratedRegex(@"\([^()（）\[\]【】]*\)|（[^()（）\[\]【】]*）|\[[^()（）\[\]【】]*\]|【[^()（）\[\]【】]*】|［[^［］]*］")]
+    private static partial Regex Annotation();
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex WhiteSpace();
 
     [GeneratedRegex(@"\s+(?:/|&|＆|／)\s+|[;；、]")]
     private static partial Regex ArtistSeparator();

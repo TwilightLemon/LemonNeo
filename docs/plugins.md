@@ -41,14 +41,16 @@ so source bindings cannot silently follow another account. See [playlist sync](p
 
 - **Playback resolution** (`PlaybackSourceDiscoveryService`). A track carries a native ID plus any
   number of external IDs (ISRC, and per-service namespaces such as `netease`, `qqmusic`, `spotify`).
-  Playback tries the track's own identities first, then — if enabled — expands the track through
-  metadata matching and retries with the matched identities, at each quality in descending order.
-  An existing cache entry short-circuits the search, and an explicit local file always wins.
+  Playback tries all eligible qualities of the track's known identities before asking the host
+  to expand IDs. An explicit local file binding takes priority, including a missing-file error.
+  [Recording ID expansion](playback.md#source-resolution-and-recording-ids) is shared with lyrics.
   Resolution is retried independently per provider, and failures are reported per provider rather
   than aborting the whole attempt.
 - **Metadata matching** (`MetadataService`). The host uses namespaced song search from catalog
-  providers to fetch candidate tracks. It scores candidates, applies the confidence threshold and
-  per-source limit, and reports each source's errors independently.
+  providers to fetch and score candidates. Batch matching skips namespaces already linked to the
+  track and retains all returned candidates for review. The automatic selection takes the top
+  result at or above 80% per namespace. The best selected result supplies missing descriptive
+  fields. Each source reports errors independently.
 - **Quality classification** (`AudioQualities`). Measured stream properties take precedence over a
   provider's declared quality; bitrate alone never establishes lossless or HiRes.
 - **Interaction** (`IInteractivePlugin`). The plugin receives a platform-independent snapshot of the

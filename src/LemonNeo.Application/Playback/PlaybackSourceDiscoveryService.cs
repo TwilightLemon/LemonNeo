@@ -1,5 +1,6 @@
 using LemonNeo.Abstractions.Providers;
 using LemonNeo.Application.Providers;
+using LemonNeo.Core.Exceptions;
 using LemonNeo.Core.Music;
 using LemonNeo.Core.Playback;
 
@@ -11,7 +12,10 @@ public sealed record PlaybackSourceCandidate(
     PlaybackSource Source,
     ExternalMusicId SourceId,
     string ResolutionMethod,
-    bool IsCached = false);
+    bool IsCached = false)
+{
+    public Track? ExpandedTrack { get; init; }
+}
 
 public sealed record PlaybackSourceDiscoveryResult(
     IReadOnlyList<PlaybackSourceCandidate> Candidates,
@@ -24,115 +28,81 @@ public sealed class PlaybackSourceDiscoveryService(
     MetadataService metadataService,
     PlaybackAudioCache audioCache)
 {
-    private const double MinimumMetadataConfidence = 0.85;
     private static readonly MusicIdScheme LocalFileScheme = new(MusicIdNamespaces.File, "path");
     private readonly PlaybackAudioCache _audioCache = audioCache;
 
-    // The detail page inspects every known identity independently, without metadata lookup.
-    public async Task<PlaybackSourceDiscoveryResult> FindKnownAsync(
-        Track track, PlaybackRequest? request = null, CancellationToken cancellationToken = default)
-    {
-        request ??= new PlaybackRequest();
-        var search = new Search(this, request, cancellationToken);
-        var candidates = new List<PlaybackSourceCandidate>();
-        foreach (var identity in GetIdentities(track))
-        {
-            var candidate = LocalFileScheme.Accepts(identity.Id)
-                ? search.ResolveLocalFile(identity)
-                : null;
-            if (candidate is null)
-                foreach (var quality in AudioQualities.SearchOrder(request.Quality))
-                {
-                    candidate = await search.ResolveAsync(identity, quality);
-                    if (candidate is not null) break;
-                }
+    public Task<PlaybackSourceDiscoveryResult> InspectAsync(Track track, PlaybackRequest? request = null,
+        CancellationToken cancellationToken = default) =>
+        DiscoverAsync(track, request ?? new(), cancellationToken, true, null, inspect: true);
 
-            candidate ??= search.UnknownFor(identity);
-            if (candidate is not null) candidates.Add(candidate);
-        }
-
-        return new PlaybackSourceDiscoveryResult(candidates, search.Errors, track);
-    }
-
-    // An explicit local file is the preferred recording; quality ranks the alternatives only.
-    public async Task<PlaybackSourceDiscoveryResult> FindAsync(
+    public Task<PlaybackSourceDiscoveryResult> FindAsync(
         Track track, PlaybackRequest? request = null, CancellationToken cancellationToken = default,
-        bool expandMetadata = true, Task? allowNetwork = null)
+        bool expandMetadata = true, Task? allowNetwork = null) =>
+        DiscoverAsync(track, request ?? new(), cancellationToken, expandMetadata, allowNetwork, inspect: false);
+
+    private async Task<PlaybackSourceDiscoveryResult> DiscoverAsync(Track track, PlaybackRequest request,
+        CancellationToken cancellationToken, bool expandMetadata, Task? allowNetwork, bool inspect)
     {
-        request ??= new PlaybackRequest();
+        cancellationToken.ThrowIfCancellationRequested();
         var search = new Search(this, request, cancellationToken, allowNetwork);
         var known = GetIdentities(track).Where(identity => request.RequiredSourceId is null ||
-                                                           MusicCacheIdentity.GetKey(identity.Id) ==
-                                                           MusicCacheIdentity.GetKey(request.RequiredSourceId))
-            .ToArray();
-        foreach (var identity in known.Where(identity => LocalFileScheme.Accepts(identity.Id)))
-            if (search.ResolveLocalFile(identity) is { } local)
-                return new PlaybackSourceDiscoveryResult([local], search.Errors, track);
-
+            MusicCacheIdentity.Normalize(identity.Id) == MusicCacheIdentity.Normalize(request.RequiredSourceId)).ToList();
         var qualities = AudioQualities.SearchOrder(request.Quality).ToArray();
-        if (request.PreferCachedResources && await search.FindCachedAsync(known, qualities) is { } cached)
-            return new PlaybackSourceDiscoveryResult([cached], search.Errors, track);
-
-        // Multiple external namespaces mean this track has already been expanded, regardless of ID kind.
-        var hasExpandedSources = track.ExternalIds.Select(id => id.Namespace)
-            .Distinct(StringComparer.OrdinalIgnoreCase).Skip(1).Any();
-        List<SourceIdentity>? expanded =
-            expandMetadata && request.RequiredSourceId is null && !hasExpandedSources ? null : [];
-        var metadataExpanded = false;
-        var updatedTrack = track;
-        foreach (var quality in qualities)
+        var files = known.Where(i => LocalFileScheme.Accepts(i.Id)).ToArray();
+        PlaybackSourceCandidate? first = null;
+        if (files.Length > 0 && (request.RequiredSourceProviderId is null ||
+            request.RequiredSourceProviderId.Equals("local", StringComparison.OrdinalIgnoreCase)))
         {
-            foreach (var identity in known)
-                if (await search.ResolveAsync(identity, quality) is { } candidate)
-                    return new PlaybackSourceDiscoveryResult([candidate], search.Errors, updatedTrack,
-                        metadataExpanded);
-
-            if (expanded is null)
+            first = files.Select(search.ResolveLocalFile).FirstOrDefault(c => c is not null)
+                ?? throw new PlaybackSourceUnavailableException(
+                    $"Local file not found: {files[0].Id.Value}. Remove the file binding in track details to use other sources.");
+        }
+        known.RemoveAll(i => LocalFileScheme.Accepts(i.Id));
+        first ??= await ResolveBestAsync(known);
+        IdentityExpansion? expansion = null;
+        if (first is null && expandMetadata && request.RequiredSourceId is null)
+        {
+            var schemes = SelectedProviders(request).SelectMany(p => p.AcceptedIdSchemes).ToArray();
+            if (schemes.Length > 0)
             {
-                expanded = [];
-                var namespaces = SelectedProviders(request).SelectMany(p => p.AcceptedIdSchemes)
-                    .Select(s => s.Namespace).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-                if (namespaces.Length > 0)
-                {
-                    metadataExpanded = true;
-                    if (allowNetwork is not null) await allowNetwork.WaitAsync(cancellationToken);
-                    var lookup = await metadataService.LookupAsync(track, namespaces, 2,
-                        MinimumMetadataConfidence, cancellationToken: cancellationToken);
-                    foreach (var error in lookup.SourceErrors) search.Errors[$"metadata/{error.Key}"] = error.Value;
-                    var seen = known.Select(i => MusicCacheIdentity.GetKey(i.Id)).ToHashSet();
-                    foreach (var match in lookup.Matches.Where(m => m.Confidence >= MinimumMetadataConfidence)
-                                 .OrderByDescending(m => m.Confidence))
-                    foreach (var identity in GetIdentities(match.Track))
-                    {
-                        if (!ProvidersFor(identity, request).Any() ||
-                            !seen.Add(MusicCacheIdentity.GetKey(identity.Id))) continue;
-                        expanded.Add(identity with
-                        {
-                            Method = $"metadata-match:{match.MetadataProviderId}/{match.SourceNamespace}"
-                        });
-                    }
-
-                    // Metadata confidence belongs to the identity match, never to the audio URL.
-                    updatedTrack = track with
-                    {
-                        ExternalIds = track.ExternalIds.Concat(expanded.Select(i => i.Id))
-                            .DistinctBy(MusicCacheIdentity.GetKey).ToArray()
-                    };
-                    if (request.PreferCachedResources &&
-                        await search.FindCachedAsync(expanded, qualities) is { } matchedCache)
-                        return new PlaybackSourceDiscoveryResult([matchedCache], search.Errors, updatedTrack, true);
-                }
+                if (allowNetwork is not null) await allowNetwork.WaitAsync(cancellationToken);
+                expansion = await metadataService.ExpandAsync(track, schemes, cancellationToken);
+                foreach (var error in expansion.Errors) search.Errors[$"metadata/{error.Key}"] = error.Value;
+                var extra = expansion.Ids.Select(id => new SourceIdentity(id, track, null, $"metadata-match:{id.Namespace}"))
+                    .Where(i => ProvidersFor(i, request).Any()).ToArray();
+                first = await ResolveBestAsync(extra);
+                known.AddRange(extra);
             }
-
-            foreach (var identity in expanded)
-                if (await search.ResolveAsync(identity, quality) is { } candidate)
-                    return new PlaybackSourceDiscoveryResult([candidate], search.Errors, updatedTrack,
-                        metadataExpanded);
         }
 
-        var unknown = known.Concat(expanded ?? []).Select(search.UnknownFor).FirstOrDefault(c => c is not null);
-        return new PlaybackSourceDiscoveryResult(unknown is null ? [] : [unknown], search.Errors, updatedTrack,
-            metadataExpanded);
+        var candidates = new List<PlaybackSourceCandidate>();
+        if (first is not null) Add(first);
+        // The editor exposes alternatives after the same winner, sharing attempts and cache reads.
+        if (inspect)
+            foreach (var identity in known)
+            {
+                if (first?.SourceId == identity.Id) continue;
+                if (await ResolveBestAsync([identity]) is { } alternative) Add(alternative);
+            }
+        return new PlaybackSourceDiscoveryResult(candidates, search.Errors,
+            candidates.FirstOrDefault()?.ExpandedTrack ?? track, expansion is not null);
+
+        void Add(PlaybackSourceCandidate candidate)
+        {
+            var updated = expansion?.ForSource(track, candidate.SourceId);
+            candidates.Add(updated is null || ReferenceEquals(updated, track)
+                ? candidate : candidate with { ExpandedTrack = updated });
+        }
+
+        async Task<PlaybackSourceCandidate?> ResolveBestAsync(IReadOnlyList<SourceIdentity> identities)
+        {
+            if (request.PreferCachedResources && await search.FindCachedAsync(identities, qualities) is { } cached)
+                return cached;
+            foreach (var quality in qualities)
+            foreach (var identity in identities)
+                if (await search.ResolveAsync(identity, quality) is { } candidate) return candidate;
+            return identities.Select(search.UnknownFor).FirstOrDefault(c => c is not null);
+        }
     }
 
     private static IEnumerable<SourceIdentity> GetIdentities(Track track)

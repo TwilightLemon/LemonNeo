@@ -10,6 +10,7 @@ using LemonNeo.Desktop.Services;
 using LemonNeo.Desktop.ViewModels.Library;
 using LemonNeo.Desktop.ViewModels.Shared;
 using LemonNeo.Desktop.ViewModels.Shell;
+using LemonNeo.Desktop.Views.Metadata;
 using LemonNeo.Desktop.Views.Shell;
 
 namespace LemonNeo.Desktop.Views.Library;
@@ -93,6 +94,25 @@ public partial class LibraryView : UserControl
     {
         if (DataContext is LibraryViewModel vm && TopLevel.GetTopLevel(this) is MainWindow window)
             await window.MoveToPlaylistAsync(vm.ActionTracks);
+    }
+
+    private async void OnMatchPlaylist(object? sender, RoutedEventArgs args) => await MatchAsync(false);
+    private async void OnMatchSelected(object? sender, RoutedEventArgs args) => await MatchAsync(true);
+
+    private async Task MatchAsync(bool selectedOnly)
+    {
+        if (DataContext is not LibraryViewModel { CanMatchPlaylist: true, SelectedPlaylist: { } playlist } vm ||
+            TopLevel.GetTopLevel(this) is not MainWindow { DataContext: MainViewModel shell } owner) return;
+        var selection = selectedOnly ? vm.ActionTracks.Select(row => row.PlaylistItemId).ToHashSet() : null;
+        var items = TrackSorting.Order(playlist, vm.Sort)
+            .Where(item => selection is null || selection.Contains(item.Id)).ToArray();
+        if (items.Length == 0) return;
+        var context = shell.SharedContext;
+        if (await new MatchTracksDialog(context, playlist, items).ShowDialog<bool>(owner))
+        {
+            context.RefreshLibrary();
+            context.Notifications.Show(context.Text[LanguageManager.Keys.LibrarySaved]);
+        }
     }
 
     private async void OnDuplicates(object? sender, RoutedEventArgs args)

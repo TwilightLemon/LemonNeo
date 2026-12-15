@@ -8,6 +8,7 @@ namespace LemonNeo.Desktop.Platform;
 internal static class DesktopLyricsPlatform
 {
     private const uint NoActivate = 0x08000000, ToolWindow = 0x00000080, AppWindow = 0x00040000;
+    private const uint Layered = 0x00080000, Transparent = 0x00000020;
     private const nuint CanJoinAllSpaces = 1, FullScreenPrimary = 1 << 7, FullScreenAuxiliary = 1 << 8;
 
     private const string ObjectiveC = "/usr/lib/libobjc.A.dylib";
@@ -17,7 +18,20 @@ internal static class DesktopLyricsPlatform
         if (OperatingSystem.IsWindows())
             // Keep style flags through Avalonia updates; do not activate the other app's input focus on click.
             Win32Properties.AddWindowStylesCallback(window, (style, extended) =>
-                (style, (extended | NoActivate | ToolWindow) & ~AppWindow));
+            {
+                extended = (extended | NoActivate | ToolWindow) & ~AppWindow;
+                return (style, window.CanResize ? extended : extended | Layered | Transparent);
+            });
+    }
+
+    public static void SetLocked(Window window, bool locked)
+    {
+        // Changing CanResize also makes Avalonia recompute the Win32 styles via the callback above.
+        window.CanResize = !locked;
+        if (OperatingSystem.IsMacOS() &&
+            window.TryGetPlatformHandle() is IMacOSTopLevelPlatformHandle { NSWindow: var handle } &&
+            handle != IntPtr.Zero)
+            SendSet(handle, Selector("setIgnoresMouseEvents:"), locked ? 1u : 0u);
     }
 
     public static void OnOpened(Window window)

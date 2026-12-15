@@ -155,8 +155,7 @@ public sealed class LibraryHomeViewModel : PageViewModel
         var loader = _host.Get<ArtworkService>();
         Playlists = Context.Playlists.OrderByDescending(p => p.UpdatedAt).Take(_expanded ? int.MaxValue : PreviewCount)
             .Select(p => new HomePlaylist(p.Id, p.Name,
-                PlaylistArtworkFiles.Resolve(_host.StorageLocations.LibraryDirectory, p.ArtworkUri) ??
-                p.Items.FirstOrDefault(i => i.Track.ArtworkUri != null)?.Track.ArtworkUri,
+                PlaylistArtworkFiles.ResolveForDisplay(_host.StorageLocations.LibraryDirectory, p),
                 _text.Format(LanguageManager.Keys.RemoteTrackCount, Count(p.Items.Count)), p.Items.Count > 0,
                 _text.Format(LanguageManager.Keys.HomePlayList, p.Name), loader, _openPlaylist, _playPlaylist)).ToArray();
         OnPropertyChanged(string.Empty);

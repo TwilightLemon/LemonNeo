@@ -84,12 +84,15 @@ public sealed class ArtworkService : IAsyncDisposable
     public Task<LoadedArtwork?> LoadWithDataAsync(Uri uri, CancellationToken cancellationToken = default,
         int decodeWidth = 512) => LoadAsync(uri, cancellationToken, decodeWidth);
 
+    internal static bool CanLoad(Uri? uri) =>
+        uri is { IsAbsoluteUri: true } && (uri.IsFile || uri.Scheme is "http" or "https");
+
     public async Task<LoadedArtwork?> LoadAsync(Uri uri, CancellationToken cancellationToken = default,
         int decodeWidth = 512)
     {
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(decodeWidth);
-        if (!uri.IsAbsoluteUri || !(uri.IsFile || uri.Scheme is "http" or "https")) return null;
+        if (!CanLoad(uri)) return null;
         var key = (uri.AbsoluteUri, decodeWidth);
         Request request;
         lock (_gate)

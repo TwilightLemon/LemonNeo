@@ -4,9 +4,33 @@ using LemonNeo.Core.Music;
 
 namespace LemonNeo.Application.Providers;
 
-public sealed class MetadataService(IProviderRegistry registry, TrackLookupService trackLookup)
+public sealed partial class MetadataService(IProviderRegistry registry, TrackLookupService trackLookup)
 {
     private const int MinimumSearchCandidates = 10;
+    public const double BatchThreshold = 0.80;
+
+    public static bool HasPlatformId(Track track, string ns) =>
+        (track.Id.ProviderId.Equals(ns, StringComparison.OrdinalIgnoreCase) &&
+         !string.IsNullOrWhiteSpace(track.Id.RemoteId)) ||
+        track.ExternalIds.Any(id => ns.Equals(id.Namespace, StringComparison.OrdinalIgnoreCase) &&
+                                    !string.IsNullOrWhiteSpace(id.Value));
+
+    // Retain every returned candidate for review, including results below the automatic threshold.
+    public Task<MetadataLookupResult> LookupMissingAsync(Track track, IReadOnlyList<string>? targets,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var platforms = targets is { Count: > 0 } ? targets : registry.Providers.SelectMany(GetSourceNamespaces);
+        var missing = platforms.Where(ns => !HasPlatformId(track, ns)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        // LookupAsync interprets an empty filter as all namespaces.
+        return missing.Length == 0
+            ? Task.FromResult(new MetadataLookupResult([], new Dictionary<string, string>()))
+            : LookupAsync(track, missing, 20, 0, cancellationToken: cancellationToken, keepAll: true);
+    }
+
+    public static MetadataMatch[] BestPerSource(MetadataLookupResult result) =>
+        result.Matches.Where(m => m.Confidence >= BatchThreshold).OrderByDescending(m => m.Confidence)
+            .DistinctBy(m => m.SourceNamespace, StringComparer.OrdinalIgnoreCase).ToArray();
 
     public static IReadOnlyCollection<string> GetSourceNamespaces(IMusicProvider provider) =>
         provider is ISearchProvider scoped && provider is ICatalogProvider
@@ -16,7 +40,7 @@ public sealed class MetadataService(IProviderRegistry registry, TrackLookupServi
     public static string GetTrackSearchKeyword(Track track)
     {
         return string.Join(" ", new[] { track.Title }.Concat(track.Artists.Select(artist => artist.Name))
-            .Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s.Trim()));
+            .Select(TrackMatchScorer.SearchText).Where(s => s.Length > 0));
     }
 
     public async Task<MetadataLookupResult> LookupAsync(
@@ -25,7 +49,8 @@ public sealed class MetadataService(IProviderRegistry registry, TrackLookupServi
         int limitPerSource = 3,
         double minimumConfidence = 0.8,
         string? searchKeyword = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool keepAll = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var errors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -46,7 +71,7 @@ public sealed class MetadataService(IProviderRegistry registry, TrackLookupServi
             {
                 var request = new SearchRequest(keyword, Math.Max(MinimumSearchCandidates, limitPerSource), sourceNamespace);
                 var results = await ((ISearchProvider)provider).SearchAsync(request, cancellationToken);
-                foreach (var candidate in results.Tracks.DistinctBy(candidate => candidate.Id))
+                foreach (var candidate in keepAll ? results.Tracks : results.Tracks.DistinctBy(candidate => candidate.Id))
                 {
                     var (confidence, level) = TrackMatchScorer.Compare(track, candidate);
                     if (confidence >= minimumConfidence)
@@ -61,8 +86,8 @@ public sealed class MetadataService(IProviderRegistry registry, TrackLookupServi
 
         cancellationToken.ThrowIfCancellationRequested();
         return new MetadataLookupResult(
-            matches.GroupBy(match => match.SourceNamespace, StringComparer.OrdinalIgnoreCase)
-                .SelectMany(group => group.OrderByDescending(match => match.Confidence).Take(limitPerSource))
+            (keepAll ? matches : matches.GroupBy(match => match.SourceNamespace, StringComparer.OrdinalIgnoreCase)
+                .SelectMany(group => group.OrderByDescending(match => match.Confidence).Take(limitPerSource)))
                 .OrderByDescending(match => match.Confidence)
                 .ThenBy(match => match.SourceNamespace, StringComparer.OrdinalIgnoreCase)
                 .ToArray(),
@@ -74,38 +99,50 @@ public sealed class MetadataService(IProviderRegistry registry, TrackLookupServi
         IReadOnlyList<string>? targetNamespaces,
         CancellationToken cancellationToken = default)
     {
-        var lookup = await LookupAsync(
-            track,
-            targetNamespaces,
-            1,
-            cancellationToken: cancellationToken);
-        var reliable = lookup.Matches.ToArray();
+        var candidates = await LookupMissingAsync(track, targetNamespaces, cancellationToken);
+        var reliable = BestPerSource(candidates);
+        var lookup = candidates with { Matches = reliable };
+        var enriched = FillMissing(track, reliable);
         if (reliable.Length == 0) return (track, lookup);
+        if (enriched.Album is { Id: null } album)
+            enriched = enriched with { Album = await ResolveAlbumAsync(track.Album, album, reliable, cancellationToken) };
+        return (enriched, lookup);
+    }
 
-        var best = reliable[0].Track;
-        var album = await ResolveAlbumAsync(track.Album, best.Album, reliable, cancellationToken);
-        // An external-ID scheme is unique by namespace and kind. Metadata matching may
-        // fill a missing scheme, but must never replace (or add a competing value for)
-        // a scheme already carried by the source track.
-        var externalIds = track.ExternalIds.ToList();
-        foreach (var candidate in reliable.SelectMany(match => match.Track.ExternalIds))
+    public static Track FillMissing(Track track, IEnumerable<MetadataMatch> selections)
+    {
+        var selected = selections.OrderByDescending(m => m.Confidence)
+            .ThenBy(m => m.SourceNamespace, StringComparer.OrdinalIgnoreCase).ToArray();
+        if (selected.Length == 0) return track;
+        var best = selected[0].Track;
+        var album = track.Album;
+        if (best.Album is { } matched && !string.IsNullOrWhiteSpace(matched.Title))
         {
-            if (externalIds.Any(existing => SameScheme(existing, candidate))) continue;
-            externalIds.Add(candidate);
+            if (album is null) album = matched;
+            else if (string.IsNullOrWhiteSpace(album.Title))
+                album = matched with { Id = album.Id ?? matched.Id };
+            else if (album.Id is null && matched.Id is not null && SameAlbumTitle(album, matched))
+                album = album with { Id = matched.Id };
         }
 
-        var enriched = track with
+        var ids = track.ExternalIds.ToList();
+        foreach (var match in selected)
+        foreach (var id in match.Track.ExternalIds)
         {
-            Title = string.IsNullOrWhiteSpace(best.Title) ? track.Title : best.Title,
-            Artists = best.Artists.Count == 0
-                ? track.Artists
-                : best.Artists,
+            if (!match.SourceNamespace.Equals(id.Namespace, StringComparison.OrdinalIgnoreCase) ||
+                string.IsNullOrWhiteSpace(id.Value) || ids.Any(existing => SameScheme(existing, id))) continue;
+            ids.Add(id);
+        }
+
+        return track with
+        {
+            Title = string.IsNullOrWhiteSpace(track.Title) ? best.Title : track.Title,
+            Artists = track.Artists.Any(a => !string.IsNullOrWhiteSpace(a.Name)) ? track.Artists : best.Artists,
             Album = album,
-            Duration = best.Duration ?? track.Duration,
-            ArtworkUri = best.ArtworkUri ?? track.ArtworkUri,
-            ExternalIds = externalIds.ToArray()
+            Duration = track.Duration is { Ticks: > 0 } ? track.Duration : best.Duration ?? track.Duration,
+            ArtworkUri = track.ArtworkUri ?? best.ArtworkUri,
+            ExternalIds = ids.Count == track.ExternalIds.Count ? track.ExternalIds : ids.ToArray()
         };
-        return (enriched, lookup);
     }
 
     private async Task<AlbumRef?> ResolveAlbumAsync(AlbumRef? original, AlbumRef? matched,

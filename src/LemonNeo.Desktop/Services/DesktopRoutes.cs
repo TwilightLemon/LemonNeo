@@ -11,10 +11,9 @@ public static class DesktopRoutes
         Queue = "Queue",
         Lyrics = "Lyrics",
         Editor = "Editor",
-        MatchPlaylist = "MatchPlaylist",
         Tools = "Tools",
         Settings = "Settings";
 
     public static IReadOnlyList<string> All { get; } =
-        [Library, Search, Accounts, Online, Queue, Lyrics, Editor, MatchPlaylist, Tools, Settings];
+        [Library, Search, Accounts, Online, Queue, Lyrics, Editor, Tools, Settings];
 }

@@ -1,5 +1,10 @@
 using LemonNeo.Abstractions.Providers;
 using LemonNeo.Application.Providers;
+using LemonNeo.Application.Lyrics;
+using LemonNeo.Application.Playback;
+using LemonNeo.Core.Playback;
+using LemonNeo.Infrastructure.Plugins;
+using Microsoft.Extensions.Logging.Abstractions;
 using LemonNeo.Core.Music;
 using Xunit;
 
@@ -52,6 +57,62 @@ public sealed class MetadataServiceTests
         Assert.Equal(match.Id, result.Matches[0].Track.Id);
         Assert.InRange(result.Matches[0].Confidence, 0.9, 0.99);
         Assert.InRange(result.Matches[1].Confidence, 0.01, 0.79);
+    }
+
+    [Fact]
+    public async Task BatchLookupSkipsKnownNamespacesAndRetainsEveryReturnedCandidate()
+    {
+        var weak = Song("netease", "cover", "Song", "Cover artist", 180);
+        var best = Song("netease", "studio", "Song", "Artist", 180);
+        var provider = new Provider("Album") { Candidates = [weak, best, weak] };
+        var registry = new Registry(provider);
+        var service = new MetadataService(registry, new TrackLookupService(registry));
+        var local = Song("local", "path", "Song", "Artist", 180);
+        var known = local with { ExternalIds = [new("NETEASE", "id", "another-kind")] };
+
+        Assert.Empty((await service.LookupMissingAsync(known, ["netease"])).Matches);
+        Assert.Empty((await service.LookupMissingAsync(best with { ExternalIds = [] }, ["netease"])).Matches);
+        Assert.Equal(0, provider.SearchCount);
+
+        var result = await service.LookupMissingAsync(local, ["local", "netease"]);
+        Assert.Equal(1, provider.SearchCount);
+        Assert.Equal(3, result.Matches.Count);
+        Assert.Same(best, Assert.Single(MetadataService.BestPerSource(result)).Track);
+        Assert.True(result.Matches.Last().Confidence < MetadataService.BatchThreshold);
+    }
+
+    [Fact]
+    public void BatchFillsOnlyBlanksFromGlobalWinnerAndTakesOneIdGroupPerPlatform()
+    {
+        var original = Song("local", "file", "My title", "My artist", 181) with
+        {
+            Album = new() { Title = "My album" }
+        };
+        var winner = Song("qqmusic", "qq", "Other", "Other", 180) with
+        {
+            Album = new() { Title = "Other", Id = new("qqmusic", "album") },
+            ArtworkUri = new Uri("https://example.org/qq"),
+            ExternalIds = [new("qqmusic", "qq", "mid"), new("qqmusic", "12", "id"), new("other", "unrelated")]
+        };
+        var second = Song("netease", "ne", "Other", "Other", 180) with { ArtworkUri = new Uri("https://example.org/ne") };
+        var result = new MetadataLookupResult([
+            new("n", "netease", second, .80, ""),
+            new("n", "netease", second, .79, ""),
+            new("q", "qqmusic", winner, .95, ""),
+            new("q", "qqmusic", second, .86, "")
+        ], new Dictionary<string, string>());
+
+        var selected = MetadataService.BestPerSource(result);
+        Assert.Equal(2, selected.Length);
+        var updated = MetadataService.FillMissing(original, selected);
+        Assert.Equal(original.Id, updated.Id);
+        Assert.Equal(original.Title, updated.Title);
+        Assert.Same(original.Artists, updated.Artists);
+        Assert.Same(original.Album, updated.Album);
+        Assert.Equal(original.Duration, updated.Duration);
+        Assert.Equal(winner.ArtworkUri, updated.ArtworkUri);
+        Assert.Equal(["file", "qq", "12", "ne"], updated.ExternalIds.Select(id => id.Value));
+        Assert.Single(original.ExternalIds);
     }
 
     [Fact]
@@ -122,6 +183,163 @@ public sealed class MetadataServiceTests
         Assert.Equal(1d, Assert.Single(result.Matches).Confidence);
     }
 
+    [Theory]
+    [InlineData("アンコール (安可)", "YOASOBI (ヨアソビ)", "アンコール YOASOBI")]
+    [InlineData("Song（现场 [Live]）【注】", "Artist (别名)", "Song Artist")]
+    [InlineData("(Song)", "Artist", "(Song) Artist")]
+    [InlineData("Song", "(G)I-DLE", "Song (G)I-DLE")]
+    public void SearchKeywordsRemoveAnnotationsOnlyWhenThereIsTextLeft(string title, string artist, string keyword)
+    {
+        Assert.Equal(keyword, MetadataService.GetTrackSearchKeyword(Song("local", "a", title, artist, 180)));
+    }
+
+    [Theory]
+    [InlineData("Song (Live 2019)", "Song (Live 2024)")]
+    [InlineData("Song (Alice Remix)", "Song (Bob Remix)")]
+    [InlineData("Song (Taylor's Version)", "Song")]
+    [InlineData("Song (Korean Ver.)", "Song (Japanese Ver.)")]
+    [InlineData("Song (Part II|Explicit)", "Song (Explicit)")]
+    [InlineData("Song", "Song (伴奏)")]
+    public async Task SimplifyingSearchDoesNotEraseEditionConflicts(string title, string otherTitle)
+    {
+        var provider = new Provider("") { Candidates = [Song("netease", "id", otherTitle, "Artist", 180)] };
+        var registry = new Registry(provider);
+        var service = new MetadataService(registry, new TrackLookupService(registry));
+        var track = Song("local", "file", title, "Artist", 180);
+        Assert.Empty((await service.LookupAsync(track, searchKeyword: "explicit (query)")).Matches);
+        Assert.Equal("explicit (query)", provider.Keyword);
+    }
+
+    [Theory]
+    [InlineData(241, false)]
+    [InlineData(239, false)]
+    [InlineData(null, true)]
+    public async Task ConfirmedReleaseBeatsSparseCandidateForFileOnlyLyrics(int? seconds, bool hasAlbum)
+    {
+        var album = new AlbumRef { Title = "我很忙" };
+        var studio = Song("netease", "studio", "青花瓷", "周杰伦", 239) with { Album = album };
+        var sparse = Song("netease", "sparse", "青花瓷", "周杰伦", 241) with
+        {
+            Album = hasAlbum ? album : null,
+            Duration = seconds is { } value ? TimeSpan.FromSeconds(value) : null
+        };
+        var local = Song("local", "hash", "青花瓷", "周杰伦", 239) with
+        {
+            Album = album, Duration = TimeSpan.FromMilliseconds(239360),
+            ExternalIds = [new("file", "青花瓷.flac", "path")]
+        };
+        // Return the incomplete result first so search order cannot break the tie.
+        var provider = new Provider("") { Candidates = [sparse, studio] };
+        var registry = new Registry(provider);
+        var metadata = new MetadataService(registry, new TrackLookupService(registry));
+        var matches = (await metadata.LookupAsync(local)).Matches;
+        Assert.Equal(studio.Id, matches[0].Track.Id);
+        Assert.True(matches[0].Confidence > matches[1].Confidence);
+
+        var result = await new LyricsService(registry, metadata).GetLyricsAsync(local);
+        Assert.Equal("studio", result.Lyrics?.Text);
+        Assert.Equal(1, provider.LyricCount);
+    }
+
+    [Fact]
+    public async Task LocalLyricsSelectExactReleaseAndDoNotSearchForBetterKnownLyrics()
+    {
+        var deluxe = Song("netease", "deluxe", "Song", "Artist", 180) with { Album = new() { Title = "Album (Deluxe)" } };
+        var studio = Song("netease", "studio", "Song", "Artist", 180) with { Album = new() { Title = "Album" } };
+        var provider = new Provider("") { Candidates = [deluxe, studio] };
+        var registry = new Registry(provider);
+        var lyrics = new LyricsService(registry, new MetadataService(registry, new TrackLookupService(registry)));
+        var track = Song("local", "hash", "Song", "Artist (别名)", 180) with
+        {
+            ExternalIds = [new("file", "song.flac", "path")], Album = studio.Album
+        };
+        var result = await lyrics.GetLyricsAsync(track);
+        Assert.Equal("studio", result.Lyrics?.Text);
+        Assert.Single(track.ExternalIds);
+        Assert.Equal("Song Artist", provider.Keyword);
+        provider.NoLyrics = true;
+        Assert.Null((await lyrics.GetLyricsAsync(studio)).Lyrics);
+        Assert.Equal(1, provider.SearchCount);
+    }
+
+    [Theory]
+    [InlineData(180, "one")]
+    [InlineData(183, "two")]
+    public async Task CloseMatchesUseHighestScoreThenProviderOrder(int firstDuration, string expected)
+    {
+        var provider = new Provider("") { Candidates =
+            [Song("netease", "one", "Song", "Artist", firstDuration), Song("netease", "two", "Song", "Artist", 180)] };
+        var registry = new Registry(provider);
+        var lyrics = new LyricsService(registry, new MetadataService(registry, new TrackLookupService(registry)));
+        var track = Song("local", "hash", "Song", "Artist", 180);
+        Assert.Equal(expected, (await lyrics.GetLyricsAsync(track)).Lyrics?.Text);
+        Assert.Equal(1, provider.LyricCount);
+    }
+
+    [Fact]
+    public async Task CuratedListsDoNotSearchNewPlatforms()
+    {
+        var provider = new Provider("");
+        var registry = new Registry(provider);
+        var lyrics = new LyricsService(registry, new MetadataService(registry, new TrackLookupService(registry)));
+        var track = Song("local", "hash", "Song", "Artist", 180);
+        Assert.Null((await lyrics.GetLyricsAsync(track with { ExternalIds =
+            [new("file", "song.flac", "path"), new("custom", "key", "other")] })).Lyrics);
+        Assert.Equal(0, provider.SearchCount);
+        Assert.Equal(0, provider.LyricCount);
+    }
+
+    [Fact]
+    public async Task ExactLookupCompletesKnownMidWithoutCrossPlatformSearch()
+    {
+        var provider = new Provider("");
+        var registry = new Registry(provider);
+        var lyrics = new LyricsService(registry, new MetadataService(registry, new TrackLookupService(registry)));
+        var track = Song("local", "hash", "Song", "Artist", 180) with
+        {
+            ExternalIds = [new("file", "song.flac", "path"), new("netease", "song-123", "SONG-MID")]
+        };
+        Assert.Equal("numeric", (await lyrics.GetLyricsAsync(track)).Lyrics?.Text);
+        Assert.Equal(1, provider.LookupCount);
+        Assert.Equal(0, provider.SearchCount);
+    }
+
+    [Fact]
+    public async Task PlaybackAndInspectionChooseSameSourceAndKeepItsSiblingIds()
+    {
+        var provider = new Provider("") { Candidates = [Song("netease", "mid", "Song", "Artist", 180) with
+        {
+            ExternalIds = [new("netease", "numeric", "song-id"), new("netease", "mid", "song-mid"),
+                new("unrelated", "untrusted", "song-id")]
+        }] };
+        var registry = new ProviderRegistry([provider, new StreamProvider()]);
+        var cache = new PlaybackAudioCache(() => Path.GetTempPath(), NullLogger<PlaybackAudioCache>.Instance);
+        var discovery = new PlaybackSourceDiscoveryService(registry,
+            new MetadataService(registry, new TrackLookupService(registry)), cache);
+        var track = Song("local", "hash", "Song", "Artist", 180) with { ExternalIds = [] };
+        var result = await discovery.FindAsync(track);
+        var preview = await discovery.InspectAsync(track);
+        Assert.Equal("mid", Assert.Single(result.Candidates).SourceId.Value);
+        Assert.Equal(result.Candidates[0].SourceId, Assert.Single(preview.Candidates).SourceId);
+        Assert.Equal(track.Id, result.UpdatedTrack!.Id);
+        Assert.Equal(["numeric", "mid"], result.UpdatedTrack.ExternalIds.Select(id => id.Value));
+        Assert.Empty(track.ExternalIds);
+        Assert.Equal(2, provider.SearchCount);
+        Assert.Equal("numeric", (await new LyricsService(registry,
+            new MetadataService(registry, new TrackLookupService(registry))).GetLyricsAsync(result.UpdatedTrack)).Lyrics?.Text);
+        Assert.Equal(2, provider.SearchCount);
+    }
+
+    private sealed class StreamProvider : IMusicProvider, IPlaybackProvider
+    {
+        public string Id => "stream";
+        public ProviderDescriptor Descriptor => new("Stream", "");
+        public IReadOnlyCollection<MusicIdScheme> AcceptedIdSchemes => [new("netease", "song-mid")];
+        public Task<PlaybackSource?> ResolvePlaybackAsync(MusicItemId id, PlaybackRequest request,
+            CancellationToken cancellationToken = default) => Task.FromResult<PlaybackSource?>(
+            new HttpPlaybackSource { Uri = new("https://example.invalid/song"), Quality = AudioQuality.High });
+    }
+
     private static Track Song(string provider, string id, string title, string artist, int seconds) => new()
     {
         Id = new MusicItemId(provider, id),
@@ -138,11 +356,22 @@ public sealed class MetadataServiceTests
     }
 
     private sealed class Provider(string lookupAlbumTitle)
-        : IMusicProvider, ISearchProvider, ITrackLookupProvider, ICatalogProvider
+        : IMusicProvider, ISearchProvider, ITrackLookupProvider, ICatalogProvider, ILyricsProvider
     {
         public string Id => "netease";
         public ProviderDescriptor Descriptor { get; } = new("Test source", "");
         public IReadOnlyCollection<string> SearchNamespaces { get; } = ["netease"];
+        public int SearchCount { get; private set; }
+        public int LyricCount { get; private set; }
+        public bool NoLyrics { get; set; }
+        public string? Keyword { get; private set; }
+        public IReadOnlyCollection<MusicIdScheme> AcceptedIdSchemes => [new("netease", "song-id")];
+        public Task<Core.Lyrics.Lyrics?> GetLyricsAsync(ExternalMusicId id, CancellationToken cancellationToken = default)
+        {
+            LyricCount++;
+            return Task.FromResult<Core.Lyrics.Lyrics?>(NoLyrics ? null : new(id.Value));
+        }
+
         public int LookupCount { get; private set; }
         public int SearchLimit { get; private set; }
         public IReadOnlyList<Track>? Candidates { get; init; }
@@ -151,6 +380,8 @@ public sealed class MetadataServiceTests
         {
             Assert.Equal(Id, request.SourceNamespace);
             SearchLimit = request.Limit;
+            Keyword = request.Keyword;
+            SearchCount++;
             IReadOnlyList<Track> candidates = Candidates ??
                 [Song(Id, "song-123", "Song", "Artist", 180) with { Album = new AlbumRef { Title = "Matched album" } }];
             return Task.FromResult(new SearchResult(Id, candidates.Take(request.Limit).ToArray()));
@@ -164,6 +395,7 @@ public sealed class MetadataServiceTests
             {
                 Id = new MusicItemId(Id, trackId),
                 Title = "Song",
+                ExternalIds = [new("netease", trackId, "song-mid"), new("netease", "numeric", "song-id")],
                 Album = new AlbumRef { Title = lookupAlbumTitle, Id = new MusicItemId(Id, "album-42") }
             });
         }

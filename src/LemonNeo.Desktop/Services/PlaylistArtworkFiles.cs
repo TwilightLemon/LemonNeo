@@ -1,4 +1,6 @@
 using System.Security.Cryptography;
+using LemonNeo.Application.Library;
+using LemonNeo.Core.Library;
 
 namespace LemonNeo.Desktop.Services;
 
@@ -6,6 +8,14 @@ internal static class PlaylistArtworkFiles
 {
     private const string CoverDirectory = "covers";
     private const string Extension = ".img";
+
+    public static Uri? ResolveForDisplay(string libraryDirectory, Playlist? playlist) =>
+        Resolve(libraryDirectory, playlist?.ArtworkUri) ?? FirstTrackArtwork(playlist);
+
+    // Reordering changes sort keys without moving the items in the backing list.
+    public static Uri? FirstTrackArtwork(Playlist? playlist) => playlist?.Items
+        .Where(item => ArtworkService.CanLoad(item.Track.ArtworkUri))
+        .MinBy(item => (FractionalPlaylistOrderingService.Parse(item.SortKey), item.Id))?.Track.ArtworkUri;
 
     public static Uri? Resolve(string libraryDirectory, Uri? artworkUri)
     {

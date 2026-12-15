@@ -351,7 +351,7 @@ public sealed class LyricsPresenter : UserControl
                         new GradientStop(Colors.White, .88), new GradientStop(Colors.Transparent, 1)
                     ]
                 };
-            _scroll.VerticalScrollBarVisibility = IsCompact ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
+            _scroll.VerticalScrollBarVisibility = IsCompact ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Hidden;
             _scroll.VerticalAlignment = IsCompact && !UsesVerticalLayout ? VerticalAlignment.Center : VerticalAlignment.Stretch;
             _scroll.HorizontalAlignment = UsesVerticalLayout ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
             _lines.Orientation = UsesVerticalLayout ? Orientation.Horizontal : Orientation.Vertical;

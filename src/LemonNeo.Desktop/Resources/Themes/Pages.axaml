@@ -1,0 +1,41 @@
+<Styles
+    xmlns="https://github.com/avaloniaui"
+    xmlns:sharedControls="using:LemonNeo.Desktop.Controls.Shared"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Only the main page viewport clears the floating playback bar. Popups and nested controls opt out by default. -->
+    <Style Selector="ScrollViewer.pageScroll">
+        <Setter Property="HorizontalScrollBarVisibility" Value="Disabled" />
+        <Setter Property="Padding" Value="{DynamicResource Space.PlaybackInset}" />
+    </Style>
+    <Style Selector="ListBox.pageScroll">
+        <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+    </Style>
+    <!-- A fixed footer already reserves the inset below its list. -->
+    <Style Selector="ListBox.pageScroll:not(.hasFooter) /template/ ItemsPresenter#PART_ItemsPresenter">
+        <Setter Property="Margin" Value="{DynamicResource Space.PlaybackInset}" />
+    </Style>
+    <Style Selector="StackPanel.pageSections">
+        <Setter Property="Margin" Value="0,16,12,16" />
+        <Setter Property="Spacing" Value="18" />
+    </Style>
+    <Style Selector="sharedControls|PageHeader.collapsible">
+        <Setter Property="Grid.RowSpan" Value="3" />
+    </Style>
+    <Style Selector="TextBlock.compactListTitle">
+        <Setter Property="FontSize" Value="20" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="IsHitTestVisible" Value="False" />
+        <Setter Property="MaxLines" Value="1" />
+        <Setter Property="Opacity" Value="0" />
+        <Setter Property="Padding" Value="0,0,0,12" />
+        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+    <Style Selector="Border.actionDivider">
+        <Setter Property="Width" Value="1" />
+        <Setter Property="Height" Value="18" />
+        <Setter Property="Background" Value="{DynamicResource Brush.TextSecondary}" />
+        <Setter Property="Opacity" Value="0.22" />
+        <Setter Property="Margin" Value="9,0" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+</Styles>

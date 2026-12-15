@@ -1,4 +1,5 @@
 using LemonNeo.Abstractions.Providers;
+using LemonNeo.Application.Providers;
 using LemonNeo.Core.Music;
 using LyricsModel = LemonNeo.Core.Lyrics.Lyrics;
 
@@ -7,10 +8,14 @@ namespace LemonNeo.Application.Lyrics;
 public sealed record LyricsLookupResult(
     LyricsModel? Lyrics,
     string? ProviderId,
-    IReadOnlyDictionary<string, string> ProviderErrors);
+    IReadOnlyDictionary<string, string> ProviderErrors)
+{
+    // Set only when a newly discovered identity actually supplied valid lyrics.
+    internal Track? ExpandedTrack { get; init; }
+}
 
-/// <summary>Chooses one result from known platform IDs, sharing cached documents across plugins.</summary>
-public sealed class LyricsService(IProviderRegistry registry, LyricsCache? cache = null)
+/// <summary>Prefer known identities. Search only when no cache or registered lyric scheme covers them.</summary>
+public sealed class LyricsService(IProviderRegistry registry, MetadataService metadata, LyricsCache? cache = null)
 {
     public async Task<LyricsLookupResult> GetLyricsAsync(Track track,
         CancellationToken cancellationToken = default)
@@ -19,19 +24,44 @@ public sealed class LyricsService(IProviderRegistry registry, LyricsCache? cache
         var known = MusicCacheIdentity.GetIdentifiers(track.ExternalIds.Prepend(MusicCacheIdentity.FromTrackId(track.Id)));
         var results = new List<Candidate>();
         var cachedIds = new HashSet<ExternalMusicId>();
-        foreach (var id in known)
+        async Task ReadCacheAsync(IEnumerable<ExternalMusicId> identifiers)
         {
-            var cached = cache is null ? null : await cache.TryGetAsync(id, cancellationToken);
-            if (cached is null) continue;
-            results.Add(new Candidate(id, cached.ProviderId, Lyrics: cached.Lyrics, IsCached: true));
-            cachedIds.Add(id);
+            if (cache is null) return;
+            foreach (var id in identifiers)
+            {
+                var cached = await cache.TryGetAsync(id, cancellationToken);
+                if (cached is null) continue;
+                results.Add(new Candidate(id, cached.ProviderId, Lyrics: cached.Lyrics, IsCached: true));
+                cachedIds.Add(id);
+            }
         }
 
         var errors = new Dictionary<string, string>(StringComparer.Ordinal);
+        await ReadCacheAsync(known);
+        IdentityExpansion? expansion = null;
+        var providers = registry.Providers.OfType<ILyricsProvider>().ToArray();
+        var schemes = providers.SelectMany(p => p.AcceptedIdSchemes).ToArray();
+        if (results.Count == 0 && schemes.Length > 0 && !known.Any(id => schemes.Any(s => s.Accepts(id))))
+        {
+            expansion = await metadata.ExpandAsync(track, schemes, cancellationToken);
+            foreach (var error in expansion.Errors) errors[$"metadata/{error.Key}"] = error.Value;
+            var extra = MusicCacheIdentity.GetIdentifiers(expansion.Ids);
+            await ReadCacheAsync(extra);
+            known = [.. known, .. extra];
+        }
+
+        LyricsLookupResult Finish(Candidate? selected)
+        {
+            var result = Result(selected, errors);
+            if (expansion is null || selected is null) return result;
+            var updated = expansion.ForSource(track, selected.Id);
+            return ReferenceEquals(track, updated) ? result : result with { ExpandedTrack = updated };
+        }
+
         var best = Best(results);
         cancellationToken.ThrowIfCancellationRequested();
         // A cached result with every supported feature cannot be improved by another source.
-        if (best is not null && Quality(best.Lyrics!) == (2, 2)) return Result(best, errors);
+        if (best is not null && Quality(best.Lyrics!) == (2, 2)) return Finish(best);
 
         var missing = registry.Providers.Where(provider => provider is ILyricsProvider)
             .SelectMany(provider => known.Where(id => !cachedIds.Contains(id) &&
@@ -55,7 +85,7 @@ public sealed class LyricsService(IProviderRegistry registry, LyricsCache? cache
                 await cache.StoreAsync(selected.Id, selected.Lyrics!, selected.ProviderId, cancellationToken);
             }
         cancellationToken.ThrowIfCancellationRequested();
-        return Result(Best(results), errors);
+        return Finish(Best(results));
     }
 
     private async Task<(Candidate Candidate, string? Error)> FetchAsync(Candidate candidate, CancellationToken token)

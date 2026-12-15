@@ -304,7 +304,10 @@ public sealed partial class NeteaseUserPlugin :
 
     private static Uri? TryCreateAvatarUri(string? value)
     {
-        return Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" ? uri : null;
+        if (value?.StartsWith("//", StringComparison.Ordinal) == true) value = "https:" + value;
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https")) return null;
+        return uri.Scheme == "http" && uri.Host.EndsWith(".music.126.net", StringComparison.OrdinalIgnoreCase)
+            ? new UriBuilder(uri) { Scheme = "https", Port = -1 }.Uri : uri;
     }
 
     private async Task<JsonDocument> RequestJsonAsync(
@@ -363,8 +366,7 @@ public sealed partial class NeteaseUserPlugin :
             if (ReadString(albumValue, "name") is { Length: > 0 } title)
                 album = new AlbumRef { Title = title, Id = ReadMusicId(albumValue) };
 
-            if (Uri.TryCreate(ReadString(albumValue, "picUrl"), UriKind.Absolute, out var parsedArtwork))
-                artwork = parsedArtwork;
+            artwork = TryCreateAvatarUri(ReadString(albumValue, "picUrl"));
         }
 
         var durationMilliseconds = ReadInt64(value, "dt") ?? ReadInt64(value, "duration");

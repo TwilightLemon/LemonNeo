@@ -74,6 +74,16 @@ public sealed class SettingsViewModel : PageViewModel
 
     public UpdateViewModel Updates => Context.Updates;
 
+    public int CloseBehaviorIndex
+    {
+        get => Context.Settings.Get<MainWindowPreferences>().ExitOnClose ? 1 : 0;
+        set
+        {
+            if (!_closing && (value is 0 or 1) && value != CloseBehaviorIndex)
+                Context.Settings.Apply<MainWindowPreferences>(current => current with { ExitOnClose = value == 1 });
+        }
+    }
+
     public IReadOnlyList<string> AudioQualityOptions => Enum.GetValues<AudioQuality>()
         .Select(quality => _text["AudioQuality" + quality]).ToArray();
 

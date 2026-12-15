@@ -7,7 +7,7 @@
     xmlns:sharedControls="using:LemonNeo.Desktop.Controls.Shared"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <UserControl.Styles>
-        <Style Selector="ListBox.categoryMenu ListBoxItem:selected TextBlock">
+        <Style Selector="ListBox.categoryMenu > ListBoxItem:selected TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
@@ -15,22 +15,10 @@
     <Grid RowDefinitions="Auto,*">
         <sharedControls:PageHeader Title="{Binding PageTitle}">
             <sharedControls:PageHeader.Actions>
-                <StackPanel
-                    IsVisible="{Binding IsBusy}"
-                    Orientation="Horizontal"
-                    Spacing="10"
-                    ToolTip.Tip="{Binding Status}">
-                    <ProgressBar
-                        AutomationProperties.Name="{Binding Status}"
-                        Height="3"
-                        IsIndeterminate="True"
-                        VerticalAlignment="Center"
-                        Width="60" />
-                    <Button
-                        Classes="ghost"
-                        Command="{Binding CancelOperationCommand}"
-                        Content="{Translate {x:Static i18n:LanguageManager+Keys.CancelOperation}}" />
-                </StackPanel>
+                <ContentControl
+                    Content="{Binding}"
+                    ContentTemplate="{StaticResource PageActivityTemplate}"
+                    IsVisible="{Binding IsBusy}" />
             </sharedControls:PageHeader.Actions>
         </sharedControls:PageHeader>
         <TabControl
@@ -60,12 +48,11 @@
                             Width="192">
                             <ListBox
                                 AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.PlaylistCategories}}"
-                                Classes="categoryMenu"
+                                Classes="pageScroll categoryMenu"
                                 IsEnabled="{Binding CanInteract}"
                                 ItemsSource="{Binding PlaylistCategories}"
                                 Name="PlaylistCategoryMenu"
                                 Padding="0"
-                                ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                 SelectedItem="{Binding SelectedCategory}">
                                 <ListBox.ItemTemplate>
                                     <DataTemplate x:DataType="onlineVm:RemotePlaylistCategory">
@@ -103,11 +90,12 @@
                                 <ListBox
                                     AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.RemotePlaylists}}"
                                     IsEnabled="{Binding CanInteract}"
+                                    Classes="pageScroll"
+                                    Classes.hasFooter="{Binding HasSelectedRemotePlaylist}"
                                     IsVisible="{Binding HasRemotePlaylists}"
                                     ItemsSource="{Binding RemotePlaylists}"
                                     Name="RemotePlaylistList"
                                     Padding="0"
-                                    ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                     SelectedItem="{Binding SelectedRemotePlaylist}">
                                     <ListBox.ItemTemplate>
                                         <DataTemplate x:DataType="onlineVm:RemotePlaylistRow">
