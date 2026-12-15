@@ -51,6 +51,15 @@
                                 <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.LyricsTiming}}" VerticalAlignment="Center" />
                                 <lyricsViews:LyricsTimingControls DataContext="{Binding Timing}" Foreground="{DynamicResource Brush.Text}" Grid.Column="1" />
                             </Grid>
+                            <Grid ColumnDefinitions="*,138" IsVisible="{Binding HasTimedLyrics}"
+                                ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.LyricsRateHint}}">
+                                <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.LyricsRate}}" VerticalAlignment="Center" />
+                                <NumericUpDown
+                                    AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.LyricsRate}}"
+                                    ClipValueToMinMax="True" FormatString="0.0" Grid.Column="1"
+                                    Increment="0.1" Maximum="110" Minimum="90"
+                                    Value="{Binding Timing.RatePercent, Mode=TwoWay}" />
+                            </Grid>
                             <StackPanel Spacing="8">
                                 <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.LyricsFontFamilies}}" />
                                 <sharedControls:FontFamilyPicker
@@ -147,7 +156,7 @@
                     MaxWidth="880"
                     Name="LyricsTimeline"
                     PlaybackSpeed="{Binding PlaybackSpeed}"
-                    PositionMilliseconds="{Binding PositionMilliseconds}"
+                    PositionMilliseconds="{Binding PlaybackPositionMilliseconds}"
                     ReachedBrush="{DynamicResource Brush.LyricHighlight}"
                     ReduceMotion="{Binding ReduceMotion}"
                     SeekCommand="{Binding SeekLyricCommand}"
@@ -155,6 +164,7 @@
                     ShowTranslation="{Binding ShowTranslation}"
                     SubTextOpacity="0.8"
                     TextAlignment="{Binding LyricTextAlignment}"
+                    Timing="{Binding Timing.Mapping}"
                     UnreachedBrush="{DynamicResource Brush.LyricText}" />
             </Grid>
         </Grid>

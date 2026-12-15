@@ -37,7 +37,7 @@ public sealed class LyricsViewModel : PageViewModel
         TwoDesktopLinesCommand = new RelayCommand(() => DesktopLyricLineCount = 2);
         HorizontalDesktopLyricsCommand = new RelayCommand(() => SetDesktopDisplayMode(LyricDisplayMode.Horizontal));
         VerticalDesktopLyricsCommand = new RelayCommand(() => SetDesktopDisplayMode(LyricDisplayMode.Vertical));
-        Timing = new LyricsTimingViewModel(UpdateLyricsPosition);
+        Timing = new LyricsTimingViewModel(SamplePlaybackPosition, UpdateLyricsPosition);
         SeekLyricCommand = new AsyncRelayCommand<double>(position => Playback.SeekAsync(Timing.ToPlaybackSeconds(position)),
             position => position >= 0 && Playback.CanSeek);
         _lyricsSubscription = Context.Settings.Subscribe<LyricsPreferences>(_ => RefreshLyricsPreferenceProperties());
@@ -61,7 +61,7 @@ public sealed class LyricsViewModel : PageViewModel
     public CoreLyrics? Document { get; private set; }
 
     public double PlaybackSpeed => _snapshot.PlaybackSpeed;
-    public double PositionMilliseconds => Timing.ToLyricsMilliseconds(_snapshot.Timeline.Position);
+    public double PlaybackPositionMilliseconds => _snapshot.Timeline.Position.TotalMilliseconds;
     public double DurationMilliseconds => _snapshot.Timeline.Duration is { } duration
         ? Timing.ToLyricsMilliseconds(duration) : 0;
     public bool IsStopped => _snapshot.State is not (PlaybackState.Playing or PlaybackState.Paused);
@@ -321,6 +321,18 @@ public sealed class LyricsViewModel : PageViewModel
         UpdateLyricsPosition();
     }
 
+    private TimeSpan SamplePlaybackPosition()
+    {
+        // The periodic UI snapshot can be a quarter second behind a toolbar click.
+        var current = _host.Get<PlaybackSessionService>().GetCurrentSnapshot();
+        if (current.RequestId == _snapshot.RequestId)
+        {
+            _snapshot = current;
+            OnPropertyChanged(nameof(PlaybackPositionMilliseconds));
+        }
+        return _snapshot.Timeline.Position;
+    }
+
     private void OnLyricsChanged(object? sender, EventArgs args) => Dispatcher.UIThread.Post(() =>
     {
         if (!_lifetime.IsCancellationRequested) UpdateSnapshot();
@@ -348,10 +360,10 @@ public sealed class LyricsViewModel : PageViewModel
     private void UpdateLyricsPosition()
     {
         OnPropertyChanged(nameof(PlaybackSpeed));
-        OnPropertyChanged(nameof(PositionMilliseconds));
+        OnPropertyChanged(nameof(PlaybackPositionMilliseconds));
         OnPropertyChanged(nameof(DurationMilliseconds));
         OnPropertyChanged(nameof(IsStopped));
-        var milliseconds = PositionMilliseconds;
+        var milliseconds = Timing.ToLyricsMilliseconds(_snapshot.Timeline.Position);
         var index = -1;
         for (var i = 0; i < _lyricLines.Count; i++)
             if (_lyricLines[i].EffectiveStartTimeMs is { } start && start <= milliseconds)

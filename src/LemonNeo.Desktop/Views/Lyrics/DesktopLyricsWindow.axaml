@@ -10,7 +10,7 @@
     SizeToContent="Manual"
     Title="{Translate {x:Static i18n:LanguageManager+Keys.DesktopLyrics}}"
     Topmost="True"
-    TransparencyBackgroundFallback="#D9202328"
+    TransparencyBackgroundFallback="#60202328"
     TransparencyLevelHint="Transparent"
     Width="760"
     WindowDecorations="None"
@@ -30,7 +30,7 @@
             <Setter Property="Background" Value="#01000000" />
         </Style>
         <Style Selector="Border#HoverCard:not(.locked):pointerover, Border#HoverCard.settingsOpen">
-            <Setter Property="Background" Value="#D9202328" />
+            <Setter Property="Background" Value="#60202328" />
         </Style>
         <Style Selector="Border#Toolbar">
             <Setter Property="Opacity" Value="0" />
@@ -153,6 +153,15 @@
                                         Spacing="16"
                                         Width="240">
                                         <TextBlock Classes="section" Text="{Translate {x:Static i18n:LanguageManager+Keys.DesktopLyrics}}" />
+                                        <Grid ColumnDefinitions="*,138" IsVisible="{Binding HasTimedLyrics}"
+                                            ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.LyricsRateHint}}">
+                                            <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.LyricsRate}}" VerticalAlignment="Center" />
+                                            <NumericUpDown
+                                                AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.LyricsRate}}"
+                                                ClipValueToMinMax="True" FormatString="0.0" Grid.Column="1"
+                                                Increment="0.1" Maximum="110" Minimum="90"
+                                                Value="{Binding Timing.RatePercent, Mode=TwoWay}" />
+                                        </Grid>
                                         <StackPanel Spacing="8">
                                             <Grid ColumnDefinitions="*,Auto">
                                                 <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.DesktopToolbarSize}}" />
@@ -245,12 +254,13 @@
                     IsStopped="{Binding IsStopped}"
                     Name="DesktopLyricsTimeline"
                     PlaybackSpeed="{Binding PlaybackSpeed}"
-                    PositionMilliseconds="{Binding PositionMilliseconds}"
+                    PositionMilliseconds="{Binding PlaybackPositionMilliseconds}"
                     ReachedBrush="{DynamicResource Brush.Accent}"
                     ReduceMotion="{Binding ReduceMotion}"
                     ShowRomanization="{Binding DesktopShowRomanization}"
                     ShowTranslation="{Binding DesktopShowTranslation}"
                     TextAlignment="Center"
+                    Timing="{Binding Timing.Mapping}"
                     UnreachedBrush="White"
                     VisibleLineCount="{Binding DesktopLyricLineCount}">
                     <lyricsControls:LyricsPresenter.Effect>

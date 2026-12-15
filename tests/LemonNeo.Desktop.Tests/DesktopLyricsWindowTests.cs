@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using LemonNeo.Desktop.Config;
@@ -60,10 +61,10 @@ public sealed class DesktopLyricsWindowTests
             var controls = toolbar.GetVisualDescendants().OfType<LyricsTimingControls>().Single();
             var playback = window.FindControl<StackPanel>("ToolbarButtons")!;
             var actions = window.FindControl<StackPanel>("ToolbarActions")!;
-            controls.DataContext = new LyricsTimingViewModel(() =>
+            controls.DataContext = new LyricsTimingViewModel(() => TimeSpan.FromSeconds(1), () =>
             {
                 var timing = Assert.IsType<LyricsTimingViewModel>(controls.DataContext);
-                lyrics.PositionMilliseconds = timing.ToLyricsMilliseconds(TimeSpan.FromSeconds(1));
+                lyrics.Timing = timing.Mapping;
             });
             window.UpdateLayout();
 
@@ -80,6 +81,8 @@ public sealed class DesktopLyricsWindowTests
             window.MouseMove(Center(lyrics));
             Assert.True(toolbar.IsHitTestVisible);
             Assert.Equal(1, toolbar.Opacity);
+            var background = window.FindControl<Border>("HoverCard")!.Background;
+            Assert.Equal(0x60, Assert.IsAssignableFrom<ISolidColorBrush>(background).Color.A);
 
             void Click(string name)
             {
@@ -103,6 +106,37 @@ public sealed class DesktopLyricsWindowTests
             Assert.Equal(0, lyrics.CurrentIndex);
             window.MouseMove(new Point(1, 1));
             Assert.Equal(0, toolbar.Opacity);
+        });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task CorrectionDuringAChangeOfLineShowsTheTargetWordImmediately(bool vertical) =>
+        WithWindow(vertical, (window, lyrics) =>
+        {
+            lyrics.Document = new("", Lines: [
+                new("Before", 0), new("Now", 1200), new("AB", Words: [new("A", 1700, 1800), new("B", 1800, 2400)])
+            ]);
+            Layout(window);
+            lyrics.ReduceMotion = false;
+            lyrics.PositionMilliseconds = 1400;
+            Assert.Equal(1, lyrics.CurrentIndex);
+            lyrics.Timing = new LyricTiming(-500);
+            Assert.Equal(2, lyrics.CurrentIndex);
+            var wordLine = lyrics.GetVisualDescendants().OfType<LyricText>().Single(text => text.Text == "AB");
+            Assert.True(wordLine.IsHighlighted);
+            Assert.Equal(1900, wordLine.PositionMilliseconds);
+            Assert.Equal(1900, Assert.IsType<LyricLineViewport>(wordLine.Parent).PositionMilliseconds);
+
+            lyrics.Timing = new LyricTiming();
+            Assert.Equal(1, lyrics.CurrentIndex);
+            var line = lyrics.GetVisualDescendants().OfType<LyricText>().Single(text => text.Text == "Now");
+            Assert.Equal(.4, line.LineProgress);
+            lyrics.PositionMilliseconds = 1450;
+            Assert.Equal(.5, line.LineProgress);
+            lyrics.PositionMilliseconds = 1750;
+            Assert.Equal(2, lyrics.CurrentIndex);
+            Assert.Equal(1750, wordLine.PositionMilliseconds);
         });
 
     [Theory]

@@ -64,6 +64,12 @@ public sealed class LyricText : TextBlock
 
     // The presenter creates a new control for each source row.
     internal IReadOnlySet<(int Start, int End)>? RomanizedIntervals { get; init; }
+    internal int? LineEndTimeMs { get; init; }
+    internal double? LineProgress =>
+        !ReduceMotion && Words is not { Count: > 0 } && LineStartTimeMs is { } start &&
+        LineEndTimeMs is { } end && end > start
+            ? Math.Clamp((PositionMilliseconds - start) / (end - (double)start), 0, 1)
+            : null;
 
     private TextLayout? _highlightLayout;
     private TextLayout? _sourceLayout;
@@ -293,9 +299,14 @@ public sealed class LyricText : TextBlock
                 if (segments[i].Reached)
                     DrawHighlight(context, origin, _wordBounds[i], 1);
         }
+        else if (LineProgress is { } progress && _wordBounds.Length > 0)
+        {
+            // Show the elapsed fraction of a timed line without inventing per-word timestamps.
+            DrawHighlight(context, origin, _wordBounds[0], progress);
+        }
         else
         {
-            // Line-synchronized lyrics fade as a line; they do not invent word timestamps.
+            // A line with no known end can only fade in.
             var opacity = ReduceMotion || LineStartTimeMs is null
                 ? 1
                 : Math.Clamp((PositionMilliseconds - LineStartTimeMs.Value) / 240, 0, 1);
@@ -327,6 +338,8 @@ public sealed class LyricText : TextBlock
 
     private Rect[][] MeasureWordBounds()
     {
+        if (Words is not { Count: > 0 } && Segments is null && LineEndTimeMs is not null && Text is { Length: > 0 })
+            return [GetRangeBounds(0, Text.Length)];
         var texts = Words?.Select(w => w.Text) ?? Segments?.Select(s => s.Text) ?? [];
         var offset = 0;
         return texts.Select(text =>
