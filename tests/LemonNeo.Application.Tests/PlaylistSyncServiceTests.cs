@@ -461,6 +461,30 @@ public sealed class PlaylistSyncServiceTests
         Assert.Equal(expanded.ExternalIds, restored.Track.ExternalIds);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SyncAndStoragePreserveIndependentRecordingGroups(bool alternativeFirst)
+    {
+        using var fixture = new Fixture();
+        static ExternalMusicIdentity Group(string song, string hash) =>
+            new([new("kugou", hash, "audio-hash"), new("kugou", song, "song-id")]);
+        var original = Song("a") with { ExternalIdentities = [Group("1", "old")] };
+        var playlist = fixture.Import(Snapshot(original));
+        var item = Assert.Single(playlist.Items);
+        fixture.Playlists.UpdateExternalIdentities(playlist.Id, item.Id, alternativeFirst
+            ? [Group("2", "shared"), Group("1", "old")]
+            : [Group("1", "old"), Group("2", "shared")]);
+        fixture.Provider.Read = _ => Task.FromResult<RemotePlaylist?>(
+            Snapshot(original with { ExternalIdentities = [Group("1", "shared")] }));
+        Assert.True((await fixture.Sync.SynchronizeAsync(playlist.Id)).Succeeded);
+        var storage = new LibraryService(new JsonLibraryRepository(() => fixture.Root));
+        storage.Replace(fixture.Library.Current);
+        await storage.SaveAsync();
+        var saved = (await storage.LoadAsync()).Playlists.Single().Items.Single().Track;
+        Assert.Equal([Group("1", "shared"), Group("2", "shared")], saved.ExternalIdentities);
+    }
+
     [Fact]
     public async Task LegacyIdHistoryIsIgnoredOnLoadAndDroppedOnSave()
     {

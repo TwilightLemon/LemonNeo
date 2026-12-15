@@ -50,9 +50,9 @@ public sealed partial class TrackEditorPageViewModel : PageViewModel
         AddMatchExternalIdsCommand = new RelayCommand<MetadataMatchRow>(row =>
         {
             if (!CanUseMetadataMatch(row)) return;
-            var added = Editor!.AddExternalIds(row!.Match.Track.ExternalIds);
+            var added = Editor!.AddExternalIdentities(row!.Match.Track.ExternalIdentities);
             Notify(NotificationLevel.Success, LanguageManager.Keys.MetadataIdsAdded, added);
-        }, row => CanUseMetadataMatch(row) && row!.Match.Track.ExternalIds.Count > 0);
+        }, row => CanUseMetadataMatch(row) && row!.Match.Track.ExternalIdentities.Count > 0);
         MetadataSources = MetadataSourceOption.Create(_host.Get<IProviderRegistry>(),
             _host.Get<IPlaybackSourceProviderRegistry>());
         foreach (var source in MetadataSources) source.PropertyChanged += OnMetadataSourceChanged;
@@ -120,7 +120,7 @@ public sealed partial class TrackEditorPageViewModel : PageViewModel
             {
                 if (!service.IsReadOnly(destination)) service.UpdateTrack(destination, itemId, track);
                 else if (editor.HasMatchedMetadata) service.UpdateMetadata(destination, itemId, track);
-                else service.UpdateExternalIds(destination, itemId, track.ExternalIds);
+                else service.UpdateExternalIdentities(destination, itemId, track.ExternalIdentities);
             }
             else editor.AttachItem(destination, service.Add(destination, track).Id);
             await _host.Get<LibraryService>().SaveAsync(ct);
@@ -133,7 +133,7 @@ public sealed partial class TrackEditorPageViewModel : PageViewModel
 
     private Track GetInspectionTrack()
     {
-        return Editor?.Build(false) ??
+        return Editor?.Build() ??
                throw new ArgumentException(_text[LanguageManager.Keys.SelectTrackFirst]);
     }
 

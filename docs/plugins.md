@@ -175,12 +175,18 @@ Notes for plugin authors:
 
 - Use `RegisterProvider` to register an `IPlaybackProvider`. Implement
   `IAuthenticationProvider` alongside them if the service needs sign-in.
-- Override `ResolveTrackPlaybackAsync` if authorization needs additional IDs from the track.
-  The host passes the original track with any newly matched IDs for this source. Use only
-  identifiers from the matching catalogue. The default implementation calls `ResolvePlaybackAsync`.
-- Set `IPlaybackProvider.SelectableQualities` to opt into per-track switching in the playback bar.
-  List only the tiers the provider can request. The host checks the recording, the current account's
-  access and the returned quality before replacing a stream. An empty list keeps the details view.
+- Declare `PrimaryIdScheme` to identify a playable resource and `AdditionalIdSchemes` for
+  associated IDs recognized by the provider. Only the primary ID selects the provider.
+  Implement `ResolvePlaybackAsync(ExternalMusicIdentity identity, AudioQuality quality,
+  CancellationToken cancellationToken)`. The host passes one recording from one catalogue
+  per call. Use `identity.GetValue("song-id")` to read a sibling ID. Return null for an
+  incomplete or unsupported recording. Report the actual stream quality if it differs.
+- Catalogue plugins should populate `Track.ExternalIdentities` with one group per recording.
+  Each group has a single namespace and at most one value per ID kind. Different groups may
+  share individual IDs. Keep the groups intact when editing or copying a track.
+  `Track.ExternalIds` exposes a flat view for consumers such as lyrics and legacy imports.
+- Rebuild playback plugins against the new contract. The host controls quality selection,
+  cache policy and cross-platform fallback.
 - Desktop reads `GetAvailableMethodsAsync` when the selected account service changes. For native
   QR sign-in, implement `IQrCodeAuthenticationProvider` and advertise `AuthMethod.QrCode`.
   Each `IQrCodeLoginSession` owns a single code. The host displays its image, polls `CheckAsync`
@@ -232,16 +238,9 @@ The first-party plugins are built and deployed into the host's `plugins/` direct
 
 `kugou` owns account state, playlist import and catalogue search. Numeric `song-id` values
 refer to the album recording (MixSongID). The separate `kugou-playback` provider and Lyricify
-both consume `kugou/audio-hash`. Playback sends the recording ID during authorization and
-includes the Kugou album ID when available. For hash-only tracks, the plugin looks up the
-recording by hash before requesting higher qualities. The returned stream determines the
-actual quality. The host tries other sources when a quality is unavailable.
+both consume `kugou/audio-hash`. Playback also requires the corresponding `kugou/song-id`
+for authorization. A partial group is skipped. Playback does not use the library album ID.
 The plugin does not modify remote playlists. Cloud list IDs are scoped to the signed-in account.
-
-The playback bar offers Automatic, Hi-Res, Lossless, 320 kbps and 128 kbps for Kugou sources.
-An explicit tier targets only the current source and recording. The player prepares its decoder
-before switching, keeping the queue, position, pause state and default quality preference.
-Ordinary playback still uses the host's source and quality fallback order.
 
 Desktop QR sign-in uses 酷狗概念版. The plugin renders the official login URL locally and uses
 the account confirmed by the QR endpoint. The console can use an existing session in the same

@@ -4,6 +4,7 @@ using LemonNeo.Core.Music;
 using LemonNeo.Core.Playback;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using BassApi = Un4seen.Bass.Bass;
 
 namespace LemonNeo.Audio.Tests;
 
@@ -38,6 +39,11 @@ public sealed class AudioEngineTests
             var source = new FilePlaybackSource(file);
             using var first = await engine.PrepareAsync(Track, source);
             using var second = await engine.PrepareAsync(Track, source);
+            Assert.True(second.TrySetStartPosition(TimeSpan.FromMilliseconds(35)));
+            // Timeline is published only after activation. Inspect the underlying decoder before handoff.
+            Assert.InRange(BassApi.BASS_ChannelBytes2Seconds(second.Source,
+                BassApi.BASS_ChannelGetPosition(second.Source)), 0.034, 0.036);
+            Assert.Equal(0, BassApi.BASS_ChannelGetPosition(first.Source));
             first.Dispose();
             Assert.Null(first.AudioInfo);
             Assert.Throws<ObjectDisposedException>(() => first.ApplyProfile(new()));

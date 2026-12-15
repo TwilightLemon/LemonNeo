@@ -118,7 +118,8 @@ public sealed partial class TrackExportService(PlaybackSourceDiscoveryService di
 
     private async Task<string?> GetLrcAsync(Track track, ExternalMusicId sourceId, CancellationToken token)
     {
-        track = track with { ExternalIds = track.ExternalIds.Append(sourceId).DistinctBy(MusicCacheIdentity.GetKey).ToArray() };
+        if (!track.ExternalIds.Contains(sourceId))
+            track = track with { ExternalIdentities = [.. track.ExternalIdentities, new([sourceId])] };
         var result = await lyrics.GetLyricsAsync(track, token);
         if (result.Lyrics is not { } document) return null;
         var text = new StringBuilder();

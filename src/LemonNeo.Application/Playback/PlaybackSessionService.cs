@@ -342,7 +342,8 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
     public Task PlaySourceAsync(PlaybackQueueItem item, PlaybackSourceCandidate candidate, CancellationToken token)
     {
         var request = new PlaybackRequest(candidate.Source.Quality ?? AudioQuality.Automatic,
-            candidate.IsCached ? null : candidate.ProviderId, candidate.SourceId);
+            candidate.IsCached ? null : candidate.ProviderId, candidate.SourceId)
+            { RequiredIdentity = candidate.Identity };
         // Keep the queue's original identity until the selected preview actually opens.
         return StartItems([item], 0, request, token, candidate.ExpandedTrack);
     }
@@ -568,9 +569,8 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
         if (ReferenceEquals(original, expanded) || original.Id != expanded.Id ||
             _queue.CurrentItem is not { } current || !ReferenceEquals(current.Track, original)) return false;
         // A repeat-one preload may predate a lyrics update. Never replace the latest track snapshot.
-        var extra = expanded.ExternalIds.ExceptBy(original.ExternalIds.Select(MusicCacheIdentity.Normalize),
-            MusicCacheIdentity.Normalize).ToArray();
-        if (extra.Length == 0) return false;
+        if (expanded.ExternalIdentities.SequenceEqual(original.ExternalIdentities) ||
+            !original.ExternalIdentities.All(group => expanded.ExternalIdentities.Any(group.IsSubsetOf))) return false;
 
         try
         {
@@ -580,11 +580,10 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
                 var saved = _library.Current.Playlists.FirstOrDefault(p => p.Id == entry.PlaylistId)?
                     .Items.FirstOrDefault(i => i.Id == entry.ItemId);
                 if (saved is null || saved.Track.Id != original.Id ||
-                    !MusicCacheIdentity.GetIdentifiers(saved.Track.ExternalIds)
-                        .SequenceEqual(MusicCacheIdentity.GetIdentifiers(original.ExternalIds))) return false;
+                    !saved.Track.ExternalIdentities.SequenceEqual(original.ExternalIdentities)) return false;
             }
 
-            var updated = original with { ExternalIds = [.. original.ExternalIds, .. extra] };
+            var updated = original with { ExternalIdentities = expanded.ExternalIdentities };
             _queue.UpdateTrack(current.Id, updated);
             return _playlists.EnrichExternalIds(original, updated);
         }

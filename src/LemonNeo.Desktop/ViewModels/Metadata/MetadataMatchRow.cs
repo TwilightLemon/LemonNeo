@@ -24,9 +24,6 @@ public sealed class MetadataMatchRow(
     public string Confidence => Match.Confidence.ToString("P0", Text.Culture);
     public string Level => Match.MatchLevel;
 
-    public string ExternalIds => string.Join(Environment.NewLine,
-        Match.Track.ExternalIds.Select(i => $"{i.Namespace}:{i.Kind ?? "-"} = {i.Value}"));
-
     internal void RefreshLocalizedProperties()
     {
         OnPropertyChanged(nameof(Confidence));

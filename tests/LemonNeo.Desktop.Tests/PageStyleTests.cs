@@ -10,6 +10,7 @@ using Avalonia.VisualTree;
 using LemonNeo.Core.Playback;
 using LemonNeo.Desktop.Controls.Lyrics;
 using LemonNeo.Desktop.Services;
+using LemonNeo.Desktop.ViewModels.Metadata;
 using LemonNeo.Desktop.ViewModels.Playback;
 using LemonNeo.Desktop.ViewModels.Shared;
 using LemonNeo.Desktop.Views.Metadata;
@@ -130,6 +131,46 @@ public sealed class PageStyleTests
         row.IsMarked = true;
         Assert.Contains("marked", item.Classes);
     });
+
+    [Fact]
+    public Task TrackDetailsRemoveWholeRecordingsAndNeverExposeIndividualIdInputs() =>
+        WithPage(() => new TrackEditorView(), page =>
+        {
+            using var text = new LocalizationService();
+            var track = new Core.Music.Track
+            {
+                Id = new("local", "song"), Title = "Song",
+                ExternalIdentities =
+                [
+                    new([new("qqmusic", "256080893", "song-id"), new("qqmusic", "004JF8VZ3W3BHc", "song-mid")]),
+                    new([new("netease", "1432456851", "song-id")]),
+                    new([new("netease", "1432459913", "song-id")])
+                ]
+            };
+            var editor = new TrackEditorViewModel(track, text);
+            var section = page.FindControl<ContentControl>("ExternalIdentitiesEditor")!;
+            section.Content = editor;
+            page.UpdateLayout();
+            var controls = section.GetVisualDescendants().ToArray();
+            Assert.Empty(controls.OfType<TextBox>());
+            var buttons = controls.OfType<Button>().ToArray();
+            Assert.Equal(3, buttons.Length);
+            Assert.Equal(track.ExternalIds.Select(id => id.Value), controls.OfType<SelectableTextBlock>().Select(t => t.Text));
+            Assert.Single(controls.OfType<TextBlock>(), block => block.Text == "qqmusic");
+            Assert.Equal(2, controls.OfType<TextBlock>().Count(block => block.Text == "netease"));
+            Assert.Same(editor.RemoveExternalIdentityCommand, buttons[0].Command);
+            buttons[0].Command!.Execute(buttons[0].CommandParameter);
+            page.UpdateLayout();
+            Assert.Equal(track.ExternalIdentities.Skip(1), editor.Build().ExternalIdentities);
+            var remaining = section.GetVisualDescendants().OfType<Button>().ToArray();
+            Assert.Equal(2, remaining.Length);
+            foreach (var button in remaining) button.Command!.Execute(button.CommandParameter);
+            page.UpdateLayout();
+            Assert.Empty(editor.Build().ExternalIdentities);
+            Assert.Empty(section.GetVisualDescendants().OfType<Button>());
+            Assert.Contains(section.GetVisualDescendants().OfType<TextBlock>(),
+                block => block.IsVisible && block.Text == text[LanguageManager.Keys.NoExternalIdentities]);
+        });
 
     [Fact]
     public Task EditorTemplatesStayLocalToTheEditor() => WithPage(() => new TrackEditorView(), editor =>

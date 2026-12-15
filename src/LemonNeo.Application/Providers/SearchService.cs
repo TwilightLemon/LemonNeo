@@ -69,8 +69,8 @@ public sealed class SearchService(IProviderRegistry registry, IPlaybackSourcePro
         bool Supported(Track track)
         {
             return sources.Any(source =>
-                string.Equals(source.ProviderId, track.Id.ProviderId, StringComparison.OrdinalIgnoreCase) ||
-                track.ExternalIds.Any(id => source.AcceptedIdSchemes.Any(scheme => scheme.Accepts(id))));
+                source.PlaybackProvider.PrimaryIdScheme.Accepts(MusicCacheIdentity.FromTrackId(track.Id)) ||
+                track.ExternalIds.Any(source.PlaybackProvider.PrimaryIdScheme.Accepts));
         }
 
         var results = new List<SearchResult>();

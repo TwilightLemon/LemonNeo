@@ -57,24 +57,21 @@ public sealed class GdStudioNeteasePlugin :
         "GDStudio Netease Playback Source",
         "Resolves Netease song IDs to direct HTTP audio sources through GDStudio.");
 
-    public IReadOnlyCollection<MusicIdScheme> AcceptedIdSchemes { get; } =
-    [
-        new(MusicIdNamespaces.NeteaseMusic, "song-id")
-    ];
+    public MusicIdScheme PrimaryIdScheme { get; } = new(MusicIdNamespaces.NeteaseMusic, "song-id");
 
     public async Task<PlaybackSource?> ResolvePlaybackAsync(
-        MusicItemId trackId,
-        PlaybackRequest request,
+        ExternalMusicIdentity identity,
+        AudioQuality requested,
         CancellationToken cancellationToken = default)
     {
-        if (!string.Equals(trackId.ProviderId, ProviderId, StringComparison.OrdinalIgnoreCase) ||
-            !IsValidSongId(trackId.RemoteId))
+        var id = identity.Ids.FirstOrDefault(PrimaryIdScheme.Accepts)?.Value;
+        if (id is null || !IsValidSongId(id))
             return null;
 
         var client = _httpClient ?? throw new InvalidOperationException("The GDStudio provider is not initialized.");
         var endpoint = new Uri(
             $"https://music-api.gdstudio.xyz/api.php?types=url&source=netease" +
-            $"&id={Uri.EscapeDataString(trackId.RemoteId)}&br={RequestedBitrate(request.Quality)}");
+            $"&id={Uri.EscapeDataString(id)}&br={RequestedBitrate(requested)}");
         using var message = new HttpRequestMessage(HttpMethod.Get, endpoint);
         message.Headers.UserAgent.ParseAdd(UserAgent);
         message.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
@@ -89,7 +86,7 @@ public sealed class GdStudioNeteasePlugin :
         catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {
             throw new TimeoutException(
-                $"GDStudio timed out while resolving Netease song '{trackId.RemoteId}'.",
+                $"GDStudio timed out while resolving Netease song '{id}'.",
                 exception);
         }
 
@@ -106,13 +103,13 @@ public sealed class GdStudioNeteasePlugin :
             {
                 _logger?.LogWarning(
                     "GDStudio returned no usable source for Netease song {SongId}.",
-                    trackId.RemoteId);
+                    id);
                 return null;
             }
 
             _logger?.LogInformation(
                 "Resolved Netease song {SongId} through GDStudio ({Bitrate} kbps, {Size} bytes, {Source}).",
-                trackId.RemoteId,
+                id,
                 payload.Bitrate,
                 payload.Size,
                 payload.From ?? "unknown");

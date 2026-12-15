@@ -43,17 +43,6 @@ public sealed class PlaybackResolver(
     PlaybackSourceDiscoveryService sourceDiscovery,
     PlaybackAudioCache audioCache)
 {
-    internal PlaybackSourceProviderRegistration? QualityProvider(PlaybackSourceDetails details)
-    {
-        if (details.ProviderId is { } providerId) return playbackSources.Get(providerId);
-        if (!details.IsCached) return null;
-
-        // Cache entries record the identity, not the resolving plugin. Avoid guessing between providers.
-        var matches = playbackSources.Sources.Where(provider =>
-            provider.AcceptedIdSchemes.Any(scheme => scheme.Accepts(details.SourceId))).Take(2).ToArray();
-        return matches.Length == 1 ? matches[0] : null;
-    }
-
     public async Task<PreparedPlayback> PrepareAsync(Track track, PlaybackRequest request,
         CancellationToken cancellationToken = default, Task? allowNetwork = null)
     {
@@ -113,7 +102,7 @@ public sealed class PlaybackResolver(
             }
             return new PreparedPlayback(stream, queueTrack,
                 new PlaybackSourceDetails(source, candidate.IsCached ? null : candidate.ProviderId,
-                    candidate.SourceId, candidate.IsCached), download);
+                    candidate.SourceId, candidate.IsCached) { Identity = candidate.Identity }, download);
         }
         catch (Exception exception)
         {

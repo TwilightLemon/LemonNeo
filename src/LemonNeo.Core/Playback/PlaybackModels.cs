@@ -89,8 +89,7 @@ public sealed record PlaybackRequest(
 {
     public bool PreferCachedResources { get; init; }
 
-    /// <summary>Manual quality changes must not silently replace the current stream with a fallback.</summary>
-    public bool RequireExactQuality { get; init; }
+    public ExternalMusicIdentity? RequiredIdentity { get; init; }
 }
 
 public enum PlaybackMode

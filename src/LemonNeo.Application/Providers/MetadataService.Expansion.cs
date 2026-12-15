@@ -5,17 +5,25 @@ using LemonNeo.Core.Music;
 namespace LemonNeo.Application.Providers;
 
 // Discovery is speculative. Only the caller that actually uses an ID may commit its siblings.
-internal sealed record IdentityExpansion(IReadOnlyList<ExternalMusicId> Ids, IReadOnlyDictionary<string, string> Errors)
+internal sealed record IdentityExpansion(IReadOnlyList<ExternalMusicIdentity> Groups,
+    IReadOnlyDictionary<string, string> Errors)
 {
-    public Track ForSource(Track original, ExternalMusicId source)
+    public IEnumerable<ExternalMusicId> Ids => Groups.SelectMany(group => group.Ids);
+
+    public Track ForSource(Track original, ExternalMusicId source, ExternalMusicIdentity? selected = null)
     {
-        if (!Ids.Any(id => MusicCacheIdentity.Normalize(id) == MusicCacheIdentity.Normalize(source))) return original;
-        return original with
-        {
-            ExternalIds = [.. original.ExternalIds, .. Ids.Where(id =>
-                id.Namespace.Equals(source.Namespace, StringComparison.OrdinalIgnoreCase))]
-        };
+        var matches = Groups.Where(group => group.Ids.Any(id =>
+            MusicCacheIdentity.Normalize(id) == MusicCacheIdentity.Normalize(source))).ToArray();
+        // A lyric result can identify a shared hash without knowing which recording supplied it.
+        if (selected is null && matches.Length != 1) return original;
+        var match = matches.FirstOrDefault(g => selected is null || g.IsSubsetOf(selected));
+        return match is null ? original : Apply(original, match);
     }
+
+    public static Track Apply(Track original, ExternalMusicIdentity group) => original with
+    {
+        ExternalIdentities = ExternalMusicIdentity.Enrich(original.ExternalIdentities, group.Ids)
+    };
 }
 
 public sealed partial class MetadataService
@@ -24,7 +32,7 @@ public sealed partial class MetadataService
         CancellationToken token)
     {
         var errors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var added = new List<ExternalMusicId>();
+        var added = new List<ExternalMusicIdentity>();
         var schemes = requested.Distinct().ToArray();
         var targets = schemes.Select(s => s.Namespace).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var known = track.ExternalIds;
@@ -37,6 +45,8 @@ public sealed partial class MetadataService
             token.ThrowIfCancellationRequested();
             var existing = known.Where(id => id.Namespace.Equals(ns, StringComparison.OrdinalIgnoreCase)).ToArray();
             if (existing.Any(id => schemes.Any(s => s.Accepts(id)))) continue;
+            if (track.ExternalIdentities.Count(g => g.Namespace.Equals(ns, StringComparison.OrdinalIgnoreCase)) > 1)
+                continue;
             var song = existing.FirstOrDefault(id => id.Kind?.ToLowerInvariant() is "song-mid" or "song-id");
             if (song is not null)
             {
@@ -44,9 +54,7 @@ public sealed partial class MetadataService
                 try
                 {
                     var detail = await trackLookup.GetTrackAsync(ns, song.Value, token);
-                    if (detail is not null && detail.ExternalIds.Any(id =>
-                            MusicCacheIdentity.Normalize(song) == MusicCacheIdentity.Normalize(id)))
-                        Include(ns, detail);
+                    if (detail is not null) Include(ns, detail, song);
                 }
                 catch (ProviderException e) { errors[ns] = e.Message; }
             }
@@ -62,13 +70,18 @@ public sealed partial class MetadataService
         }
         return new IdentityExpansion(added, errors);
 
-        void Include(string ns, Track candidate)
+        void Include(string ns, Track candidate, ExternalMusicId? required = null)
         {
-            var ids = candidate.ExternalIds.Where(id => id.Namespace.Equals(ns, StringComparison.OrdinalIgnoreCase)
-                && !string.IsNullOrWhiteSpace(id.Value)).DistinctBy(MusicCacheIdentity.Normalize).ToArray();
-            if (!ids.Any(id => schemes.Any(s => s.Accepts(id))) ||
-                ids.Any(id => ids.Concat(known).Any(other => SameScheme(id, other) && id.Value != other.Value))) return;
-            added.AddRange(ids.Where(id => !known.Any(other => SameScheme(id, other))));
+            foreach (var group in candidate.ExternalIdentities.Where(g =>
+                         g.Namespace.Equals(ns, StringComparison.OrdinalIgnoreCase)))
+            {
+                if (required is not null && group.GetValue(required.Kind) != required.Value) continue;
+                if (!group.Ids.Any(id => schemes.Any(s => s.Accepts(id))) ||
+                    group.Ids.Any(id => string.IsNullOrWhiteSpace(id.Value) ||
+                        known.Any(other => SameScheme(id, other) && id.Value != other.Value))) continue;
+                var fresh = group.Ids.Where(id => !known.Any(other => SameScheme(id, other))).ToArray();
+                if (fresh.Length != 0) added.Add(new ExternalMusicIdentity(fresh));
+            }
         }
     }
 }

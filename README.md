@@ -119,10 +119,10 @@ Metadata is not tied to whichever service a track came from:
 
 In **Accounts → Kugou Music**, scan the sign-in code with 酷狗概念版 and confirm on your phone.
 Open **Import playlists** to import a list or follow its updates. Playback depends on the rights
-of the signed-in account. For a Kugou source, click the quality badge beside the track title to
-switch quality for this track. The global preference stays unchanged. If the requested quality
-is unavailable, playback continues with the current stream. QQ and WeChat web sign-in are
-experimental and disabled by default. See [Kugou integration notes](docs/plugins.md#kugou-music).
+of the signed-in account. Click the quality badge beside the track title to request a different
+quality for this track. LemonNeo checks available sources and falls back to another quality
+when necessary. The badge shows the actual quality. Global preferences stay unchanged.
+QQ and WeChat web sign-in are experimental and disabled by default. See [Kugou integration notes](docs/plugins.md#kugou-music).
 
 ## Configuration and storage
 

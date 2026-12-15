@@ -189,7 +189,7 @@ public sealed class LibraryService(ILibraryRepository repository)
                 {
                     Artists = item.Track.Artists.ToArray(),
                     Album = item.Track.Album is { } album ? album with { } : null,
-                    ExternalIds = item.Track.ExternalIds.ToArray()
+                    ExternalIdentities = item.Track.ExternalIdentities
                 }
             }).ToList()
         };

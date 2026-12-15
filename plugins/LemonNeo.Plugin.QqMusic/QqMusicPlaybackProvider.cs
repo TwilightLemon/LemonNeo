@@ -36,34 +36,31 @@ internal sealed class QqMusicPlaybackProvider(
         "QQ Music Playback Source",
         "Resolves QQ Music song MIDs to authenticated vkey audio URLs.");
 
-    public IReadOnlyCollection<MusicIdScheme> AcceptedIdSchemes { get; } =
-    [
-        new(MusicIdNamespaces.QQMusic, "song-mid")
-    ];
+    public MusicIdScheme PrimaryIdScheme { get; } = new(MusicIdNamespaces.QQMusic, "song-mid");
 
     public async Task<PlaybackSource?> ResolvePlaybackAsync(
-        MusicItemId trackId,
-        PlaybackRequest request,
+        ExternalMusicIdentity identity,
+        AudioQuality requested,
         CancellationToken cancellationToken = default)
     {
-        if (!string.Equals(trackId.ProviderId, ProviderId, StringComparison.OrdinalIgnoreCase) ||
-            !IsValidSongMid(trackId.RemoteId))
+        var id = identity.Ids.FirstOrDefault(PrimaryIdScheme.Accepts)?.Value;
+        if (id is null || !IsValidSongMid(id))
             return null;
 
-        var quality = SelectQuality(request.Quality);
+        var quality = SelectQuality(requested);
         if (quality is null) return null;
         const string signIn = "Sign in to QQ Music to play this track.";
         var authentication = await getAuthentication(cancellationToken, null) ?? throw new ProviderException(signIn);
         string? purl;
         try
         {
-            purl = await ResolvePurlAsync(trackId.RemoteId, quality, authentication.Cookie, cancellationToken);
+            purl = await ResolvePurlAsync(id, quality, authentication.Cookie, cancellationToken);
         }
         catch (QqSessionExpiredException)
         {
             var refreshed = await getAuthentication(cancellationToken, authentication);
             if (refreshed is null || refreshed.Cookie == authentication.Cookie) throw new ProviderException(signIn);
-            purl = await ResolvePurlAsync(trackId.RemoteId, quality, refreshed.Cookie, cancellationToken);
+            purl = await ResolvePurlAsync(id, quality, refreshed.Cookie, cancellationToken);
         }
         if (string.IsNullOrWhiteSpace(purl)) return null;
 
@@ -94,9 +91,9 @@ internal sealed class QqMusicPlaybackProvider(
 
         logger.LogInformation(
             "Resolved QQ Music song {SongMid} with {Quality} audio (requested {RequestedQuality}).",
-            trackId.RemoteId,
+            id,
             source.Quality?.ToString() ?? "unknown",
-            request.Quality);
+            requested);
         return source;
     }
 

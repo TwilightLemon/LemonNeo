@@ -169,6 +169,25 @@ public sealed class MetadataServiceTests
         Assert.Empty(result.Matches);
     }
 
+    [Theory]
+    [InlineData("1", "a", true)]
+    [InlineData("2", "b", true)]
+    [InlineData("1", "b", false)]
+    [InlineData("2", "a", false)]
+    public async Task OnlyAConsistentRecordingCountsAsAnExactMatch(string id, string mid, bool matches)
+    {
+        static ExternalMusicIdentity Group(string songId, string songMid) =>
+            new([new("netease", songId, "song-id"), new("netease", songMid, "song-mid")]);
+        var original = Song("local", "file", "Song", "Artist", 180) with
+            { ExternalIdentities = [Group("1", "a"), Group("2", "b")] };
+        var candidate = Song("netease", "known", "Song", "Artist", 180) with
+            { ExternalIdentities = [Group(id, mid)] };
+        var registry = new Registry(new Provider("") { Candidates = [candidate] });
+        var service = new MetadataService(registry, new TrackLookupService(registry));
+        var result = await service.LookupAsync(original, ["netease"], minimumConfidence: 0);
+        Assert.Equal(matches, Assert.Single(result.Matches).Confidence == 1);
+    }
+
     [Fact]
     public async Task KnownPlatformIdTakesPriorityOverDescriptiveMetadata()
     {
@@ -324,8 +343,7 @@ public sealed class MetadataServiceTests
         Assert.Equal(result.Candidates[0].SourceId, Assert.Single(preview.Candidates).SourceId);
         Assert.Equal(track.Id, result.UpdatedTrack!.Id);
         Assert.Equal(["numeric", "mid"], result.UpdatedTrack.ExternalIds.Select(id => id.Value));
-        Assert.Equal(track.Id, stream.LastTrack!.Id);
-        Assert.Equal(["numeric", "mid"], stream.LastTrack.ExternalIds.Select(id => id.Value));
+        Assert.Equal(["numeric", "mid"], stream.LastIdentity!.Ids.Select(id => id.Value));
         Assert.Empty(track.ExternalIds);
         Assert.Equal(2, provider.SearchCount);
         Assert.Equal("numeric", (await new LyricsService(registry,
@@ -333,23 +351,40 @@ public sealed class MetadataServiceTests
         Assert.Equal(2, provider.SearchCount);
     }
 
+    [Fact]
+    public async Task ExpansionCommitsOnlyTheSuccessfulGroupForASharedPrimaryId()
+    {
+        var first = new ExternalMusicIdentity([new("netease", "mid", "song-mid"), new("netease", "bad", "song-id")]);
+        var second = new ExternalMusicIdentity([new("netease", "mid", "song-mid"), new("netease", "good", "song-id")]);
+        var provider = new Provider("") { Candidates = [Song("netease", "mid", "Song", "Artist", 180) with
+            { ExternalIdentities = [first, second] }] };
+        var stream = new StreamProvider();
+        var registry = new ProviderRegistry([provider, stream]);
+        var cache = new PlaybackAudioCache(() => Path.GetTempPath(), NullLogger<PlaybackAudioCache>.Instance);
+        var discovery = new PlaybackSourceDiscoveryService(registry,
+            new MetadataService(registry, new TrackLookupService(registry)), cache);
+        var track = Song("local", "hash", "Song", "Artist", 180) with { ExternalIdentities = [] };
+        var result = await discovery.FindAsync(track);
+        Assert.Equal(second, Assert.Single(result.Candidates).Identity);
+        Assert.Equal(second, Assert.Single(result.UpdatedTrack!.ExternalIdentities));
+        Assert.Empty(track.ExternalIdentities);
+    }
+
     private sealed class StreamProvider : IMusicProvider, IPlaybackProvider
     {
         public string Id => "stream";
         public ProviderDescriptor Descriptor => new("Stream", "");
-        public IReadOnlyCollection<MusicIdScheme> AcceptedIdSchemes => [new("netease", "song-mid")];
-        public Track? LastTrack { get; private set; }
+        public MusicIdScheme PrimaryIdScheme { get; } = new("netease", "song-mid");
+        public ExternalMusicIdentity? LastIdentity { get; private set; }
 
-        public Task<PlaybackSource?> ResolveTrackPlaybackAsync(MusicItemId id, Track track, PlaybackRequest request,
+        public Task<PlaybackSource?> ResolvePlaybackAsync(ExternalMusicIdentity identity, AudioQuality quality,
             CancellationToken cancellationToken = default)
         {
-            LastTrack = track;
-            return ResolvePlaybackAsync(id, request, cancellationToken);
+            LastIdentity = identity;
+            if (identity.GetValue("song-id") == "bad") return Task.FromResult<PlaybackSource?>(null);
+            return Task.FromResult<PlaybackSource?>(new HttpPlaybackSource
+                { Uri = new("https://example.invalid/song"), Quality = AudioQuality.High });
         }
-
-        public Task<PlaybackSource?> ResolvePlaybackAsync(MusicItemId id, PlaybackRequest request,
-            CancellationToken cancellationToken = default) => Task.FromResult<PlaybackSource?>(
-            new HttpPlaybackSource { Uri = new("https://example.invalid/song"), Quality = AudioQuality.High });
     }
 
     private static Track Song(string provider, string id, string title, string artist, int seconds) => new()

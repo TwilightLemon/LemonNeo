@@ -203,9 +203,12 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
 
     public bool HasSourceDetails => Snapshot.SourceDetails is not null;
 
-    public bool CanSwitchQuality => _session.GetSelectableQualities(Snapshot.SourceDetails).Count > 0;
+    private static readonly AudioQuality[] QualityOptions = [AudioQuality.Automatic, .. AudioQualities.Descending];
+
+    public bool CanSwitchQuality => Snapshot.State is PlaybackState.Playing or PlaybackState.Paused &&
+        Snapshot.SourceDetails is { } source && (source.IsCached || source.Source is HttpPlaybackSource);
     public IReadOnlyList<TrackQualityOption> TrackQualityOptions =>
-        _session.GetSelectableQualities(Snapshot.SourceDetails).Select(quality =>
+        QualityOptions.Select(quality =>
             new TrackQualityOption(Snapshot.RequestId, quality, _text["AudioQuality" + quality],
                 quality == Snapshot.Quality)).ToArray();
 

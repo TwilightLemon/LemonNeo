@@ -761,6 +761,7 @@ internal sealed partial class CommandProcessor(
             _output.WriteLine(
                 $"{candidate.ProviderId} | {candidate.Source.Quality} | {candidate.ResolutionMethod} | " +
                 $"{candidate.Track.Id} | {source}");
+            foreach (var id in candidate.Identity.Ids) PrintExternalId(id);
         }
 
         PrintErrors("Source discovery errors", result.ProviderErrors);

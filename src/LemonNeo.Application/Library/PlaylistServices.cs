@@ -310,12 +310,15 @@ public sealed class PlaylistService(
         return item;
     }
 
-    public void UpdateExternalIds(Guid playlistId, Guid itemId, IReadOnlyList<ExternalMusicId> ids)
+    public void UpdateExternalIds(Guid playlistId, Guid itemId, IReadOnlyList<ExternalMusicId> ids) =>
+        UpdateExternalIdentities(playlistId, itemId, ExternalMusicIdentity.FromFlat(ids));
+
+    public void UpdateExternalIdentities(Guid playlistId, Guid itemId, IReadOnlyList<ExternalMusicIdentity> identities)
     {
         using var mutation = library.BeginMutation();
-        foreach (var id in ids) ValidateExternalId(id);
+        foreach (var id in identities.SelectMany(group => group.Ids)) ValidateExternalId(id);
         var item = GetItemRequired(playlistId, itemId);
-        item.Track = item.Track with { ExternalIds = ids.ToArray() };
+        item.Track = item.Track with { ExternalIdentities = identities };
         Touch(GetRequired(playlistId));
     }
 
@@ -355,7 +358,8 @@ public sealed class PlaylistService(
             throw new ArgumentException(
                 $"External ID scheme '{id.Namespace}:{id.Kind ?? "-"}' already exists. Use update.");
 
-        UpdateExternalIds(playlistId, itemId, [.. item.Track.ExternalIds, id]);
+        EnsureUnambiguous(item.Track, id.Namespace);
+        UpdateExternalIdentities(playlistId, itemId, ExternalMusicIdentity.Enrich(item.Track.ExternalIdentities, [id]));
     }
 
     public void UpdateExternalId(Guid playlistId, Guid itemId, ExternalMusicId id)
@@ -366,8 +370,9 @@ public sealed class PlaylistService(
         if (!item.Track.ExternalIds.Any(value => SameScheme(value, id)))
             throw new ArgumentException($"External ID scheme '{id.Namespace}:{id.Kind ?? "-"}' was not found.");
 
-        UpdateExternalIds(playlistId, itemId,
-            item.Track.ExternalIds.Select(value => SameScheme(value, id) ? id : value).ToArray());
+        EnsureUnambiguous(item.Track, id.Namespace);
+        UpdateExternalIdentities(playlistId, itemId, item.Track.ExternalIdentities.Select(group =>
+            new ExternalMusicIdentity(group.Ids.Select(value => SameScheme(value, id) ? id : value).ToArray())).ToArray());
     }
 
     public bool RemoveExternalId(Guid playlistId, Guid itemId, string namespaceName, string? kind)
@@ -376,11 +381,18 @@ public sealed class PlaylistService(
         ArgumentException.ThrowIfNullOrWhiteSpace(namespaceName);
         var item = GetItemRequired(playlistId, itemId);
         var scheme = new MusicIdScheme(namespaceName, kind);
-        var ids = item.Track.ExternalIds.Where(id => !scheme.Accepts(id)).ToArray();
-        if (ids.Length == item.Track.ExternalIds.Count) return false;
-
-        UpdateExternalIds(playlistId, itemId, ids);
+        if (!item.Track.ExternalIds.Any(scheme.Accepts)) return false;
+        EnsureUnambiguous(item.Track, namespaceName);
+        var remaining = item.Track.ExternalIdentities.Select(group => group.Ids.Where(id => !scheme.Accepts(id)).ToArray());
+        UpdateExternalIdentities(playlistId, itemId, remaining.Where(ids => ids.Length > 0)
+            .Select(ids => new ExternalMusicIdentity(ids)).ToArray());
         return true;
+    }
+
+    private static void EnsureUnambiguous(Track track, string ns)
+    {
+        if (track.ExternalIdentities.Count(g => ns.Equals(g.Namespace, StringComparison.OrdinalIgnoreCase)) > 1)
+            throw new ArgumentException($"Multiple recordings for '{ns}'. Edit the group in the track editor.");
     }
 
     private static bool SameScheme(ExternalMusicId left, ExternalMusicId right)
@@ -422,14 +434,9 @@ public sealed class PlaylistService(
     /// <summary>Playback may enrich IDs without editing source-owned metadata or membership.</summary>
     public bool EnrichExternalIds(Track original, Track updated)
     {
-        if (original.Id != updated.Id || ReferenceEquals(original.ExternalIds, updated.ExternalIds)) return false;
-        var discovered = updated.ExternalIds
-            .ExceptBy(original.ExternalIds.Select(MusicCacheIdentity.Normalize), MusicCacheIdentity.Normalize)
-            .ToArray();
-        if (discovered.Length == 0) return false;
+        if (original.Id != updated.Id || original.ExternalIdentities.SequenceEqual(updated.ExternalIdentities) ||
+            !original.ExternalIdentities.All(group => updated.ExternalIdentities.Any(group.IsSubsetOf))) return false;
 
-        var baseline = original.ExternalIds.Select(MusicCacheIdentity.Normalize).ToHashSet();
-        var allowed = updated.ExternalIds.Select(MusicCacheIdentity.Normalize).ToHashSet();
         using var mutation = library.BeginMutation();
         var changed = false;
         foreach (var playlist in library.Current.Playlists)
@@ -440,12 +447,21 @@ public sealed class PlaylistService(
             // version, or extend an independently curated list on a duplicate playlist entry.
             if (current.Title != original.Title || current.Duration != original.Duration ||
                 current.Album != original.Album || !current.Artists.SequenceEqual(original.Artists)) continue;
-            if (!ReferenceEquals(current, original))
+            if (!original.ExternalIdentities.All(group => current.ExternalIdentities.Any(group.IsSubsetOf)) ||
+                !current.ExternalIdentities.All(group => updated.ExternalIdentities.Any(group.IsSubsetOf))) continue;
+            // Keep the existing spelling and order of every unchanged group.
+            var groups = current.ExternalIdentities.ToList();
+            foreach (var group in updated.ExternalIdentities)
             {
-                var ids = current.ExternalIds.Select(MusicCacheIdentity.Normalize).ToHashSet();
-                if (!baseline.IsSubsetOf(ids) || !ids.IsSubsetOf(allowed)) continue;
+                if (groups.Contains(group)) continue;
+                var index = groups.FindIndex(existing => existing.IsSubsetOf(group));
+                if (index < 0) groups.Add(group);
+                else groups[index] = group;
             }
-            changed |= EnrichExternalIds(playlist, item, discovered);
+            if (groups.SequenceEqual(current.ExternalIdentities)) continue;
+            item.Track = current with { ExternalIdentities = groups };
+            Touch(playlist);
+            changed = true;
         }
 
         return changed;
@@ -467,7 +483,9 @@ public sealed class PlaylistService(
             .SelectMany(group => group).Where(id => known.Add(MusicCacheIdentity.Normalize(id))).ToArray();
         if (added.Length == 0) return false;
 
-        item.Track = item.Track with { ExternalIds = [.. item.Track.ExternalIds, .. added] };
+        var enriched = ExternalMusicIdentity.Enrich(item.Track.ExternalIdentities, added);
+        if (item.Track.ExternalIdentities.SequenceEqual(enriched)) return false;
+        item.Track = item.Track with { ExternalIdentities = enriched };
         Touch(playlist);
         return true;
     }

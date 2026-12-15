@@ -220,9 +220,14 @@ public sealed class MatchTrackDraft : ObservableObject
                 ArtworkUri = _fields[4].Edited ? edited.ArtworkUri : track.ArtworkUri
             };
         }
-        var ids = track.ExternalIds.Skip(Original.ExternalIds.Count).Zip(_ids)
-            .Where(pair => !string.IsNullOrWhiteSpace(pair.Second.Value))
-            .Select(pair => pair.First with { Value = pair.Second.Value.Trim() });
-        return track with { ExternalIds = [.. Original.ExternalIds, .. ids] };
+        var groups = Original.ExternalIdentities.ToList();
+        var index = 0;
+        foreach (var group in track.ExternalIdentities.Skip(Original.ExternalIdentities.Count))
+        {
+            var ids = group.Ids.Select(id => id with { Value = _ids[index++].Value.Trim() })
+                .Where(id => id.Value.Length != 0).ToArray();
+            if (ids.Length > 0) groups.Add(new ExternalMusicIdentity(ids));
+        }
+        return track with { ExternalIdentities = groups };
     }
 }

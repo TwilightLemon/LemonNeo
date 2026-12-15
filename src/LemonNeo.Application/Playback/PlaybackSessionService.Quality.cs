@@ -7,8 +7,23 @@ namespace LemonNeo.Application.Playback;
 
 public sealed partial class PlaybackSessionService
 {
-    public IReadOnlyList<AudioQuality> GetSelectableQualities(PlaybackSourceDetails? details) =>
-        details is null ? [] : _resolver.QualityProvider(details)?.PlaybackProvider.SelectableQualities ?? [];
+    private sealed class QualitySwitch(CancellationTokenSource cancellation) : IAsyncDisposable
+    {
+        private Task _cancel = Task.CompletedTask;
+        public CancellationToken Token => cancellation.Token;
+        public void Cancel()
+        {
+            if (!Token.IsCancellationRequested) _cancel = cancellation.CancelAsync();
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            try { await _cancel; }
+            finally { cancellation.Dispose(); }
+        }
+    }
+
+    private QualitySwitch? _qualitySwitch;
 
     /// <summary>Change only this stream. Queue identity, playback preferences and the next item stay unchanged.</summary>
     public Task<bool> SwitchQualityAsync(long requestId, AudioQuality quality, CancellationToken token = default)
@@ -22,16 +37,13 @@ public sealed partial class PlaybackSessionService
                 _snapshot.State is not (PlaybackState.Playing or PlaybackState.Paused))
                 return Task.FromCanceled<bool>(new CancellationToken(true));
 
-            var provider = _resolver.QualityProvider(previous.SourceDetails);
-            if (provider is null || !provider.PlaybackProvider.SelectableQualities.Contains(quality))
-                return Task.FromResult(false);
+            _qualitySwitch?.Cancel();
             if (quality == _snapshot.Quality) return Task.FromResult(true);
 
-            var request = new PlaybackRequest(quality, provider.ProviderId, previous.SourceDetails.SourceId)
-            {
-                RequireExactQuality = quality != AudioQuality.Automatic
-            };
-            var cancellation = CancellationTokenSource.CreateLinkedTokenSource(operation.Token, token);
+            // Bypass global cache-first ordering just for this preparation. Per-tier cache reads still apply.
+            var request = new PlaybackRequest(quality);
+            var cancellation = new QualitySwitch(CancellationTokenSource.CreateLinkedTokenSource(operation.Token, token));
+            _qualitySwitch = cancellation;
             var task = Task.Run(() => ReplaceStreamAsync(operation, previous, item.Track, request, cancellation));
             TrackCleanupLocked(task);
             return task;
@@ -39,16 +51,15 @@ public sealed partial class PlaybackSessionService
     }
 
     private async Task<bool> ReplaceStreamAsync(PlayOperation operation, PreparedPlayback previous, Track track,
-        PlaybackRequest request, CancellationTokenSource cancellation)
+        PlaybackRequest request, QualitySwitch cancellation)
     {
-        using var lifetime = cancellation;
+        await using var lifetime = cancellation;
         var token = cancellation.Token;
         PreparedPlayback? replacement = null;
         try
         {
             replacement = await _resolver.PrepareAsync(track, request, token);
             var actual = replacement.SourceDetails.Source.Quality;
-            if (request.RequireExactQuality && actual != request.Quality) return false;
 
             // Keep the original audible while the new decoder buffers. Sample the position and pause state
             // again at handoff so a seek, pause or skip made while resolving the URL is respected.
@@ -60,9 +71,10 @@ public sealed partial class PlaybackSessionService
                     token.ThrowIfCancellationRequested();
                     if (!Owns(operation) || !ReferenceEquals(previous, _active))
                         throw new OperationCanceledException();
-                    if (actual == _snapshot.Quality || request.Quality == AudioQuality.Automatic &&
-                        _snapshot.Quality is not null && (actual is null || actual < _snapshot.Quality))
-                        return true;
+                    var current = _snapshot.Quality;
+                    if (actual is null || actual == current) return request.Quality == AudioQuality.Automatic;
+                    if (current is not null && (request.Quality == AudioQuality.Automatic || request.Quality > current)
+                        && actual < current) return false;
 
                     var position = previous.Stream.Timeline.Position;
                     replacement.ApplyResolvedProfile(EffectiveProfile(_queue.CurrentItem?.PlaylistEntry));
@@ -83,7 +95,10 @@ public sealed partial class PlaybackSessionService
                         replacement = null;
                         _completionHandled = false;
                         TrackCleanupLocked(Task.Run(() => DisposePlayback(previous)));
-                        PublishLocked(SampleLocked() with { SourceDetails = _active.SourceDetails, Error = null });
+                        if (CommitDiscoveredIdsLocked(track, _active.Track))
+                            TrackCleanupLocked(Task.Run(SaveDiscoveredIdsAsync));
+                        PublishLocked(WithQueue(SampleLocked() with { SourceDetails = _active.SourceDetails, Error = null }));
+                        UpdateSettingsLocked();
                         MonitorPreloadLocked();
                         return true;
                     }
@@ -100,6 +115,8 @@ public sealed partial class PlaybackSessionService
         }
         finally
         {
+            lock (_gate)
+                if (ReferenceEquals(_qualitySwitch, cancellation)) _qualitySwitch = null;
             DisposePlayback(replacement);
         }
     }

@@ -125,13 +125,15 @@ public sealed partial class MetadataService(IProviderRegistry registry, TrackLoo
                 album = album with { Id = matched.Id };
         }
 
-        var ids = track.ExternalIds.ToList();
+        var groups = track.ExternalIdentities.ToList();
         foreach (var match in selected)
-        foreach (var id in match.Track.ExternalIds)
+        foreach (var group in match.Track.ExternalIdentities)
         {
-            if (!match.SourceNamespace.Equals(id.Namespace, StringComparison.OrdinalIgnoreCase) ||
-                string.IsNullOrWhiteSpace(id.Value) || ids.Any(existing => SameScheme(existing, id))) continue;
-            ids.Add(id);
+            if (!match.SourceNamespace.Equals(group.Namespace, StringComparison.OrdinalIgnoreCase) ||
+                group.Ids.Any(id => string.IsNullOrWhiteSpace(id.Value)) ||
+                track.ExternalIdentities.Any(g => g.Namespace.Equals(group.Namespace, StringComparison.OrdinalIgnoreCase)))
+                continue;
+            if (!groups.Contains(group)) groups.Add(group);
         }
 
         return track with
@@ -141,7 +143,7 @@ public sealed partial class MetadataService(IProviderRegistry registry, TrackLoo
             Album = album,
             Duration = track.Duration is { Ticks: > 0 } ? track.Duration : best.Duration ?? track.Duration,
             ArtworkUri = track.ArtworkUri ?? best.ArtworkUri,
-            ExternalIds = ids.Count == track.ExternalIds.Count ? track.ExternalIds : ids.ToArray()
+            ExternalIdentities = groups
         };
     }
 

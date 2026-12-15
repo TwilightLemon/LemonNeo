@@ -15,21 +15,17 @@ internal sealed class KugouPlaybackProvider(HttpClient http, KugouApiClient api,
     public ProviderDescriptor Descriptor { get; } =
         new("Kugou Music Playback Source", "Resolves authorized audio for a Kugou Music recording.");
 
-    public IReadOnlyCollection<MusicIdScheme> AcceptedIdSchemes { get; } = [KugouRecording.AudioHash];
+    public MusicIdScheme PrimaryIdScheme { get; } = new(MusicIdNamespaces.KugouMusic, "audio-hash");
+    public IReadOnlyCollection<MusicIdScheme> AdditionalIdSchemes { get; } = [new(MusicIdNamespaces.KugouMusic, "song-id")];
 
-    public IReadOnlyList<AudioQuality> SelectableQualities { get; } =
-        [AudioQuality.Automatic, AudioQuality.HiRes, AudioQuality.Lossless, AudioQuality.High, AudioQuality.Low];
-
-    public Task<PlaybackSource?> ResolvePlaybackAsync(MusicItemId trackId, PlaybackRequest request,
-        CancellationToken cancellationToken = default) =>
-        ResolveTrackPlaybackAsync(trackId, null, request, cancellationToken);
-
-    public async Task<PlaybackSource?> ResolveTrackPlaybackAsync(MusicItemId trackId, Track? track, PlaybackRequest request,
+    public async Task<PlaybackSource?> ResolvePlaybackAsync(ExternalMusicIdentity identity, AudioQuality requested,
         CancellationToken cancellationToken = default)
     {
-        if (!Id.Equals(trackId.ProviderId, StringComparison.OrdinalIgnoreCase) ||
-            !KugouTrackMapper.ValidHash(trackId.RemoteId)) return null;
-        var quality = request.Quality switch
+        var hash = identity.Ids.FirstOrDefault(PrimaryIdScheme.Accepts)?.Value;
+        var songId = identity.GetValue("song-id");
+        if (hash is null || songId is null || !KugouTrackMapper.ValidHash(hash) || !KugouTrackMapper.ValidId(songId))
+            return null;
+        var quality = requested switch
         {
             AudioQuality.Low => "128",
             AudioQuality.High => "320",
@@ -39,17 +35,13 @@ internal sealed class KugouPlaybackProvider(HttpClient http, KugouApiClient api,
         };
         if (quality is null || !plugin.State.IsAuthenticated) return null;
 
-        var hash = trackId.RemoteId.ToLowerInvariant();
-        var recording = KugouRecording.FromTrack(hash, track);
-        return await plugin.WithSessionAsync((session, ct) => ResolveAsync(recording, quality, session, ct),
-            cancellationToken);
+        return await plugin.WithSessionAsync((session, ct) =>
+            ResolveAsync(hash.ToLowerInvariant(), songId, quality, session, ct), cancellationToken);
     }
 
-    private async Task<HttpPlaybackSource?> ResolveAsync(KugouRecording recording, string quality, KugouSession session,
-        CancellationToken token)
+    private async Task<HttpPlaybackSource?> ResolveAsync(string hash, string songId, string quality,
+        KugouSession session, CancellationToken token)
     {
-        recording = await recording.ResolveSongIdAsync(api, session, quality, token);
-        var hash = recording.Hash;
         var verification = await api.RequestAsync("v1/user_verify", token, AuthorizationRouter,
             new() { ["module_id"] = "51" }, session: session);
         if (verification.Field("data").Text("auth") is not { } grant) return null;
@@ -57,7 +49,7 @@ internal sealed class KugouPlaybackProvider(HttpClient http, KugouApiClient api,
         var authorization = await api.RequestAsync("v1/authorization", token, AuthorizationRouter, new()
         {
             ["authorization"] = grant, ["hash"] = hash, ["clientver"] = "11561",
-            ["album_audio_id"] = recording.SongId, ["module_id"] = "51"
+            ["album_audio_id"] = songId, ["module_id"] = "51"
         }, session: session);
         var data = authorization.Field("data");
         if (data.Text("auth") is not { } auth || data.Text("open_time") is not { } openTime) return null;
@@ -66,7 +58,7 @@ internal sealed class KugouPlaybackProvider(HttpClient http, KugouApiClient api,
         {
             ["hash"] = hash, ["quality"] = quality, ["open_time"] = openTime, ["auth"] = auth,
             ["key"] = KugouRequestSigner.PlaybackKey(hash, api.Mid, session.UserId),
-            ["album_audio_id"] = recording.SongId, ["album_id"] = recording.AlbumId,
+            ["album_audio_id"] = songId, ["album_id"] = "0",
             ["area_code"] = "1", ["module"] = "",
             ["ssa_flag"] = "is_fromtrack", ["version"] = "11430", ["need_m"] = "0", ["need_ogg"] = "1",
             ["page_id"] = "967177915", ["ppage_id"] = "356753938,823673182,967485191",

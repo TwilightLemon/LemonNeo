@@ -2,11 +2,70 @@
     xmlns="https://github.com/avaloniaui"
     xmlns:core="using:LemonNeo.Core.Library"
     xmlns:i18n="using:LemonNeo.Desktop.Services"
+    xmlns:music="using:LemonNeo.Core.Music"
     xmlns:metadataVm="using:LemonNeo.Desktop.ViewModels.Metadata"
     xmlns:sharedControls="using:LemonNeo.Desktop.Controls.Shared"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <DataTemplate x:DataType="core:Playlist" x:Key="PlaylistOptionTemplate">
         <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+    </DataTemplate>
+    <DataTemplate x:DataType="music:ExternalMusicIdentity" x:Key="ExternalIdentityTemplate">
+        <Grid ColumnDefinitions="116,*">
+            <TextBlock
+                FontWeight="SemiBold"
+                Margin="0,4,12,4"
+                Text="{Binding Namespace}"
+                TextWrapping="Wrap" />
+            <ItemsControl Grid.Column="1" ItemsSource="{Binding Ids}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="music:ExternalMusicId">
+                        <Grid ColumnDefinitions="106,*" Margin="0,4">
+                            <TextBlock
+                                Classes="muted"
+                                Margin="0,0,12,0"
+                                Text="{Binding Kind, TargetNullValue=ID}"
+                                TextWrapping="Wrap" />
+                            <SelectableTextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap" />
+                        </Grid>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </Grid>
+    </DataTemplate>
+    <DataTemplate x:DataType="metadataVm:TrackEditorViewModel" x:Key="ExternalIdentitiesEditorTemplate">
+        <StackPanel>
+            <TextBlock
+                Classes="muted"
+                IsVisible="{Binding !ExternalIdentities.Count}"
+                Text="{Translate {x:Static i18n:LanguageManager+Keys.NoExternalIdentities}}"
+                TextWrapping="Wrap" />
+            <ItemsControl ItemsSource="{Binding ExternalIdentities}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="music:ExternalMusicIdentity">
+                        <Border Classes="card" Margin="0,0,0,8" Padding="16,10,10,10">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <ContentControl
+                                    Content="{Binding}"
+                                    ContentTemplate="{StaticResource ExternalIdentityTemplate}"
+                                    HorizontalContentAlignment="Stretch"
+                                    VerticalAlignment="Center" />
+                                <Button
+                                    AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.RemoveExternalIdentity}}"
+                                    Classes="ghost icon"
+                                    Command="{Binding $parent[ItemsControl].((metadataVm:TrackEditorViewModel)DataContext).RemoveExternalIdentityCommand}"
+                                    CommandParameter="{Binding}"
+                                    Grid.Column="1"
+                                    Margin="8,0,0,0"
+                                    ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.RemoveExternalIdentity}}"
+                                    VerticalAlignment="Center">
+                                    <Path Classes="icon" Data="{StaticResource Icon.Trash}" />
+                                </Button>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
     </DataTemplate>
     <DataTemplate x:DataType="metadataVm:MetadataMatchRow" x:Key="MetadataMatchTemplate">
         <Border
@@ -51,7 +110,9 @@
                     Classes="caption"
                     Text="{Binding Album}"
                     TextWrapping="Wrap" />
-                <SelectableTextBlock Text="{Binding ExternalIds}" />
+                <ItemsControl
+                    ItemsSource="{Binding Match.Track.ExternalIdentities}"
+                    ItemTemplate="{StaticResource ExternalIdentityTemplate}" />
                 <WrapPanel Margin="0,8,0,0">
                     <Button
                         Command="{Binding ReplaceMetadataCommand}"

@@ -177,9 +177,9 @@ public sealed class PlaylistSyncService(
             }
 
             // Only guard edits made while this source request is in flight.
-            Dictionary<Guid, IReadOnlyList<ExternalMusicId>> idsAtStart;
+            Dictionary<Guid, IReadOnlyList<ExternalMusicIdentity>> idsAtStart;
             lock (library.SyncRoot)
-                idsAtStart = playlist.Items.ToDictionary(item => item.Id, item => item.Track.ExternalIds);
+                idsAtStart = playlist.Items.ToDictionary(item => item.Id, item => item.Track.ExternalIdentities);
             RemotePlaylist remote;
             try
             {
@@ -340,16 +340,57 @@ public sealed class PlaylistSyncService(
     private static string Fingerprint(RemotePlaylist remote) => Convert.ToHexStringLower(SHA256.HashData(
         JsonSerializer.SerializeToUtf8Bytes(new { remote.Name, remote.Description, remote.ArtworkUri, remote.Tracks })));
 
-    private static Track Merge(Track source, PlaylistItem item, IReadOnlyList<ExternalMusicId> idsAtStart)
+    private static Track Merge(Track source, PlaylistItem item, IReadOnlyList<ExternalMusicIdentity> idsAtStart)
     {
         var previous = item.Track;
-        var incoming = source.ExternalIds;
-        if (!ReferenceEquals(idsAtStart, previous.ExternalIds))
-            incoming = incoming.Where(id =>
+        var incoming = source.ExternalIdentities.ToList();
+        // A sync replaces a remote recording as a unit. Preserve user alternatives and
+        // never splice an old song ID into a newly imported recording.
+        foreach (var ns in idsAtStart.Concat(previous.ExternalIdentities).Select(g => g.Namespace)
+                     .Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            bool Matches(ExternalMusicIdentity g) => ns.Equals(g.Namespace, StringComparison.OrdinalIgnoreCase);
+            var current = previous.ExternalIdentities.Where(Matches).ToArray();
+            if (!ReferenceEquals(idsAtStart, previous.ExternalIdentities) &&
+                !idsAtStart.Where(Matches).SequenceEqual(current))
+                incoming.RemoveAll(Matches);
+            var remote = incoming.Where(Matches).ToArray();
+            var remaining = current.ToList();
+            foreach (var group in remote)
             {
-                var scheme = new MusicIdScheme(id.Namespace, id.Kind);
-                return idsAtStart.Where(scheme.Accepts).SequenceEqual(previous.ExternalIds.Where(scheme.Accepts));
-            }).ToArray();
+                // Prefer a stable recording match over the position in a list of alternatives.
+                var same = remaining.FirstOrDefault(group.Equals);
+                if (same is not null)
+                {
+                    remaining.Remove(same);
+                    continue;
+                }
+                var compatible = remaining.Where(g => g.IsSubsetOf(group) || group.IsSubsetOf(g)).ToArray();
+                if (compatible.Length == 1)
+                {
+                    var existing = compatible[0];
+                    if (group.IsSubsetOf(existing)) incoming[incoming.IndexOf(group)] = existing;
+                    remaining.Remove(existing);
+                }
+                else if (remaining.Count == 1 && current.Length == 1)
+                {
+                    // A single source-owned scheme may have been replaced entirely.
+                    var existing = remaining[0];
+                    if (group.Ids.Any(id => existing.GetValue(id.Kind) is not null)) remaining.Clear();
+                }
+                else if (compatible.Length == 0)
+                {
+                    // One old group can share a hash and another can share the song ID.
+                    // Only a unique catalogue recording ID is sufficient to replace a group.
+                    var shared = remaining.Where(g => group.Ids.Any(id =>
+                        (string.Equals(id.Kind, "song-id", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(id.Kind, "song-mid", StringComparison.OrdinalIgnoreCase)) &&
+                        g.GetValue(id.Kind) == id.Value)).ToArray();
+                    if (shared.Length == 1) remaining.Remove(shared[0]);
+                }
+            }
+            incoming.AddRange(remaining);
+        }
         return source with
         {
             Title = item.HasMetadataOverride ? previous.Title : source.Title,
@@ -357,8 +398,7 @@ public sealed class PlaylistSyncService(
             Album = item.HasMetadataOverride ? previous.Album : source.Album ?? previous.Album,
             Duration = item.HasMetadataOverride ? previous.Duration : source.Duration ?? previous.Duration,
             ArtworkUri = item.HasMetadataOverride ? previous.ArtworkUri : source.ArtworkUri ?? previous.ArtworkUri,
-            ExternalIds = incoming.Concat(previous.ExternalIds.Where(id =>
-                !incoming.Any(new MusicIdScheme(id.Namespace, id.Kind).Accepts))).ToArray()
+            ExternalIdentities = incoming
         };
     }
 }

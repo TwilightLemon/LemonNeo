@@ -144,43 +144,11 @@
                                     Classes="section"
                                     Margin="0,8,0,0"
                                     Text="{Translate {x:Static i18n:LanguageManager+Keys.ExternalIds}}" />
-                                <ItemsControl ItemsSource="{Binding Editor.ExternalIds}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate x:DataType="metadataVm:ExternalIdEditor">
-                                            <Grid ColumnDefinitions="130,100,*,40" Margin="0,0,0,10">
-                                                <TextBox
-                                                    AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.Namespace}}"
-                                                    Margin="0,0,8,0"
-                                                    PlaceholderText="{Translate {x:Static i18n:LanguageManager+Keys.Namespace}}"
-                                                    Text="{Binding Namespace}" />
-                                                <TextBox
-                                                    AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.Kind}}"
-                                                    Grid.Column="1"
-                                                    Margin="0,0,8,0"
-                                                    PlaceholderText="{Translate {x:Static i18n:LanguageManager+Keys.Kind}}"
-                                                    Text="{Binding Kind}" />
-                                                <TextBox
-                                                    AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.Value}}"
-                                                    Grid.Column="2"
-                                                    Margin="0,0,8,0"
-                                                    PlaceholderText="{Translate {x:Static i18n:LanguageManager+Keys.Value}}"
-                                                    Text="{Binding Value}" />
-                                                <Button
-                                                    AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.RemoveExternalId}}"
-                                                    Classes="ghost icon"
-                                                    Click="OnRemoveExternalId"
-                                                    Grid.Column="3"
-                                                    ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.RemoveExternalId}}">
-                                                    <Path Classes="icon" Data="{StaticResource Icon.Close}" />
-                                                </Button>
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                                <Button
-                                    Command="{Binding Editor.AddExternalIdCommand}"
-                                    Content="{Translate {x:Static i18n:LanguageManager+Keys.AddExternalId}}"
-                                    HorizontalAlignment="Left" />
+                                <ContentControl
+                                    Name="ExternalIdentitiesEditor"
+                                    Content="{Binding Editor}"
+                                    ContentTemplate="{StaticResource ExternalIdentitiesEditorTemplate}"
+                                    HorizontalContentAlignment="Stretch" />
                             </StackPanel>
                         </ScrollViewer>
                     </TabItem>

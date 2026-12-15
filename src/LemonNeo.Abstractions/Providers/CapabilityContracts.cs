@@ -104,26 +104,20 @@ public interface IPlaylistExportProvider
 
 public interface IPlaybackProvider
 {
-    /// <summary>Qualities the user can request for the current recording. Availability depends on the account.</summary>
-    IReadOnlyList<AudioQuality> SelectableQualities => [];
+    /// <summary>The ID used for source selection and audio caching.</summary>
+    MusicIdScheme PrimaryIdScheme { get; }
 
-    /// <summary>External ID schemes whose values this provider accepts as RemoteId.</summary>
-    IReadOnlyCollection<MusicIdScheme> AcceptedIdSchemes { get; }
+    /// <summary>Other IDs understood within the same recording. Never trigger playback on their own.</summary>
+    IReadOnlyCollection<MusicIdScheme> AdditionalIdSchemes => [];
 
-    /// <summary>
-    ///     Resolves only the requested quality using an ID scoped to this provider.
-    ///     Automatic means the highest supported quality. Return null when unavailable;
-    ///     do not retry at lower qualities. If the remote service silently downgrades,
-    ///     return its actual quality in PlaybackSource.Quality for host arbitration.
-    /// </summary>
+    IReadOnlyCollection<MusicIdScheme> AcceptedIdSchemes => [PrimaryIdScheme, .. AdditionalIdSchemes];
+
+    /// <summary>Resolve one recording at one quality. Report the actual quality on downgrade.
+    /// The host owns fallback, source selection and caching.</summary>
     Task<PlaybackSource?> ResolvePlaybackAsync(
-        MusicItemId trackId,
-        PlaybackRequest request,
+        ExternalMusicIdentity identity,
+        AudioQuality quality,
         CancellationToken cancellationToken = default);
-
-    /// <summary>Providers may use matching album and recording IDs from the original track for authorization.</summary>
-    Task<PlaybackSource?> ResolveTrackPlaybackAsync(MusicItemId trackId, Track track, PlaybackRequest request,
-        CancellationToken cancellationToken = default) => ResolvePlaybackAsync(trackId, request, cancellationToken);
 }
 
 public interface ILyricsProvider
