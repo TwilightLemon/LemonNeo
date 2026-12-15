@@ -7,6 +7,7 @@ using CommunityToolkit.Mvvm.Input;
 using LemonNeo.Abstractions.Playback;
 using LemonNeo.Application.Playback;
 using LemonNeo.Desktop.Controls.Backgrounds;
+using LemonNeo.Core.Music;
 using LemonNeo.Core.Playback;
 using LemonNeo.Desktop.Config;
 using LemonNeo.Desktop.Controls.Playback;
@@ -16,7 +17,7 @@ using LemonNeo.Desktop.ViewModels.Shared;
 
 namespace LemonNeo.Desktop.ViewModels.Playback;
 
-public sealed record TrackQualityOption(long RequestId, AudioQuality Quality, string Label, bool IsCurrent);
+public sealed record TrackQualityOption(long RequestId, AudioQuality Quality, string Label, string Description, bool IsCurrent);
 
 public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
     IBackgroundArtworkSource, ILowFrequencyPulseSource
@@ -191,15 +192,27 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
     public string PositionText => TrackRow.FormatTime(Snapshot.Timeline.Position);
     public string DurationText => Snapshot.Timeline.Duration is { } duration ? TrackRow.FormatTime(duration) : "—";
 
-    public string QualityLabel => HasCurrentTrack
-        ? _text[Snapshot.Quality switch
-        {
-            AudioQuality.Low => "PlaybackQualityLow",
-            AudioQuality.Medium => "PlaybackQualityMedium",
-            AudioQuality.High => "PlaybackQualityHigh",
-            _ => "AudioQuality" + (Snapshot.Quality?.ToString() ?? "Unknown")
-        }]
-        : "";
+    private string QualityTitle(AudioQuality? quality) => _text[quality switch
+    {
+        AudioQuality.Automatic => "Automatic",
+        AudioQuality.Low => "PlaybackQualityLow",
+        AudioQuality.Medium => "PlaybackQualityMedium",
+        AudioQuality.High => "PlaybackQualityHigh",
+        _ => "AudioQuality" + (quality?.ToString() ?? "Unknown")
+    }];
+
+    public string QualityLabel => HasCurrentTrack ? QualityTitle(Snapshot.Quality) : "";
+
+    public string SourceHeading => SourceNamespace.ToLowerInvariant() switch
+    {
+        MusicIdNamespaces.KugouMusic => _text[LanguageManager.Keys.SourceKugou],
+        MusicIdNamespaces.QQMusic => _text[LanguageManager.Keys.SourceQQMusic],
+        MusicIdNamespaces.NeteaseMusic => _text[LanguageManager.Keys.SourceNetease],
+        MusicIdNamespaces.File => SourceType,
+        _ => SourceNamespace
+    };
+
+    public bool ShowSourceType => SourceHeading != SourceType;
 
     public bool HasSourceDetails => Snapshot.SourceDetails is not null;
 
@@ -209,8 +222,16 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
         Snapshot.SourceDetails is { } source && (source.IsCached || source.Source is HttpPlaybackSource);
     public IReadOnlyList<TrackQualityOption> TrackQualityOptions =>
         QualityOptions.Select(quality =>
-            new TrackQualityOption(Snapshot.RequestId, quality, _text["AudioQuality" + quality],
-                quality == Snapshot.Quality)).ToArray();
+            new TrackQualityOption(Snapshot.RequestId, quality, QualityTitle(quality), quality switch
+            {
+                AudioQuality.Automatic => _text[LanguageManager.Keys.QualityBestAvailable],
+                AudioQuality.HiRes => _text[LanguageManager.Keys.QualityHighResolution],
+                AudioQuality.Lossless => _text[LanguageManager.Keys.QualityCd],
+                AudioQuality.High => "320 kbps",
+                AudioQuality.Medium => "192 kbps",
+                AudioQuality.Low => "128 kbps",
+                _ => ""
+            }, quality == Snapshot.Quality)).ToArray();
 
     private Task SwitchQualityAsync(TrackQualityOption? option)
     {
@@ -276,15 +297,18 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
         ? channels.ToString()
         : _text[LanguageManager.Keys.PlaybackSourceUnknown];
 
-    public string AudioFormatLabel => HasSourceDetails
+    public string SourceSpecs => HasSourceDetails
         ? string.Join(" · ", new[]
         {
-            QualityLabel, Snapshot.AudioInfo?.Codec,
+            Snapshot.AudioInfo?.Codec,
             CurrentBitrate is > 0 ? SourceBitrate : null,
             Snapshot.AudioInfo?.SampleRateHz is > 0 ? SourceSampleRate : null,
             Snapshot.AudioInfo?.BitsPerSample is > 0 ? SourceBitDepth : null
         }.Where(value => !string.IsNullOrEmpty(value)))
         : "";
+
+    public string AudioFormatLabel => !HasSourceDetails ? "" :
+        SourceSpecs is { Length: > 0 } specs ? $"{QualityLabel} · {specs}" : QualityLabel;
 
     public string SourcePlayer => AudioEngine.Name;
     public string PlaybackDetails => _text.Format(LanguageManager.Keys.PlaybackDetailsFormat, Snapshot.CurrentTrack?.Id.ToString() ?? "—",
@@ -536,6 +560,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
         foreach (var name in new[]
                  {
                      nameof(HasSourceDetails), nameof(CanSwitchQuality), nameof(TrackQualityOptions),
+                     nameof(SourceHeading), nameof(ShowSourceType), nameof(SourceSpecs),
                      nameof(SourceType), nameof(SourceLocation), nameof(SourceProvider),
                      nameof(SourceNamespace), nameof(SourceKind), nameof(SourceId), nameof(SourceBitrate),
                      nameof(SourcePlayer),

@@ -242,22 +242,39 @@ public sealed class PageStyleTests
             var window = Assert.IsType<MainWindow>(TopLevel.GetTopLevel(page));
             var popup = window.FindControl<Popup>("SourceDetailsPopup")!;
             var options = window.FindControl<ItemsControl>("TrackQualityOptions")!;
-            var current = new TrackQualityOption(7, AudioQuality.Lossless, "Lossless", true);
-            var alternative = new TrackQualityOption(7, AudioQuality.High, "320 kbps", false);
-            options.ItemsSource = new[] { current, alternative };
+            var current = new TrackQualityOption(7, AudioQuality.Lossless, "Lossless", "CD quality", true);
+            var alternative = new TrackQualityOption(7, AudioQuality.High, "High", "320 kbps", false);
+            var details = window.FindControl<Expander>("SourceTechnicalDetails")!;
+            options.ItemsSource = new TrackQualityOption[]
+            {
+                current, alternative, new(7, AudioQuality.HiRes, "Hi-Res", "High resolution", false),
+                new(7, AudioQuality.Automatic, "Automatic", "Best available", false),
+                new(7, AudioQuality.Medium, "Medium", "192 kbps", false),
+                new(7, AudioQuality.Low, "Low", "128 kbps", false)
+            };
             Assert.IsType<StackPanel>(options.Parent).IsVisible = true;
             popup.IsOpen = true;
             try
             {
                 options.UpdateLayout();
                 var buttons = options.GetVisualDescendants().OfType<Button>().ToArray();
-                Assert.Equal(2, buttons.Length);
+                Assert.Equal(6, buttons.Length);
+                Assert.False(details.IsExpanded);
+                Assert.All(buttons, button => Assert.True(button.Bounds.Width > 0));
+                Assert.Equal(buttons[0].TranslatePoint(default, options)!.Value.Y,
+                    buttons[2].TranslatePoint(default, options)!.Value.Y);
+                Assert.True(buttons[3].TranslatePoint(default, options)!.Value.Y >
+                            buttons[0].TranslatePoint(default, options)!.Value.Y);
                 Assert.Same(current, buttons[0].CommandParameter);
                 Assert.Contains("primary", buttons[0].Classes);
                 Assert.Same(alternative, buttons[1].CommandParameter);
                 Assert.DoesNotContain("primary", buttons[1].Classes);
+                details.IsExpanded = true;
+                details.UpdateLayout();
+                Assert.True(window.FindControl<SelectableTextBlock>("PlaybackSourceLocation")!.IsEffectivelyVisible);
             }
             finally { popup.IsOpen = false; }
+            Assert.False(details.IsExpanded);
         });
 
     [Fact]

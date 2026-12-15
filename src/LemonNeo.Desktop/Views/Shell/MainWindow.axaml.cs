@@ -329,6 +329,8 @@ public partial class MainWindow : Window
 
     private void OnSourceDetailsClosed(object? sender, EventArgs args)
     {
+        SourceTechnicalDetails.IsExpanded = false;
+        SourceDetailsScroll.ScrollToHome();
         CurrentAudioQuality.Focus();
     }
 
