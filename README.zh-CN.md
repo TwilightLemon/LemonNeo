@@ -112,10 +112,16 @@ dotnet run --project src/LemonNeo.Console
 | `LemonNeo.Plugin.MacNowPlaying` | macOS Now Playing | macOS |
 | `LemonNeo.Plugin.Netease` | 网易云音乐用户音乐库 | 全部 |
 | `LemonNeo.Plugin.QqMusic` | QQ 音乐用户音乐库 | 全部 |
+| `LemonNeo.Plugin.Kugou` | 酷狗音乐用户歌单、曲库搜索与授权播放 | 全部 |
 | `LemonNeo.Plugin.GdStudioNetease` | 备用的网易云音乐播放音源 | 全部 |
 | `LemonNeo.Plugin.Lyricify` | 歌词 | 全部 |
 | `LemonNeo.Plugin.MockMusic` | 面向插件开发者的示例实现 | 全部 |
 
+在「账号 → Kugou Music → 扫码登录」中使用酷狗概念版扫码，在手机上确认授权。
+进入「歌单导入」可一次性导入或跟随来源更新。可播放的歌曲和音质取决于当前账号的权限。
+使用酷狗音源时，点击播放栏歌名旁的音质标签可以切换当前歌曲的音质，不改变全局音质偏好。
+目标音质不可用时继续播放原版本。QQ 和微信网页登录仍在验证，默认关闭。
+歌词由现有 Lyricify 插件按歌曲哈希获取。其他登录方式见[酷狗插件说明](docs/plugins.md#kugou-music)。
 
 ## 配置与存储
 

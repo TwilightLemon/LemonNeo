@@ -11,6 +11,39 @@ namespace LemonNeo.Application.Tests;
 
 public sealed class PlaybackSourceDiscoveryServiceTests
 {
+    [Theory]
+    [InlineData(AudioQuality.High, AudioQuality.High, true)]
+    [InlineData(AudioQuality.High, AudioQuality.Low, false)]
+    [InlineData(AudioQuality.Low, AudioQuality.High, false)]
+    [InlineData(AudioQuality.Lossless, null, false)]
+    public async Task ManualQualitySwitchChecksOnlyTheRequestedSourceAndTier(
+        AudioQuality requested, AudioQuality? actual, bool available)
+    {
+        var directory = Directory.CreateTempSubdirectory("LemonNeo-quality-");
+        try
+        {
+            var source = new SourceProvider { Quality = actual };
+            var registry = new ProviderRegistry([source]);
+            var cache = new PlaybackAudioCache(() => directory.FullName, NullLogger<PlaybackAudioCache>.Instance);
+            var discovery = new PlaybackSourceDiscoveryService(registry,
+                new MetadataService(registry, new TrackLookupService(registry)), cache);
+            var id = new ExternalMusicId(source.Id, "recording", "track-id");
+            var track = new Track
+            {
+                Id = new MusicItemId("library", "song"), Title = "Song",
+                ExternalIds = [new ExternalMusicId(source.Id, "other", "track-id"), id]
+            };
+            var request = new PlaybackRequest(requested, source.Id, id) { RequireExactQuality = true };
+            var result = await discovery.FindAsync(track, request);
+            Assert.Equal(1, source.Calls);
+            Assert.Same(track, source.LastTrack);
+            Assert.Equal(requested, source.LastRequest?.Quality);
+            Assert.Equal(id.Value, source.LastId?.RemoteId);
+            Assert.Equal(available, result.Candidates.Count == 1);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     [Fact]
     public async Task OnlinePreloadWaitsForNetworkPermissionAndCanBeCancelledBeforeLookup()
     {
@@ -45,15 +78,29 @@ public sealed class PlaybackSourceDiscoveryServiceTests
         public ProviderDescriptor Descriptor => new("Test", "Test playback source");
         public IReadOnlyCollection<MusicIdScheme> AcceptedIdSchemes => [];
         public int Calls { get; private set; }
+        public AudioQuality? Quality { get; init; } = AudioQuality.HiRes;
+        public PlaybackRequest? LastRequest { get; private set; }
+        public MusicItemId? LastId { get; private set; }
+        public Track? LastTrack { get; private set; }
+
+        public Task<PlaybackSource?> ResolveTrackPlaybackAsync(MusicItemId trackId, Track track, PlaybackRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            LastTrack = track;
+            return ResolvePlaybackAsync(trackId, request, cancellationToken);
+        }
 
         public Task<PlaybackSource?> ResolvePlaybackAsync(MusicItemId trackId, PlaybackRequest request,
             CancellationToken cancellationToken = default)
         {
             Calls++;
+            LastRequest = request;
+            LastId = trackId;
+            if (Quality is null) return Task.FromResult<PlaybackSource?>(null);
             return Task.FromResult<PlaybackSource?>(new HttpPlaybackSource
             {
                 Uri = new Uri("https://example.invalid/song.flac"),
-                Quality = AudioQuality.HiRes
+                Quality = Quality
             });
         }
     }

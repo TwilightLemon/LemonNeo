@@ -104,6 +104,9 @@ public interface IPlaylistExportProvider
 
 public interface IPlaybackProvider
 {
+    /// <summary>Qualities the user can request for the current recording. Availability depends on the account.</summary>
+    IReadOnlyList<AudioQuality> SelectableQualities => [];
+
     /// <summary>External ID schemes whose values this provider accepts as RemoteId.</summary>
     IReadOnlyCollection<MusicIdScheme> AcceptedIdSchemes { get; }
 
@@ -117,6 +120,10 @@ public interface IPlaybackProvider
         MusicItemId trackId,
         PlaybackRequest request,
         CancellationToken cancellationToken = default);
+
+    /// <summary>Providers may use matching album and recording IDs from the original track for authorization.</summary>
+    Task<PlaybackSource?> ResolveTrackPlaybackAsync(MusicItemId trackId, Track track, PlaybackRequest request,
+        CancellationToken cancellationToken = default) => ResolvePlaybackAsync(trackId, request, cancellationToken);
 }
 
 public interface ILyricsProvider

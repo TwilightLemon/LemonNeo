@@ -7,8 +7,10 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.VisualTree;
+using LemonNeo.Core.Playback;
 using LemonNeo.Desktop.Controls.Lyrics;
 using LemonNeo.Desktop.Services;
+using LemonNeo.Desktop.ViewModels.Playback;
 using LemonNeo.Desktop.ViewModels.Shared;
 using LemonNeo.Desktop.Views.Metadata;
 using LemonNeo.Desktop.Views.Playback;
@@ -19,6 +21,7 @@ using Xunit;
 
 namespace LemonNeo.Desktop.Tests;
 
+[Collection("Avalonia")]
 public sealed class PageStyleTests
 {
     [Fact]
@@ -190,6 +193,31 @@ public sealed class PageStyleTests
         Assert.DoesNotContain(spinners[0].GetVisualDescendants().OfType<Border>(), b => b.Classes.Contains("stepper"));
         Assert.Contains(spinners[1].GetVisualDescendants().OfType<Border>(), b => b.Classes.Contains("stepper"));
     });
+
+    [Fact]
+    public Task QualityPopupHighlightsTheCurrentTierAndKeepsEachCommandParameter() =>
+        WithPage(() => new Border(), page =>
+        {
+            var window = Assert.IsType<MainWindow>(TopLevel.GetTopLevel(page));
+            var popup = window.FindControl<Popup>("SourceDetailsPopup")!;
+            var options = window.FindControl<ItemsControl>("TrackQualityOptions")!;
+            var current = new TrackQualityOption(7, AudioQuality.Lossless, "Lossless", true);
+            var alternative = new TrackQualityOption(7, AudioQuality.High, "320 kbps", false);
+            options.ItemsSource = new[] { current, alternative };
+            Assert.IsType<StackPanel>(options.Parent).IsVisible = true;
+            popup.IsOpen = true;
+            try
+            {
+                options.UpdateLayout();
+                var buttons = options.GetVisualDescendants().OfType<Button>().ToArray();
+                Assert.Equal(2, buttons.Length);
+                Assert.Same(current, buttons[0].CommandParameter);
+                Assert.Contains("primary", buttons[0].Classes);
+                Assert.Same(alternative, buttons[1].CommandParameter);
+                Assert.DoesNotContain("primary", buttons[1].Classes);
+            }
+            finally { popup.IsOpen = false; }
+        });
 
     [Fact]
     public Task SidebarSplitterRetainsKeyboardResizing() => WithPage(() => new Border(), page =>

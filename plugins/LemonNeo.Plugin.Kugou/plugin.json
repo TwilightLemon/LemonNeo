@@ -1,0 +1,8 @@
+{
+  "id": "LemonNeo.Plugin.Kugou",
+  "name": "Kugou Music User Library",
+  "version": "1.0.0",
+  "minimumHostVersion": "0.1.0",
+  "entryAssembly": "LemonNeo.Plugin.Kugou.dll",
+  "dependencies": []
+}

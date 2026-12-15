@@ -838,6 +838,31 @@
                 Width="420">
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled" MaxHeight="440">
                     <StackPanel Spacing="16">
+                        <StackPanel IsVisible="{Binding Playback.CanSwitchQuality}" Spacing="8">
+                            <TextBlock FontWeight="SemiBold" Text="{Translate {x:Static i18n:LanguageManager+Keys.TrackQuality}}" />
+                            <ItemsControl ItemsSource="{Binding Playback.TrackQualityOptions}" Name="TrackQualityOptions">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel Orientation="Horizontal" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="playbackVm:TrackQualityOption">
+                                        <Button
+                                            Classes.primary="{Binding IsCurrent}"
+                                            Command="{Binding $parent[ItemsControl].((shellVm:MainViewModel)DataContext).Playback.SwitchQualityCommand}"
+                                            CommandParameter="{Binding}"
+                                            Content="{Binding Label}"
+                                            Margin="0,0,6,6"
+                                            Padding="12,7" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <ProgressBar
+                                Height="3"
+                                IsIndeterminate="True"
+                                IsVisible="{Binding Playback.SwitchQualityCommand.IsRunning}" />
+                        </StackPanel>
                         <TextBlock FontWeight="SemiBold" Text="{Translate {x:Static i18n:LanguageManager+Keys.PlaybackSourceDetails}}" />
                         <Grid
                             ColumnDefinitions="Auto,*"

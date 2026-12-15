@@ -16,6 +16,8 @@ using LemonNeo.Desktop.ViewModels.Shared;
 
 namespace LemonNeo.Desktop.ViewModels.Playback;
 
+public sealed record TrackQualityOption(long RequestId, AudioQuality Quality, string Label, bool IsCurrent);
+
 public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
     IBackgroundArtworkSource, ILowFrequencyPulseSource
 {
@@ -47,6 +49,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
         _interaction = _host.Get<IPlaybackInteraction>();
         _artwork = artwork;
         Snapshot = _session.Snapshot;
+        SwitchQualityCommand = new AsyncRelayCommand<TrackQualityOption>(SwitchQualityAsync);
         _volumePercent = _session.Volume * 100;
         // New playback input replaces the previous request in the session.
         const AsyncRelayCommandOptions commandOptions = AsyncRelayCommandOptions.AllowConcurrentExecutions;
@@ -96,6 +99,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
     public AsyncRelayCommand CycleModeCommand { get; }
 
     public AsyncRelayCommand<string> ModeCommand { get; }
+    public AsyncRelayCommand<TrackQualityOption> SwitchQualityCommand { get; }
 
     // Loading does not disable selection of another track.
     public override bool CanInteract => Context.IsInitialized && !_closing;
@@ -198,6 +202,24 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
         : "";
 
     public bool HasSourceDetails => Snapshot.SourceDetails is not null;
+
+    public bool CanSwitchQuality => _session.GetSelectableQualities(Snapshot.SourceDetails).Count > 0;
+    public IReadOnlyList<TrackQualityOption> TrackQualityOptions =>
+        _session.GetSelectableQualities(Snapshot.SourceDetails).Select(quality =>
+            new TrackQualityOption(Snapshot.RequestId, quality, _text["AudioQuality" + quality],
+                quality == Snapshot.Quality)).ToArray();
+
+    private Task SwitchQualityAsync(TrackQualityOption? option)
+    {
+        if (option is null || option.IsCurrent || option.RequestId != Snapshot.RequestId) return Task.CompletedTask;
+        return ExecutePlaybackAsync(async token =>
+        {
+            var changed = await _session.SwitchQualityAsync(option.RequestId, option.Quality, token);
+            if (_closing || option.RequestId != _session.Snapshot.RequestId) return;
+            if (!changed) Notify(NotificationLevel.Warning, LanguageManager.Keys.TrackQualityUnavailable, option.Label);
+            else IsSourceDetailsOpen = false;
+        });
+    }
 
     public bool IsSourceDetailsOpen
     {
@@ -510,7 +532,8 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
     {
         foreach (var name in new[]
                  {
-                     nameof(HasSourceDetails), nameof(SourceType), nameof(SourceLocation), nameof(SourceProvider),
+                     nameof(HasSourceDetails), nameof(CanSwitchQuality), nameof(TrackQualityOptions),
+                     nameof(SourceType), nameof(SourceLocation), nameof(SourceProvider),
                      nameof(SourceNamespace), nameof(SourceKind), nameof(SourceId), nameof(SourceBitrate),
                      nameof(SourcePlayer),
                      nameof(BitrateOrigin), nameof(SourceCodec), nameof(SourceSampleRate), nameof(SourceBitDepth),

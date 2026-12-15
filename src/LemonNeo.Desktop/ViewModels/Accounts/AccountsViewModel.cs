@@ -26,6 +26,8 @@ public sealed partial class AccountsViewModel : PageViewModel
 
     [ObservableProperty] private bool _isCookieEditorOpen;
     private ProviderOption? _selectedService;
+    private IReadOnlyList<AuthMethod> _methods = [];
+    private int _selectionVersion;
 
     public AccountsViewModel(DesktopContext context) : base(context, DesktopRoutes.Accounts)
     {
@@ -34,7 +36,6 @@ public sealed partial class AccountsViewModel : PageViewModel
         WebLoginCommand = new AsyncRelayCommand(WebLoginAsync);
         LogoutCommand = new AsyncRelayCommand(LogoutAsync);
         RefreshServices();
-        IsCookieEditorOpen = !CanUseWebLogin;
     }
 
     public ProviderOption? SelectedService
@@ -47,7 +48,9 @@ public sealed partial class AccountsViewModel : PageViewModel
             if (changedService)
             {
                 Cookie = "";
-                IsCookieEditorOpen = !CanUseWebLogin && !IsAuthenticated;
+                _methods = [];
+                IsCookieEditorOpen = false;
+                _ = LoadMethodsAsync(Provider, ++_selectionVersion);
             }
 
             RaiseAccountProperties();
@@ -85,12 +88,37 @@ public sealed partial class AccountsViewModel : PageViewModel
     public Bitmap? AccountAvatar => _accountAvatar?.Bitmap;
     public bool HasAccountAvatar => AccountAvatar is not null;
     public bool CanLogin => CanInteract && Provider is not null && !string.IsNullOrWhiteSpace(Cookie);
-    public bool CanUseWebLogin => WebLoginWindow.IsSupported && Provider is IWebAuthenticationProvider;
+    public bool CanUseCookie => _methods.Contains(AuthMethod.Cookie);
+    public bool CanUseQrLogin => _methods.Contains(AuthMethod.QrCode) && Provider is IQrCodeAuthenticationProvider;
+    public bool CanUseWebLogin => WebLoginWindow.IsSupported && _methods.Contains(AuthMethod.Browser)
+                                  && Provider is IWebAuthenticationProvider;
+    private bool DefaultCookieEditor => CanUseCookie && !CanUseWebLogin && !CanUseQrLogin && !IsAuthenticated;
     public bool ShowWebLogin => CanUseWebLogin && !IsAuthenticated;
     public bool CanLogout => CanInteract && IsAuthenticated;
     public AsyncRelayCommand LoginCommand { get; }
     public AsyncRelayCommand WebLoginCommand { get; }
     public AsyncRelayCommand LogoutCommand { get; }
+
+    private async Task LoadMethodsAsync(IAuthenticationProvider? provider, int version)
+    {
+        if (provider is null) return;
+        try
+        {
+            var methods = await provider.GetAvailableMethodsAsync(LifetimeToken);
+            if (_closing || version != _selectionVersion) return;
+            _methods = methods;
+            IsCookieEditorOpen = DefaultCookieEditor;
+            RaiseAccountProperties();
+        }
+        catch (OperationCanceledException) when (_closing)
+        {
+        }
+        catch (Exception error)
+        {
+            if (!_closing && version == _selectionVersion)
+                Notify(NotificationLevel.Error, LanguageManager.Keys.OperationFailed, error.Message);
+        }
+    }
 
     [RelayCommand]
     private void ToggleCookieEditor()
@@ -98,20 +126,34 @@ public sealed partial class AccountsViewModel : PageViewModel
         IsCookieEditorOpen = !IsCookieEditorOpen;
     }
 
-    private Task WebLoginAsync()
+    private Task WebLoginAsync() => InteractiveLoginAsync(false);
+
+    [RelayCommand]
+    private Task QrLoginAsync() => InteractiveLoginAsync(true);
+
+    private Task InteractiveLoginAsync(bool qrCode)
     {
         return ExecuteAsync(async ct =>
         {
-            if (Provider is not IWebAuthenticationProvider provider || SelectedService is not { Id: { } id } service ||
+            if (Provider is not { } provider || SelectedService is not { Id: { } id } service ||
                 Avalonia.Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime { MainWindow: { } owner })
                 throw new ArgumentException(_text[LanguageManager.Keys.WebLoginUnavailable]);
             var previousState = provider.State;
             var completed = false;
             try
             {
-                var window = new WebLoginWindow(provider, _text, service.Name,
-                    Path.Combine(_host.StorageLocations.CacheDirectory, "WebView2"));
-                if (await window.SignInAsync(owner, ct) is not { IsAuthenticated: true }) return;
+                if (qrCode && provider is IQrCodeAuthenticationProvider qr)
+                {
+                    var window = new QrCodeLoginWindow();
+                    if (!await window.SignInAsync(owner, qr, _text, service.Name, ct)) return;
+                }
+                else if (!qrCode && provider is IWebAuthenticationProvider web)
+                {
+                    var window = new WebLoginWindow(web, _text, service.Name,
+                        Path.Combine(_host.StorageLocations.CacheDirectory, "WebView2"));
+                    if (await window.SignInAsync(owner, ct) is not { IsAuthenticated: true }) return;
+                }
+                else return;
                 completed = true;
                 IsCookieEditorOpen = false;
                 Notify(NotificationLevel.Success, LanguageManager.Keys.LoginCompleted);
@@ -150,7 +192,7 @@ public sealed partial class AccountsViewModel : PageViewModel
             finally
             {
                 Cookie = "";
-                IsCookieEditorOpen = !IsAuthenticated && !CanUseWebLogin;
+                IsCookieEditorOpen = DefaultCookieEditor;
                 if (providerId is not null && (completed || provider?.State != previousState))
                     Context.NotifyAuthenticationChanged(providerId);
                 RaiseAccountProperties();
@@ -175,7 +217,7 @@ public sealed partial class AccountsViewModel : PageViewModel
             finally
             {
                 Cookie = "";
-                IsCookieEditorOpen = !IsAuthenticated && !CanUseWebLogin;
+                IsCookieEditorOpen = DefaultCookieEditor;
                 if (providerId is not null && (completed || provider.State != previousState))
                     Context.NotifyAuthenticationChanged(providerId);
                 RaiseAccountProperties();
@@ -208,7 +250,8 @@ public sealed partial class AccountsViewModel : PageViewModel
                  {
                      nameof(HasPluginAttribution), nameof(PluginAttribution), nameof(IsAuthenticated),
                      nameof(AuthenticationStatus), nameof(AccountName), nameof(AccountId), nameof(CanLogin),
-                     nameof(CanLogout), nameof(CanUseWebLogin), nameof(ShowWebLogin)
+                     nameof(CanLogout), nameof(CanUseWebLogin), nameof(ShowWebLogin), nameof(CanUseQrLogin),
+                     nameof(CanUseCookie)
                  })
             OnPropertyChanged(name);
     }

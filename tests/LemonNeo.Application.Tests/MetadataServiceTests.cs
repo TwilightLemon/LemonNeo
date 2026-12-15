@@ -312,7 +312,8 @@ public sealed class MetadataServiceTests
             ExternalIds = [new("netease", "numeric", "song-id"), new("netease", "mid", "song-mid"),
                 new("unrelated", "untrusted", "song-id")]
         }] };
-        var registry = new ProviderRegistry([provider, new StreamProvider()]);
+        var stream = new StreamProvider();
+        var registry = new ProviderRegistry([provider, stream]);
         var cache = new PlaybackAudioCache(() => Path.GetTempPath(), NullLogger<PlaybackAudioCache>.Instance);
         var discovery = new PlaybackSourceDiscoveryService(registry,
             new MetadataService(registry, new TrackLookupService(registry)), cache);
@@ -323,6 +324,8 @@ public sealed class MetadataServiceTests
         Assert.Equal(result.Candidates[0].SourceId, Assert.Single(preview.Candidates).SourceId);
         Assert.Equal(track.Id, result.UpdatedTrack!.Id);
         Assert.Equal(["numeric", "mid"], result.UpdatedTrack.ExternalIds.Select(id => id.Value));
+        Assert.Equal(track.Id, stream.LastTrack!.Id);
+        Assert.Equal(["numeric", "mid"], stream.LastTrack.ExternalIds.Select(id => id.Value));
         Assert.Empty(track.ExternalIds);
         Assert.Equal(2, provider.SearchCount);
         Assert.Equal("numeric", (await new LyricsService(registry,
@@ -335,6 +338,15 @@ public sealed class MetadataServiceTests
         public string Id => "stream";
         public ProviderDescriptor Descriptor => new("Stream", "");
         public IReadOnlyCollection<MusicIdScheme> AcceptedIdSchemes => [new("netease", "song-mid")];
+        public Track? LastTrack { get; private set; }
+
+        public Task<PlaybackSource?> ResolveTrackPlaybackAsync(MusicItemId id, Track track, PlaybackRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            LastTrack = track;
+            return ResolvePlaybackAsync(id, request, cancellationToken);
+        }
+
         public Task<PlaybackSource?> ResolvePlaybackAsync(MusicItemId id, PlaybackRequest request,
             CancellationToken cancellationToken = default) => Task.FromResult<PlaybackSource?>(
             new HttpPlaybackSource { Uri = new("https://example.invalid/song"), Quality = AudioQuality.High });

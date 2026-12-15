@@ -60,6 +60,29 @@ public sealed partial class AudioEngine
         public Task SeekAsync(TimeSpan position, CancellationToken token = default) =>
             _owner.SeekAsync(this, position, token);
 
+        /// <summary>Positions an independent decoder before it takes over playback. False means it is still buffering.</summary>
+        public bool TrySetStartPosition(TimeSpan position)
+        {
+            lock (_owner._gate)
+            {
+                ObjectDisposedException.ThrowIf(_disposed != 0 || _owner._disposed, this);
+                if (Active || IsQueued) throw new InvalidOperationException("The stream is already attached.");
+                var bytes = BassApi.BASS_ChannelSeconds2Bytes(_stream, position.TotalSeconds);
+                if (bytes < 0) throw BassFailure("convert the playback position");
+                if (BassApi.BASS_ChannelSetPosition(_stream, bytes))
+                {
+                    ResetMixer();
+                    return true;
+                }
+
+                var error = BassApi.BASS_ErrorGetCode();
+                if (IsHttp && error is BASSError.BASS_ERROR_POSITION or BASSError.BASS_OK &&
+                    BassApi.BASS_StreamGetFilePosition(Source, BASSStreamFilePosition.BASS_FILEPOS_CONNECTED) > 0)
+                    return false;
+                throw BassFailure("restore the playback position", error);
+            }
+        }
+
         public void SetVolume(double volume)
         {
             ValidateVolume(volume);

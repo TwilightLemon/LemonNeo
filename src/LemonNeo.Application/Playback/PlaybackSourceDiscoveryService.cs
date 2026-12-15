@@ -47,7 +47,8 @@ public sealed class PlaybackSourceDiscoveryService(
         var search = new Search(this, request, cancellationToken, allowNetwork);
         var known = GetIdentities(track).Where(identity => request.RequiredSourceId is null ||
             MusicCacheIdentity.Normalize(identity.Id) == MusicCacheIdentity.Normalize(request.RequiredSourceId)).ToList();
-        var qualities = AudioQualities.SearchOrder(request.Quality).ToArray();
+        var qualities = request.RequireExactQuality && request.Quality != AudioQuality.Automatic
+            ? [request.Quality] : AudioQualities.SearchOrder(request.Quality).ToArray();
         var files = known.Where(i => LocalFileScheme.Accepts(i.Id)).ToArray();
         PlaybackSourceCandidate? first = null;
         if (files.Length > 0 && (request.RequiredSourceProviderId is null ||
@@ -68,7 +69,8 @@ public sealed class PlaybackSourceDiscoveryService(
                 if (allowNetwork is not null) await allowNetwork.WaitAsync(cancellationToken);
                 expansion = await metadataService.ExpandAsync(track, schemes, cancellationToken);
                 foreach (var error in expansion.Errors) search.Errors[$"metadata/{error.Key}"] = error.Value;
-                var extra = expansion.Ids.Select(id => new SourceIdentity(id, track, null, $"metadata-match:{id.Namespace}"))
+                var extra = expansion.Ids.Select(id => new SourceIdentity(id, expansion.ForSource(track, id),
+                        null, $"metadata-match:{id.Namespace}"))
                     .Where(i => ProvidersFor(i, request).Any()).ToArray();
                 first = await ResolveBestAsync(extra);
                 known.AddRange(extra);
@@ -214,6 +216,8 @@ public sealed class PlaybackSourceDiscoveryService(
                                        c.ProviderId == provider.ProviderId && c.Source.Quality is null)) continue;
                 var candidate = await ResolveProviderAsync(identity, provider, quality);
                 if (candidate is null) continue;
+                if (request.RequireExactQuality && request.Quality != AudioQuality.Automatic &&
+                    candidate.Source.Quality is { } actual && actual != quality) continue;
                 if (candidate.Source.Quality >= quality) return candidate;
                 _deferred.Add(candidate);
             }
@@ -231,8 +235,9 @@ public sealed class PlaybackSourceDiscoveryService(
                 {
                     if (allowNetwork is not null) await allowNetwork.WaitAsync(cancellationToken);
                     var qualityRequest = request.Quality == quality ? request : request with { Quality = quality };
-                    source = await provider.PlaybackProvider.ResolvePlaybackAsync(
-                        new MusicItemId(provider.ProviderId, identity.Id.Value), qualityRequest, cancellationToken);
+                    source = await provider.PlaybackProvider.ResolveTrackPlaybackAsync(
+                        new MusicItemId(provider.ProviderId, identity.Id.Value), identity.Track, qualityRequest,
+                        cancellationToken);
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException)
                 {

@@ -175,6 +175,17 @@ Notes for plugin authors:
 
 - Use `RegisterProvider` to register an `IPlaybackProvider`. Implement
   `IAuthenticationProvider` alongside them if the service needs sign-in.
+- Override `ResolveTrackPlaybackAsync` if authorization needs additional IDs from the track.
+  The host passes the original track with any newly matched IDs for this source. Use only
+  identifiers from the matching catalogue. The default implementation calls `ResolvePlaybackAsync`.
+- Set `IPlaybackProvider.SelectableQualities` to opt into per-track switching in the playback bar.
+  List only the tiers the provider can request. The host checks the recording, the current account's
+  access and the returned quality before replacing a stream. An empty list keeps the details view.
+- Desktop reads `GetAvailableMethodsAsync` when the selected account service changes. For native
+  QR sign-in, implement `IQrCodeAuthenticationProvider` and advertise `AuthMethod.QrCode`.
+  Each `IQrCodeLoginSession` owns a single code. The host displays its image, polls `CheckAsync`
+  and disposes the session on refresh or close. Return `Authenticated` only after saving the
+  verified account. Keep the QR key and credentials inside the plugin.
 - Read `IPluginContext.CacheDirectory` at the start of each operation instead of caching the path —
   the user can change the cache location while the plugin is running.
 - Settings entities are stored one JSON file per type, named after the type
@@ -208,6 +219,7 @@ Notes for plugin authors:
 | `LemonNeo.Plugin.MacNowPlaying` | macOS Now Playing integration | macOS |
 | `LemonNeo.Plugin.Netease` | Netease Cloud Music user library | all |
 | `LemonNeo.Plugin.QqMusic` | QQ Music user library | all |
+| `LemonNeo.Plugin.Kugou` | Kugou Music library, catalogue and authorized playback | all |
 | `LemonNeo.Plugin.GdStudioNetease` | Alternative Netease playback source | all |
 | `LemonNeo.Plugin.Lyricify` | Lyrics | all |
 | `LemonNeo.Plugin.MockMusic` | Reference implementation for plugin authors | all |
@@ -215,3 +227,31 @@ Notes for plugin authors:
 The first-party plugins are built and deployed into the host's `plugins/` directory automatically by
 `build/LemonNeo.Plugins.props` and `build/LemonNeo.Plugins.targets`. Pass
 `-p:SkipHostPlugins=true` to build a host without them.
+
+### Kugou Music
+
+`kugou` owns account state, playlist import and catalogue search. Numeric `song-id` values
+refer to the album recording (MixSongID). The separate `kugou-playback` provider and Lyricify
+both consume `kugou/audio-hash`. Playback sends the recording ID during authorization and
+includes the Kugou album ID when available. For hash-only tracks, the plugin looks up the
+recording by hash before requesting higher qualities. The returned stream determines the
+actual quality. The host tries other sources when a quality is unavailable.
+The plugin does not modify remote playlists. Cloud list IDs are scoped to the signed-in account.
+
+The playback bar offers Automatic, Hi-Res, Lossless, 320 kbps and 128 kbps for Kugou sources.
+An explicit tier targets only the current source and recording. The player prepares its decoder
+before switching, keeping the queue, position, pause state and default quality preference.
+Ordinary playback still uses the host's source and quality fallback order.
+
+Desktop QR sign-in uses 酷狗概念版. The plugin renders the official login URL locally and uses
+the account confirmed by the QR endpoint. The console can use an existing session in the same
+data directory. Experimental website sign-in is disabled by default. To test it locally on Windows
+or macOS, set `LEMONNEO_KUGOU_WEB_LOGIN=1` for the Desktop process before launching it.
+Choose **Sign in** under Accounts and select QQ, WeChat or Kugou in the browser's dropdown.
+The official site handles consent and authentication. Only a Kugou session that passes both the
+profile and playlist checks is saved. The plugin does not use third-party app secrets.
+
+For a release check, scan and confirm in the mobile app, inspect the account, import a multi-page
+playlist, play an authorized track and check its source, then restart Desktop and sync. Confirm
+that signing out disables private access and that another account cannot sync the previous list.
+Repeat the account and playlist checks separately for each web method before enabling it by default.
