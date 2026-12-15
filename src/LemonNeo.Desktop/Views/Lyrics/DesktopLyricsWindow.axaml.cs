@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using LemonNeo.Desktop.Platform;
@@ -13,6 +14,9 @@ namespace LemonNeo.Desktop.Views.Lyrics;
 
 public partial class DesktopLyricsWindow : Window
 {
+    private const double MinimumToolbarLength = 480;
+    private const double MinimumLyricFontSize = 16;
+    private const double ReferenceWindowLength = 760;
     private readonly Cursor _diagonalResize = new(StandardCursorType.TopLeftCorner);
     private readonly Cursor _horizontalResize = new(StandardCursorType.SizeWestEast);
     private readonly Cursor _reverseDiagonalResize = new(StandardCursorType.TopRightCorner);
@@ -86,30 +90,37 @@ public partial class DesktopLyricsWindow : Window
             ApplyDisplayMode(vm.IsVerticalDesktopLyrics, true);
     }
 
-    private void ApplyDisplayMode(bool vertical, bool swapSize)
+    internal void ApplyDisplayMode(bool vertical, bool swapSize)
     {
         var oldWidth = Width;
         var oldHeight = Height;
         _isVertical = vertical;
-        MinWidth = vertical ? 110 : 320;
-        MinHeight = vertical ? 320 : 110;
+        MinWidth = vertical ? 110 : MinimumToolbarLength;
+        MinHeight = vertical ? MinimumToolbarLength : 110;
         DesktopLayout.ColumnDefinitions = new ColumnDefinitions(vertical ? "40,*" : "*");
         DesktopLayout.RowDefinitions = new RowDefinitions(vertical ? "*" : "40,*");
-        Grid.SetColumn(DesktopLyricsTimeline, vertical ? 1 : 0);
-        Grid.SetRow(DesktopLyricsTimeline, vertical ? 0 : 1);
-        ToolbarLayout.ColumnDefinitions = new ColumnDefinitions(vertical ? "*" : "*,Auto,*");
-        ToolbarLayout.RowDefinitions = new RowDefinitions(vertical ? "Auto,Auto,Auto" : "*");
+        Grid.SetColumn(LyricsScaleBox, vertical ? 1 : 0);
+        Grid.SetRow(LyricsScaleBox, vertical ? 0 : 1);
+        // Clear the old length constraints before measuring the new orientation.
+        DesktopLyricsTimeline.MinWidth = DesktopLyricsTimeline.MinHeight = 0;
+        DesktopLyricsTimeline.MaxWidth = DesktopLyricsTimeline.MaxHeight = double.PositiveInfinity;
+        Toolbar.VerticalAlignment = vertical ? VerticalAlignment.Stretch : VerticalAlignment.Center;
+        ToolbarLayout.ColumnDefinitions = new ColumnDefinitions(vertical ? "*" : "*,Auto,Auto,*");
+        ToolbarLayout.RowDefinitions = new RowDefinitions(vertical ? "*,Auto,Auto,*" : "*");
         DesktopLyricsLockButton.HorizontalAlignment = vertical ? HorizontalAlignment.Center : HorizontalAlignment.Left;
-        DesktopLyricsLockButton.Margin = vertical ? new Thickness(0, 0, 0, 12) : default;
+        DesktopLyricsLockButton.VerticalAlignment = vertical ? VerticalAlignment.Top : VerticalAlignment.Center;
         Grid.SetColumn(ToolbarButtons, vertical ? 0 : 1);
         Grid.SetRow(ToolbarButtons, vertical ? 1 : 0);
         ToolbarButtons.Orientation = vertical ? Orientation.Vertical : Orientation.Horizontal;
         ToolbarButtons.HorizontalAlignment = HorizontalAlignment.Center;
-        ToolbarButtons.Margin = vertical ? new Thickness(0, 0, 0, 12) : default;
-        Grid.SetColumn(ToolbarActions, vertical ? 0 : 2);
-        Grid.SetRow(ToolbarActions, vertical ? 2 : 0);
+        Grid.SetColumn(ToolbarTiming, vertical ? 0 : 2);
+        Grid.SetRow(ToolbarTiming, vertical ? 2 : 0);
+        ToolbarTiming.LayoutTransform = vertical ? new RotateTransform(90) : null;
+        Grid.SetColumn(ToolbarActions, vertical ? 0 : 3);
+        Grid.SetRow(ToolbarActions, vertical ? 3 : 0);
         ToolbarActions.Orientation = vertical ? Orientation.Vertical : Orientation.Horizontal;
         ToolbarActions.HorizontalAlignment = vertical ? HorizontalAlignment.Center : HorizontalAlignment.Right;
+        ToolbarActions.VerticalAlignment = vertical ? VerticalAlignment.Bottom : VerticalAlignment.Center;
         ToolbarActions.Spacing = vertical ? 8 : 4;
         if (swapSize)
         {
@@ -153,21 +164,40 @@ public partial class DesktopLyricsWindow : Window
         KeepOnScreen();
     }
 
-    private void KeepOnScreen()
+    private void UpdateLyricScale()
     {
-        if (!IsVisible || Bounds.Width <= 0 || Bounds.Height <= 0) return;
+        var length = _isVertical ? DesktopLayout.Bounds.Height : DesktopLayout.Bounds.Width;
+        if (length <= 0) return;
+
+        // Measure at the user's preferred font size in a default-width window. Long lines
+        // can shrink to the readability limit, then the timed viewport scrolls the rest.
+        var minimumScale = MinimumLyricFontSize / DesktopLyricsTimeline.FontSize;
+        var maxLength = Math.Floor(length / minimumScale);
+        var frame = default(Size).Inflate(HoverCard.Margin).Inflate(HoverCard.Padding);
+        var preferredLength = ReferenceWindowLength - (_isVertical ? frame.Height : frame.Width);
+
+        // The viewbox measures at natural size, including translations and animation padding.
+        var natural = DesktopLyricsTimeline.DesiredSize;
         if (_isVertical)
         {
-            var minimumWidth = Math.Ceiling(DesktopLyricsTimeline.CompactContentWidth + 84);
-            if (double.IsFinite(minimumWidth) && Math.Abs(MinWidth - Math.Max(110, minimumWidth)) > .5)
-                MinWidth = Math.Max(110, minimumWidth);
+            DesktopLyricsTimeline.MinHeight = Math.Min(preferredLength, maxLength);
+            DesktopLyricsTimeline.MaxHeight = maxLength;
+            var inset = frame.Width + DesktopLayout.ColumnDefinitions[0].ActualWidth;
+            MinWidth = Math.Max(110, Math.Ceiling(natural.Width * minimumScale + inset));
         }
         else
         {
-            var minimumHeight = Math.Ceiling(DesktopLyricsTimeline.CompactContentHeight + 72);
-            if (double.IsFinite(minimumHeight) && Math.Abs(MinHeight - Math.Max(110, minimumHeight)) > .5)
-                MinHeight = Math.Max(110, minimumHeight);
+            DesktopLyricsTimeline.MinWidth = Math.Min(preferredLength, maxLength);
+            DesktopLyricsTimeline.MaxWidth = maxLength;
+            var inset = frame.Height + DesktopLayout.RowDefinitions[0].ActualHeight;
+            MinHeight = Math.Max(110, Math.Ceiling(natural.Height * minimumScale + inset));
         }
+    }
+
+    private void KeepOnScreen()
+    {
+        if (!IsVisible || Bounds.Width <= 0 || Bounds.Height <= 0) return;
+        UpdateLyricScale();
         var screen = Screens.ScreenFromWindow(this) ?? Screens.Primary;
         if (screen is null) return;
         var area = screen.WorkingArea;

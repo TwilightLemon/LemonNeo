@@ -5,7 +5,7 @@
     CanResize="True"
     Height="300"
     MinHeight="110"
-    MinWidth="320"
+    MinWidth="480"
     ShowActivated="False"
     ShowInTaskbar="False"
     SizeToContent="Manual"
@@ -21,6 +21,7 @@
     xmlns="https://github.com/avaloniaui"
     xmlns:i18n="using:LemonNeo.Desktop.Services"
     xmlns:lyricsControls="using:LemonNeo.Desktop.Controls.Lyrics"
+    xmlns:lyricsViews="using:LemonNeo.Desktop.Views.Lyrics"
     xmlns:lyricsVm="using:LemonNeo.Desktop.ViewModels.Lyrics"
     xmlns:sharedControls="using:LemonNeo.Desktop.Controls.Shared"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
@@ -62,7 +63,7 @@
         PointerPressed="OnDragWindow">
         <Grid Name="DesktopLayout" RowDefinitions="40,*">
             <Border Name="Toolbar" VerticalAlignment="Center">
-                <Grid Name="ToolbarLayout" ColumnDefinitions="*,Auto,*">
+                <Grid Name="ToolbarLayout" ColumnDefinitions="*,Auto,Auto,*">
                     <Button
                         AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.LockDesktopLyrics}}"
                         Classes="ghost icon desktopControl"
@@ -114,8 +115,17 @@
                             <Path Classes="icon transport" Data="{StaticResource Icon.Playback.Next}" />
                         </Button>
                     </StackPanel>
-                    <StackPanel
+                    <LayoutTransformControl
                         Grid.Column="2"
+                        IsVisible="{Binding HasTimedLyrics}"
+                        Name="ToolbarTiming">
+                        <StackPanel Orientation="Horizontal">
+                            <Border Background="#55FFFFFF" Height="16" Margin="14,0" Width="1" />
+                            <lyricsViews:LyricsTimingControls DataContext="{Binding Timing}" Foreground="White" />
+                        </StackPanel>
+                    </LayoutTransformControl>
+                    <StackPanel
+                        Grid.Column="3"
                         Name="ToolbarActions"
                         HorizontalAlignment="Right"
                         Orientation="Horizontal"
@@ -201,38 +211,38 @@
                     </StackPanel>
                 </Grid>
             </Border>
-            <lyricsControls:LyricsPresenter
-                BoldLyrics="True"
-                Document="{Binding Document}"
-                DurationMilliseconds="{Binding DurationMilliseconds}"
-                EmptyText="{Binding Playback.NowTitle}"
-                FontSize="{Binding DesktopLyricFontSize}"
-                LyricFontFamilies="{Binding DesktopLyricFontFamilies}"
-                IsVertical="{Binding IsVerticalDesktopLyrics}"
-                Foreground="White"
-                Grid.Row="1"
-                IsPlaying="{Binding Playback.IsPlaying}"
-                IsStopped="{Binding IsStopped}"
-                MinHeight="40"
-                Name="DesktopLyricsTimeline"
-                PlaybackSpeed="{Binding PlaybackSpeed}"
-                PositionMilliseconds="{Binding PositionMilliseconds}"
-                ReachedBrush="{DynamicResource Brush.Accent}"
-                ReduceMotion="{Binding ReduceMotion}"
-                ShowRomanization="{Binding DesktopShowRomanization}"
-                ShowTranslation="{Binding DesktopShowTranslation}"
-                TextAlignment="Center"
-                UnreachedBrush="White"
-                VisibleLineCount="{Binding DesktopLyricLineCount}">
-                <lyricsControls:LyricsPresenter.Effect>
-                    <DropShadowEffect
-                        BlurRadius="4"
-                        Color="Black"
-                        OffsetX="0"
-                        OffsetY="1"
-                        Opacity="1" />
-                </lyricsControls:LyricsPresenter.Effect>
-            </lyricsControls:LyricsPresenter>
+            <Viewbox Grid.Row="1" Name="LyricsScaleBox" Stretch="Uniform">
+                <lyricsControls:LyricsPresenter
+                    BoldLyrics="True"
+                    Document="{Binding Document}"
+                    DurationMilliseconds="{Binding DurationMilliseconds}"
+                    EmptyText="{Binding Playback.NowTitle}"
+                    FontSize="{Binding DesktopLyricFontSize}"
+                    LyricFontFamilies="{Binding DesktopLyricFontFamilies}"
+                    IsVertical="{Binding IsVerticalDesktopLyrics}"
+                    Foreground="White"
+                    IsPlaying="{Binding Playback.IsPlaying}"
+                    IsStopped="{Binding IsStopped}"
+                    Name="DesktopLyricsTimeline"
+                    PlaybackSpeed="{Binding PlaybackSpeed}"
+                    PositionMilliseconds="{Binding PositionMilliseconds}"
+                    ReachedBrush="{DynamicResource Brush.Accent}"
+                    ReduceMotion="{Binding ReduceMotion}"
+                    ShowRomanization="{Binding DesktopShowRomanization}"
+                    ShowTranslation="{Binding DesktopShowTranslation}"
+                    TextAlignment="Center"
+                    UnreachedBrush="White"
+                    VisibleLineCount="{Binding DesktopLyricLineCount}">
+                    <lyricsControls:LyricsPresenter.Effect>
+                        <DropShadowEffect
+                            BlurRadius="4"
+                            Color="Black"
+                            OffsetX="0"
+                            OffsetY="1"
+                            Opacity="1" />
+                    </lyricsControls:LyricsPresenter.Effect>
+                </lyricsControls:LyricsPresenter>
+            </Viewbox>
             <sharedControls:NotificationHost
                 Grid.ColumnSpan="2"
                 Grid.RowSpan="2"

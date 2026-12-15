@@ -1,0 +1,44 @@
+<UserControl
+    Name="TimingControls"
+    x:Class="LemonNeo.Desktop.Views.Lyrics.LyricsTimingControls"
+    x:DataType="lyricsVm:LyricsTimingViewModel"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:i18n="using:LemonNeo.Desktop.Services"
+    xmlns:lyricsVm="using:LemonNeo.Desktop.ViewModels.Lyrics"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid ColumnDefinitions="34,56,34" HorizontalAlignment="Center">
+        <Button
+            AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.AdvanceLyrics}}"
+            Classes="ghost icon compact"
+            Command="{Binding AdvanceCommand}"
+            Name="AdvanceLyricsButton"
+            ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.AdvanceLyrics}}">
+            <Path Classes="icon" Data="{StaticResource Icon.LyricsEarlier}" Stroke="{Binding #TimingControls.Foreground}" />
+        </Button>
+        <Button
+            AutomationProperties.HelpText="{Binding OffsetLabel}"
+            AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.ResetLyricsTiming}}"
+            Classes="ghost compact"
+            Command="{Binding ResetCommand}"
+            Grid.Column="1"
+            HorizontalAlignment="Stretch"
+            Name="ResetLyricsTimingButton"
+            Padding="0"
+            ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.ResetLyricsTiming}}">
+            <TextBlock
+                FontSize="{DynamicResource Font.Caption}"
+                FontWeight="Medium"
+                Foreground="{Binding #TimingControls.Foreground}"
+                Text="{Binding OffsetLabel}" />
+        </Button>
+        <Button
+            AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.DelayLyrics}}"
+            Classes="ghost icon compact"
+            Command="{Binding DelayCommand}"
+            Grid.Column="2"
+            Name="DelayLyricsButton"
+            ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.DelayLyrics}}">
+            <Path Classes="icon" Data="{StaticResource Icon.LyricsLater}" Stroke="{Binding #TimingControls.Foreground}" />
+        </Button>
+    </Grid>
+</UserControl>

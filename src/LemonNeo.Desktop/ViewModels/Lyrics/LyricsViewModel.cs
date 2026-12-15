@@ -37,7 +37,8 @@ public sealed class LyricsViewModel : PageViewModel
         TwoDesktopLinesCommand = new RelayCommand(() => DesktopLyricLineCount = 2);
         HorizontalDesktopLyricsCommand = new RelayCommand(() => SetDesktopDisplayMode(LyricDisplayMode.Horizontal));
         VerticalDesktopLyricsCommand = new RelayCommand(() => SetDesktopDisplayMode(LyricDisplayMode.Vertical));
-        SeekLyricCommand = new AsyncRelayCommand<double>(position => Playback.SeekAsync(position / 1000),
+        Timing = new LyricsTimingViewModel(UpdateLyricsPosition);
+        SeekLyricCommand = new AsyncRelayCommand<double>(position => Playback.SeekAsync(Timing.ToPlaybackSeconds(position)),
             position => position >= 0 && Playback.CanSeek);
         _lyricsSubscription = Context.Settings.Subscribe<LyricsPreferences>(_ => RefreshLyricsPreferenceProperties());
         _desktopSubscription =
@@ -55,12 +56,14 @@ public sealed class LyricsViewModel : PageViewModel
     private LyricsPreferences _lyricsPreferences => Context.Settings.Get<LyricsPreferences>();
     private DesktopLyricsPreferences _desktopPreferences => Context.Settings.Get<DesktopLyricsPreferences>();
     public PlaybackViewModel Playback { get; }
+    public LyricsTimingViewModel Timing { get; }
     public DesktopNotificationService DesktopNotifications { get; } = new();
     public CoreLyrics? Document { get; private set; }
 
     public double PlaybackSpeed => _snapshot.PlaybackSpeed;
-    public double PositionMilliseconds => _snapshot.Timeline.Position.TotalMilliseconds;
-    public double DurationMilliseconds => _snapshot.Timeline.Duration?.TotalMilliseconds ?? 0;
+    public double PositionMilliseconds => Timing.ToLyricsMilliseconds(_snapshot.Timeline.Position);
+    public double DurationMilliseconds => _snapshot.Timeline.Duration is { } duration
+        ? Timing.ToLyricsMilliseconds(duration) : 0;
     public bool IsStopped => _snapshot.State is not (PlaybackState.Playing or PlaybackState.Paused);
     public bool ReduceMotion => Context.Appearance.Current.ReduceMotion;
     public RelayCommand AlignLeftCommand { get; }
@@ -314,6 +317,7 @@ public sealed class LyricsViewModel : PageViewModel
 
     private void UpdateDocument()
     {
+        Timing.SetTrack(_snapshot.CurrentTrack?.Id);
         var snapshot = _lyrics.Snapshot;
         var current = snapshot.RequestId == _snapshot.RequestId;
         var document = current ? snapshot.Document : null;
@@ -336,7 +340,7 @@ public sealed class LyricsViewModel : PageViewModel
         OnPropertyChanged(nameof(PositionMilliseconds));
         OnPropertyChanged(nameof(DurationMilliseconds));
         OnPropertyChanged(nameof(IsStopped));
-        var milliseconds = _snapshot.Timeline.Position.TotalMilliseconds;
+        var milliseconds = PositionMilliseconds;
         var index = -1;
         for (var i = 0; i < _lyricLines.Count; i++)
             if (_lyricLines[i].EffectiveStartTimeMs is { } start && start <= milliseconds)

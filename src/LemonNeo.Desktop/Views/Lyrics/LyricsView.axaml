@@ -4,6 +4,7 @@
     xmlns="https://github.com/avaloniaui"
     xmlns:i18n="using:LemonNeo.Desktop.Services"
     xmlns:lyricsControls="using:LemonNeo.Desktop.Controls.Lyrics"
+    xmlns:lyricsViews="using:LemonNeo.Desktop.Views.Lyrics"
     xmlns:lyricsVm="using:LemonNeo.Desktop.ViewModels.Lyrics"
     xmlns:sharedControls="using:LemonNeo.Desktop.Controls.Shared"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
@@ -46,6 +47,10 @@
                             Spacing="18"
                             Width="260">
                             <TextBlock Classes="section" Text="{Translate {x:Static i18n:LanguageManager+Keys.LyricsDisplaySettings}}" />
+                            <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding HasTimedLyrics}">
+                                <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.LyricsTiming}}" VerticalAlignment="Center" />
+                                <lyricsViews:LyricsTimingControls DataContext="{Binding Timing}" Foreground="{DynamicResource Brush.Text}" Grid.Column="1" />
+                            </Grid>
                             <StackPanel Spacing="8">
                                 <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.LyricsFontFamilies}}" />
                                 <sharedControls:FontFamilyPicker
