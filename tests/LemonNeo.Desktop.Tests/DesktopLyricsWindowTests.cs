@@ -84,26 +84,32 @@ public sealed class DesktopLyricsWindowTests
             var background = window.FindControl<Border>("HoverCard")!.Background;
             Assert.Equal(0x60, Assert.IsAssignableFrom<ISolidColorBrush>(background).Color.A);
 
-            void Click(string name)
+            void Click(Button button)
             {
-                var point = Center(controls.FindControl<Button>(name)!);
+                var point = Center(button);
                 window.MouseMove(point);
                 window.MouseDown(point, MouseButton.Left);
                 window.MouseUp(point, MouseButton.Left);
             }
 
-            var label = controls.FindControl<Button>("ResetLyricsTimingButton")!.GetVisualDescendants().OfType<TextBlock>().Single();
+            // Exercise the visible order, including the rotated vertical toolbar.
+            var buttons = controls.GetVisualDescendants().OfType<Button>().OrderBy(AlongToolbar).ToArray();
+            Assert.Equal(3, buttons.Length);
+            var label = buttons[1].GetVisualDescendants().OfType<TextBlock>().Single();
             var initial = label.Text;
             Assert.Equal(1, lyrics.CurrentIndex);
-            Click("AdvanceLyricsButton");
-            Assert.StartsWith("−", label.Text);
+            Click(buttons[2]);
             Assert.Equal(2, lyrics.CurrentIndex);
-            Click("ResetLyricsTimingButton");
+            Assert.StartsWith("+", label.Text);
+            Click(buttons[0]);
             Assert.Equal(initial, label.Text);
             Assert.Equal(1, lyrics.CurrentIndex);
-            Click("DelayLyricsButton");
-            Assert.StartsWith("+", label.Text);
+            Click(buttons[0]);
             Assert.Equal(0, lyrics.CurrentIndex);
+            Assert.StartsWith("−", label.Text);
+            Click(buttons[1]);
+            Assert.Equal(initial, label.Text);
+            Assert.Equal(1, lyrics.CurrentIndex);
             window.MouseMove(new Point(1, 1));
             Assert.Equal(0, toolbar.Opacity);
         });

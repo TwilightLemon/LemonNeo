@@ -8,12 +8,12 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Grid ColumnDefinitions="Auto,Auto,Auto" ColumnSpacing="2" HorizontalAlignment="Center">
         <Button
-            AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.AdvanceLyrics}}"
+            AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.DelayLyrics}}"
             Classes="ghost icon compact lyricTiming"
-            Command="{Binding AdvanceCommand}"
-            Name="AdvanceLyricsButton"
-            ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.AdvanceLyrics}}">
-            <Path Classes="icon" Data="{StaticResource Icon.LyricsEarlier}" Stroke="{Binding #TimingControls.Foreground}" />
+            Command="{Binding DelayCommand}"
+            Name="DelayLyricsButton"
+            ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.DelayLyrics}}">
+            <Path Classes="icon" Data="{StaticResource Icon.LyricsLeft}" Stroke="{Binding #TimingControls.Foreground}" />
         </Button>
         <Button
             AutomationProperties.HelpText="{Binding OffsetLabel}"
@@ -33,13 +33,13 @@
                 Text="{Binding OffsetLabel}" />
         </Button>
         <Button
-            AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.DelayLyrics}}"
+            AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.AdvanceLyrics}}"
             Classes="ghost icon compact lyricTiming"
-            Command="{Binding DelayCommand}"
+            Command="{Binding AdvanceCommand}"
             Grid.Column="2"
-            Name="DelayLyricsButton"
-            ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.DelayLyrics}}">
-            <Path Classes="icon" Data="{StaticResource Icon.LyricsLater}" Stroke="{Binding #TimingControls.Foreground}" />
+            Name="AdvanceLyricsButton"
+            ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.AdvanceLyrics}}">
+            <Path Classes="icon" Data="{StaticResource Icon.LyricsRight}" Stroke="{Binding #TimingControls.Foreground}" />
         </Button>
     </Grid>
 </UserControl>

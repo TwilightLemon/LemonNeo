@@ -11,7 +11,8 @@ public sealed partial class LyricsTimingViewModel(Func<TimeSpan> samplePlayback,
     private MusicItemId? _trackId;
     public LyricTiming Mapping { get; private set; } = new();
 
-    public string OffsetLabel => $"{Mapping.OffsetMilliseconds / 1000d:+0.0;−0.0;0.0} s";
+    // Show forward movement as positive. The mapping stores the delay applied to lyric timestamps.
+    public string OffsetLabel => $"{-Mapping.OffsetMilliseconds / 1000d:+0.0;−0.0;0.0} s";
 
     public decimal? RatePercent
     {
