@@ -61,7 +61,7 @@ public sealed class DesktopLyricsWindowTests
             var controls = toolbar.GetVisualDescendants().OfType<LyricsTimingControls>().Single();
             var playback = window.FindControl<StackPanel>("ToolbarButtons")!;
             var actions = window.FindControl<StackPanel>("ToolbarActions")!;
-            controls.DataContext = new LyricsTimingViewModel(() => TimeSpan.FromSeconds(1), () =>
+            controls.DataContext = new LyricsTimingViewModel(() =>
             {
                 var timing = Assert.IsType<LyricsTimingViewModel>(controls.DataContext);
                 lyrics.Timing = timing.Mapping;

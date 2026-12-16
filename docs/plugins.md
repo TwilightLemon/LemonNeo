@@ -204,6 +204,11 @@ Notes for plugin authors:
   fallback are outside this capability. A single provider can support multiple platforms and
   ID kinds. Lyricify supports eight lyric ID schemes. Plugins
   implementing the previous Track-based or provider-scoped contract must be rebuilt and adapted.
+- A lyrics provider can also implement the duration-aware overload to choose between editions
+  for the same ID. The default implementation calls the original method. Implement
+  `ILyricsSearchProvider` for direct keyword searches. Each `LyricsSearchHit` carries recording
+  metadata, a stable lyric ID and a download callback. Keep temporary credentials inside
+  that callback. The host scores the results and downloads only the versions it needs.
 - Supply a local file or a direct HTTP audio source with any required headers. The host opens
   the stream and manages decoding, caching, effects, volume and output devices.
 - Interactive plugins subscribe to `MetadataChanged`, `StateChanged`, `TimelineChanged`,

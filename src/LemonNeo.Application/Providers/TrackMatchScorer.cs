@@ -181,9 +181,9 @@ internal static partial class TrackMatchScorer
 
     private static string EditionName(Match match) => match.Value.ToUpperInvariant() switch
     {
-        "现场" or "現場" or "演唱会" or "演唱會" => "LIVE",
+        "现场" or "現場" or "现场版" or "現場版" or "演唱会" or "演唱會" or "LIVE版" => "LIVE",
         "混音" => "REMIX",
-        "伴奏" or "OFF VOCAL" or "INST" => "INSTRUMENTAL",
+        "伴奏" or "伴奏版" or "OFF VOCAL" or "INST" => "INSTRUMENTAL",
         "日语版" or "日文版" or "日語版" or "JAPANESE VER" or "JPN VER" => "JAPANESE VERSION",
         "韩语版" or "韓語版" or "KOREAN VER" => "KOREAN VERSION",
         "英文版" or "英语版" or "ENGLISH VER" => "ENGLISH VERSION",
@@ -195,7 +195,9 @@ internal static partial class TrackMatchScorer
         var edition => edition
     };
 
-    [GeneratedRegex(@"\b(?:live|remix|acoustic|instrumental|karaoke|demo|cover|remaster(?:ed)?|radio edit|off vocal|inst|sped up|slowed|reverb|clean|taylor[’']s version|part\s+(?:[ivx]+|\d+)|(?:japanese|jpn|korean|english|mandarin|cantonese) ver(?:sion)?)\b|日语版|日文版|日語版|韩语版|韓語版|英文版|英语版|国语版|國語版|普通话版|粤语版|粵語版|广东话版|加速版|降速版|现场|現場|演唱会|演唱會|混音|伴奏|翻唱版",
+    [GeneratedRegex(@"\b(?:live|remix|acoustic|instrumental|karaoke|demo|cover|remaster(?:ed)?|radio edit|off vocal|inst|sped up|slowed|reverb|clean|taylor[’']s version|part\s+(?:[ivx]+|\d+)|(?:japanese|jpn|korean|english|mandarin|cantonese) ver(?:sion)?)\b" +
+        @"|日语版|日文版|日語版|韩语版|韓語版|英文版|英语版|国语版|國語版|普通话版|粤语版|粵語版|广东话版" +
+        @"|加速版|降速版|现场版?|現場版?|live版|演唱会|演唱會|混音|伴奏版?|翻唱版|DJ版|钢琴版|鋼琴版|纯音乐|純音樂|铃声版|片段版",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex EditionPattern();
 

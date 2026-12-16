@@ -1,0 +1,96 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:i18n="using:LemonNeo.Desktop.Services" xmlns:lyrics="using:LemonNeo.Desktop.Views.Lyrics"
+        x:Class="LemonNeo.Desktop.Views.Lyrics.LyricsSearchDialog"
+        Classes="acrylicDialog" Width="840" Height="610" MinWidth="680" MinHeight="440"
+        Title="{Translate {x:Static i18n:LanguageManager+Keys.SearchLyrics}}" WindowStartupLocation="CenterOwner">
+    <Window.Styles>
+        <Style Selector="ListBox#Matches > ListBoxItem">
+            <Setter Property="Padding" Value="12,9" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+    </Window.Styles>
+    <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="24,18,24,22" RowSpacing="16">
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
+            <TextBlock Classes="section" Text="{Translate {x:Static i18n:LanguageManager+Keys.SearchLyrics}}" />
+            <TextBlock Name="TrackLabel" Grid.Column="1" Classes="muted" VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis" />
+            <TextBlock Name="DurationLabel" Grid.Column="2" Classes="muted" VerticalAlignment="Center" />
+        </Grid>
+        <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+            <TextBox Name="Query" Classes="toolbarSearch" KeyDown="OnQueryKeyDown"
+                     AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.MetadataSearchQuery}}"
+                     PlaceholderText="{Translate {x:Static i18n:LanguageManager+Keys.LyricsQueryHint}}" />
+            <Button Grid.Column="1" Classes="ghost icon" Click="OnRestoreQuery"
+                    AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.UseTrackSearchQuery}}"
+                    ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.UseTrackSearchQuery}}">
+                <Path Classes="icon" Data="{StaticResource Icon.Reset}" />
+            </Button>
+            <ComboBox Name="SourceFilter" Grid.Column="2" MinWidth="132" MaxWidth="164" IsVisible="False"
+                      AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.SearchSources}}"
+                      SelectionChanged="OnSourceChanged" />
+            <Button Name="SearchButton" Grid.Column="3" Click="OnSearch">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Path Classes="icon" Data="{StaticResource Icon.Search}" />
+                    <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.MatchSearch}}" />
+                </StackPanel>
+            </Button>
+        </Grid>
+        <Grid Grid.Row="2" ColumnDefinitions="9*,11*" ColumnSpacing="16">
+            <Grid RowDefinitions="Auto,*" RowSpacing="10">
+                <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Name="CountLabel" Classes="muted" />
+                    <TextBlock Name="PartialLabel" Grid.Column="1" Classes="caption" IsVisible="False"
+                               Text="{Translate {x:Static i18n:LanguageManager+Keys.LyricsPartialResults}}" />
+                </Grid>
+                <ListBox Grid.Row="1" Name="Matches" SelectionChanged="OnSelectionChanged"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.MatchResults}}">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="lyrics:LyricsSearchRow">
+                            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="4">
+                                <Grid ColumnDefinitions="Auto,*">
+                                    <TextBlock IsVisible="{Binding IsCurrent}" Classes="caption" Margin="0,0,8,0"
+                                               Foreground="{DynamicResource Brush.AccentText}" VerticalAlignment="Center"
+                                               Text="{Translate {x:Static i18n:LanguageManager+Keys.LyricsInUse}}" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Title}" FontWeight="Medium"
+                                               TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" />
+                                </Grid>
+                                <TextBlock Grid.Column="1" Text="{Binding Score}" Foreground="{DynamicResource Brush.AccentText}"
+                                           ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.MatchLevel}}" />
+                                <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Classes="muted" Text="{Binding Description}"
+                                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Description}" />
+                                <TextBlock Grid.Row="2" Classes="caption" Text="{Binding Source}" TextTrimming="CharacterEllipsis"
+                                           ToolTip.Tip="{Binding Source}" />
+                                <TextBlock Grid.Row="2" Grid.Column="1" Classes="caption" Text="{Binding Duration}" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <TextBlock Grid.Row="1" Name="SearchMessage" Classes="muted" Margin="20" TextWrapping="Wrap"
+                           TextAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" />
+            </Grid>
+            <Border Grid.Column="1" Classes="card" Padding="18,14">
+                <Grid RowDefinitions="Auto,*" RowSpacing="12">
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                        <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.LyricsPreview}}" FontWeight="Medium" />
+                        <TextBlock Name="TimingLabel" Grid.Column="1" Classes="caption" VerticalAlignment="Center"
+                                   TextAlignment="Right" TextWrapping="Wrap" />
+                    </Grid>
+                    <ScrollViewer Name="PreviewScroll" Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+                        <TextBlock Name="PreviewText" LineHeight="28" TextWrapping="Wrap" Margin="0,0,12,0" />
+                    </ScrollViewer>
+                    <TextBlock Grid.Row="1" Name="PreviewMessage" Classes="muted" VerticalAlignment="Center"
+                               TextAlignment="Center" TextWrapping="Wrap" IsHitTestVisible="False" />
+                </Grid>
+            </Border>
+        </Grid>
+        <Grid Grid.Row="3" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+            <Button Name="AutomaticButton" Classes="ghost compact" Click="OnAutomatic" IsVisible="False"
+                    Content="{Translate {x:Static i18n:LanguageManager+Keys.MatchReset}}" />
+            <TextBlock Name="SaveHint" Grid.Column="1" Classes="caption" VerticalAlignment="Center" TextWrapping="Wrap" />
+            <Button Grid.Column="2" Click="OnCancel" IsCancel="True" Content="{Translate {x:Static i18n:LanguageManager+Keys.Cancel}}" />
+            <Button Grid.Column="3" Name="ApplyButton" Classes="primary" Click="OnApply" IsEnabled="False"
+                    Content="{Translate {x:Static i18n:LanguageManager+Keys.UseLyrics}}" />
+        </Grid>
+    </Grid>
+</Window>

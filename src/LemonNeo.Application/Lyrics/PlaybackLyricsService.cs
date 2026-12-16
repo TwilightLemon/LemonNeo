@@ -1,4 +1,5 @@
 using LemonNeo.Application.Playback;
+using LemonNeo.Core.Music;
 using LemonNeo.Core.Playback;
 using Microsoft.Extensions.Logging;
 
@@ -36,6 +37,37 @@ public sealed class PlaybackLyricsService : IAsyncDisposable
 
     public PlaybackLyricsSnapshot Snapshot { get { lock (_gate) return _snapshot; } }
     public event EventHandler? Changed;
+
+    /// <summary>Use the playing recording's length without changing saved metadata.</summary>
+    public static Track? GetSearchTrack(PlaybackSessionSnapshot snapshot) =>
+        snapshot.CurrentTrack is { } track && snapshot.Timeline.Duration is { Ticks: > 0 } duration
+            ? track with { Duration = duration } : snapshot.CurrentTrack;
+
+    /// <summary>Passing null clears the saved choice and restarts automatic matching.</summary>
+    public async Task<bool> SetSelectionAsync(long requestId, LyricsLookupResult? selection,
+        CancellationToken token = default)
+    {
+        var playback = _playback.Snapshot;
+        if (playback.RequestId != requestId || playback.CurrentTrack is not { } track ||
+            playback.State is not (PlaybackState.Playing or PlaybackState.Paused)) return false;
+
+        await _lyrics.SetSelectionAsync(track.Id, selection, token);
+        lock (_gate)
+        {
+            var current = _playback.Snapshot;
+            if (_disposed || current.RequestId != requestId || current.CurrentTrack?.Id != track.Id ||
+                current.State is not (PlaybackState.Playing or PlaybackState.Paused)) return false;
+            _load?.Cancel();
+            _load = null;
+            _snapshot = selection is null
+                ? new(requestId, PlaybackLyricsStatus.Empty)
+                : new(requestId, PlaybackLyricsStatus.Loaded, selection with { IsManual = true });
+        }
+        if (selection is null) Refresh();
+        else RaiseChanged();
+        return true;
+    }
+
     private void OnPlaybackChanged(object? sender, PlaybackSessionChangedEventArgs args) => Refresh();
 
     private void Refresh()
@@ -53,7 +85,7 @@ public sealed class PlaybackLyricsService : IAsyncDisposable
                 changed = _snapshot != empty;
                 _snapshot = empty;
             }
-            if (playback.State is PlaybackState.Playing or PlaybackState.Paused && playback.CurrentTrack is { } track &&
+            if (playback.State is PlaybackState.Playing or PlaybackState.Paused && playback.CurrentTrack is not null &&
                 _load is null && _snapshot.Status == PlaybackLyricsStatus.Empty)
             {
                 for (var i = _loads.Count - 1; i >= 0; i--)
@@ -62,22 +94,22 @@ public sealed class PlaybackLyricsService : IAsyncDisposable
                 _load = load;
                 _loads.Add(load);
                 _snapshot = new PlaybackLyricsSnapshot(playback.RequestId, PlaybackLyricsStatus.Loading);
-                load.Task = Task.Run(() => LoadAsync(load, track));
+                load.Task = Task.Run(() => LoadAsync(load, playback));
                 changed = true;
             }
         }
         if (changed) RaiseChanged();
     }
 
-    private async Task LoadAsync(Load load, Core.Music.Track track)
+    private async Task LoadAsync(Load load, PlaybackSessionSnapshot playback)
     {
         LyricsLookupResult? result = null;
         var status = PlaybackLyricsStatus.Loaded;
         try
         {
-            result = await _lyrics.GetLyricsAsync(track, load.Cancellation.Token);
+            result = await _lyrics.GetLyricsAsync(GetSearchTrack(playback)!, load.Cancellation.Token);
             if (result.ExpandedTrack is { } expanded)
-                _playback.CommitLyricsIds(load.RequestId, track, expanded, load.Cancellation.Token);
+                _playback.CommitLyricsIds(load.RequestId, playback.CurrentTrack!, expanded, load.Cancellation.Token);
         }
         catch (OperationCanceledException) when (load.Cancellation.IsCancellationRequested) { return; }
         catch (Exception) { status = PlaybackLyricsStatus.Failed; }

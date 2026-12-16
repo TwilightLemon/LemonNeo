@@ -219,6 +219,10 @@ public sealed class MetadataServiceTests
     [InlineData("Song (Korean Ver.)", "Song (Japanese Ver.)")]
     [InlineData("Song (Part II|Explicit)", "Song (Explicit)")]
     [InlineData("Song", "Song (伴奏)")]
+    [InlineData("青花瓷", "青花瓷（钢琴版）")]
+    [InlineData("青花瓷", "青花瓷（纯音乐）")]
+    [InlineData("青花瓷", "青花瓷（DJ版）")]
+    [InlineData("青花瓷", "青花瓷 (Live版)")]
     public async Task SimplifyingSearchDoesNotEraseEditionConflicts(string title, string otherTitle)
     {
         var provider = new Provider("") { Candidates = [Song("netease", "id", otherTitle, "Artist", 180)] };
@@ -296,6 +300,109 @@ public sealed class MetadataServiceTests
     }
 
     [Fact]
+    public async Task LocalArtistFirstFilenameCanMatchLyricsWithoutChangingTheTrack()
+    {
+        var local = Song("local", "file", "周杰伦", "青花瓷", 239) with
+        {
+            ExternalIds = [new("file", "周杰伦 - 青花瓷.flac", "path")]
+        };
+        var provider = new Provider("")
+        {
+            Candidates = [Song("netease", "live", "青花瓷 (Live)", "周杰伦", 239),
+                Song("netease", "studio", "青花瓷", "周杰伦", 240)]
+        };
+        var registry = new Registry(provider);
+        var lyrics = new LyricsService(registry, new MetadataService(registry, new TrackLookupService(registry)));
+        Assert.Equal("studio", (await lyrics.GetLyricsAsync(local)).Lyrics?.Text);
+        Assert.Equal("青花瓷 周杰伦", provider.Keyword);
+        var results = await lyrics.SearchAsync(local);
+        Assert.Equal("studio", results.Matches[0].Id.Value);
+        Assert.True(results.Matches[0].Confidence >= .90);
+        Assert.True(results.Matches[1].Confidence < .90);
+        Assert.Equal("周杰伦", local.Title);
+        Assert.Equal("青花瓷", Assert.Single(local.Artists).Name);
+        Assert.Single(local.ExternalIds);
+    }
+
+    [Theory]
+    [InlineData("different.flac", 239, 239)]
+    [InlineData("周杰伦 - 青花瓷.flac", 239, 245)]
+    [InlineData("周杰伦 - 青花瓷.flac", 239, null)]
+    [InlineData("周杰伦 - 青花瓷.flac", null, 239)]
+    public async Task ReversingArtistAndTitleRequiresFilenameAndDurationEvidence(string file, int? seconds,
+        int? matchSeconds)
+    {
+        var local = Song("local", "file", "周杰伦", "青花瓷", 239) with
+        {
+            ExternalIds = [new("file", file, "path")],
+            Duration = seconds is { } value ? TimeSpan.FromSeconds(value) : null
+        };
+        var provider = new Provider("")
+        {
+            Candidates = [Song("netease", "studio", "青花瓷", "周杰伦", 239) with
+                { Duration = matchSeconds is { } n ? TimeSpan.FromSeconds(n) : null }]
+        };
+        var registry = new Registry(provider);
+        var lyrics = new LyricsService(registry, new MetadataService(registry, new TrackLookupService(registry)));
+        Assert.Null((await lyrics.GetLyricsAsync(local)).Lyrics);
+        Assert.Equal(0, provider.LyricCount);
+    }
+
+    [Fact]
+    public async Task FailedLyricSourceDoesNotBlockFilenameRetryOrManualCatalogueResults()
+    {
+        var local = Song("local", "file", "周杰伦", "青花瓷", 239) with
+        {
+            ExternalIds = [new("file", "周杰伦 - 青花瓷.flac", "path")]
+        };
+        var provider = new Provider("") { Candidates = [Song("netease", "studio", "青花瓷", "周杰伦", 239)] };
+        var registry = new ProviderRegistry([provider, new UnavailableLyricsSearch()]);
+        var lyrics = new LyricsService(registry, new MetadataService(registry, new TrackLookupService(registry)));
+        var automatic = await lyrics.GetLyricsAsync(local);
+        Assert.Equal("studio", automatic.Lyrics?.Text);
+        Assert.Contains("offline", automatic.ProviderErrors.Keys);
+        var results = await lyrics.SearchAsync(local);
+        Assert.Contains("offline", results.ProviderErrors.Keys);
+        Assert.Equal("studio", Assert.Single(results.Matches).Id.Value);
+    }
+
+    [Fact]
+    public async Task LyricsTryNextReliableEditionWithoutPickingLiveRecordings()
+    {
+        var studio = Song("netease", "studio", "青花瓷", "周杰伦", 239);
+        var provider = new Provider("")
+        {
+            EmptyLyricsId = "missing",
+            Candidates = [Song("netease", "live", "青花瓷 (Live)", "周杰伦", 239),
+                Song("netease", "missing", "青花瓷", "周杰伦", 239), studio with { Duration = TimeSpan.FromSeconds(240) }]
+        };
+        var registry = new Registry(provider);
+        var lyrics = new LyricsService(registry, new MetadataService(registry, new TrackLookupService(registry)));
+        var local = Song("local", "file", "青花瓷", "周杰伦", 239);
+        Assert.Equal("studio", (await lyrics.GetLyricsAsync(local)).Lyrics?.Text);
+        Assert.Equal(2, provider.LyricCount);
+        Assert.Equal(1, provider.SearchCount);
+    }
+
+    [Fact]
+    public async Task ManualLyricsSearchKeepsAlternativeReleasesAndOnlyFetchesTheSelectedId()
+    {
+        var studio = Song("netease", "studio", "Song", "Artist", 180);
+        var live = Song("netease", "live", "Song (Live)", "Artist", 230);
+        var provider = new Provider("") { Candidates = [live, studio, live,
+            Song("netease", "other", "Song", "Artist", 181) with { ExternalIds = [new("other", "1", "song-id")] }] };
+        var registry = new Registry(provider);
+        var lyrics = new LyricsService(registry, new MetadataService(registry, new TrackLookupService(registry)));
+        var result = await lyrics.SearchAsync(studio, "  Song (live)  ");
+        Assert.Equal("Song (live)", provider.Keyword);
+        Assert.Equal(["studio", "live"], result.Matches.Select(m => m.Id.Value));
+        Assert.Equal(0, provider.LyricCount);
+        Assert.Equal("live", (await lyrics.PreviewAsync(result.Matches[1])).Lyrics?.Text);
+        Assert.Equal(1, provider.LyricCount);
+        Assert.Equal("studio", (await lyrics.GetLyricsAsync(studio)).Lyrics?.Text);
+    }
+
+    [Fact]
     public async Task CuratedListsDoNotSearchNewPlatforms()
     {
         var provider = new Provider("");
@@ -370,6 +477,14 @@ public sealed class MetadataServiceTests
         Assert.Empty(track.ExternalIdentities);
     }
 
+    private sealed class UnavailableLyricsSearch : IMusicProvider, ILyricsSearchProvider
+    {
+        public string Id => "offline";
+        public ProviderDescriptor Descriptor => new("Offline", "");
+        public Task<IReadOnlyList<LyricsSearchHit>> SearchLyricsAsync(string keyword, TimeSpan? duration,
+            CancellationToken cancellationToken = default) => throw new HttpRequestException("Unavailable");
+    }
+
     private sealed class StreamProvider : IMusicProvider, IPlaybackProvider
     {
         public string Id => "stream";
@@ -411,12 +526,13 @@ public sealed class MetadataServiceTests
         public int SearchCount { get; private set; }
         public int LyricCount { get; private set; }
         public bool NoLyrics { get; set; }
+        public string? EmptyLyricsId { get; init; }
         public string? Keyword { get; private set; }
         public IReadOnlyCollection<MusicIdScheme> AcceptedIdSchemes => [new("netease", "song-id")];
         public Task<Core.Lyrics.Lyrics?> GetLyricsAsync(ExternalMusicId id, CancellationToken cancellationToken = default)
         {
             LyricCount++;
-            return Task.FromResult<Core.Lyrics.Lyrics?>(NoLyrics ? null : new(id.Value));
+            return Task.FromResult<Core.Lyrics.Lyrics?>(NoLyrics || id.Value == EmptyLyricsId ? null : new(id.Value));
         }
 
         public int LookupCount { get; private set; }

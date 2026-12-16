@@ -57,7 +57,7 @@ Automatic search strips bracket annotations from the title and artists. Scoring 
 original metadata, checks version labels and duration, and favors the exact album over
 a reissue. Album and duration are omitted from scoring only when the original lacks them.
 A candidate missing either known field receives partial credit for that field.
-Each namespace contributes its highest-scoring candidate at or above 0.90.
+For playback, each namespace contributes its highest-scoring candidate at or above 0.90.
 Ties follow the provider's result order. Explicit keyword searches keep
 the user's query and allow manual selection.
 
@@ -124,12 +124,10 @@ guards results with the request identity. Pause, resume and seek do not restart 
 Desktop and Console read the same lyrics snapshot. Explicit inspection remains a separate
 query through `LyricsService`.
 
-`LyricsService` matches IDs already carried by the track against each `ILyricsProvider.AcceptedIdSchemes` collection.
-When no known ID has cached lyrics and no loaded provider accepts a known ID, the host
-attempts one expansion for supported lyric schemes. This also works for file-only tracks
-after local playback begins. A known lyric source returning empty or failing does not trigger
-further expansion. Each provider receives a single matching `ExternalMusicId` through
-`GetLyricsAsync`.
+`LyricsService` first checks for a manual selection. Otherwise it matches IDs already
+carried by the track against each `ILyricsProvider.AcceptedIdSchemes` collection.
+Each provider receives a single matching `ExternalMusicId` and the recording duration
+through `GetLyricsAsync`. Playback uses the live duration when available.
 Native track IDs have the explicit `track-id` kind;
 other kinds must be declared in the track's external IDs rather than inferred from a platform name.
 
@@ -139,6 +137,27 @@ then one final result is selected: word timing before line timing before plain t
 number of auxiliary kinds (translation and romanization), then cached before fresh results.
 Empty auxiliary data is ignored. Provider ID and remote ID give a stable final tie-break.
 A cached result with word timing, translation and romanization can return without network requests.
+Automatic lookup rejects nonempty lines starting over eight seconds past the end of the recording.
+
+If known sources fail or return no usable document, the host tries metadata expansion for
+supported schemes and direct lyric search. The restrictions on curated identities still apply.
+With artist information, the host scores keyword results against the original title, artists,
+album, version and duration. For tracks without supported IDs, a search with no reliable result
+can retry with the title alone, even when one source failed. Both queries require confidence of at least 0.90 for automatic
+selection. Up to three rounds try the highest remaining score, one candidate per namespace in
+each round. Tied documents use the usual synchronization and auxiliary preferences.
+
+When a local file's metadata exactly follows the importer's filename split and the usual
+search finds no confident match, lyrics can also match the artist-first filename order.
+This requires a single artist, a file-only identity and durations within two seconds.
+The alternate interpretation is only used for lyrics and leaves the library unchanged.
+
+The desktop search dialog also lists lower-confidence candidates, including alternate
+editions on an existing platform. Filtering by source reuses the same results. The dialog
+marks the current lyric ID when present. A catalogue match may have no lyrics. Selecting it fetches a
+preview, and only a valid preview can be applied. Manual selection never changes track metadata.
+The host saves the document under `Lyrics/Selections/` keyed by the native track ID.
+Reset removes that choice and runs automatic matching again. The player ignores stale requests.
 
 The cache key is the normalized `ExternalMusicId` (namespace, kind and value), never the plugin
 name. Multiple plugins fetching the same ID share one document; a query persists only its best
@@ -148,9 +167,9 @@ platform-ID cache format 1 is supported directly. The intermediate provider-scop
 is treated as a miss.
 
 Lyricify accepts lyric ID schemes from eight platforms.
-QQ lyrics accepts `qqmusic:song-id`, not `song-mid`. Kugou resolves download credentials by
-the known audio hash. Protocol requests, decryption and parsing remain in the plugin; matching
-and selection are owned by the host.
+QQ lyrics use `qqmusic:song-id`. Kugou resolves download credentials by audio hash or
+keyword and duration. Direct search exposes individual `kugou:lyrics-id` entries. Only
+the plugin handles download credentials, decryption and parsing.
 
 ## Build
 

@@ -9,7 +9,7 @@
     xmlns:sharedControls="using:LemonNeo.Desktop.Controls.Shared"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Grid ClipToBounds="True" RowDefinitions="Auto,*">
-        <Grid ColumnDefinitions="44,*,44" Margin="0,0,0,18">
+        <Grid ColumnDefinitions="88,*,44,44" Margin="0,0,0,18">
             <StackPanel
                 Grid.Column="1"
                 Spacing="6"
@@ -33,9 +33,20 @@
                     TextWrapping="Wrap" />-->
             </StackPanel>
             <Button
+                AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.SearchLyrics}}"
+                Classes="ghost icon"
+                Click="OnSearchLyrics"
+                Grid.Column="2"
+                IsEnabled="{Binding !IsStopped}"
+                Name="LyricsSearchButton"
+                ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.SearchLyrics}}"
+                VerticalAlignment="Top">
+                <Path Classes="icon" Data="{StaticResource Icon.Search}" />
+            </Button>
+            <Button
                 AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.LyricsDisplaySettings}}"
                 Classes="ghost icon"
-                Grid.Column="2"
+                Grid.Column="3"
                 Name="LyricsSettingsButton"
                 ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.LyricsDisplaySettings}}"
                 VerticalAlignment="Top">
@@ -50,15 +61,6 @@
                             <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding HasTimedLyrics}">
                                 <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.LyricsTiming}}" VerticalAlignment="Center" />
                                 <lyricsViews:LyricsTimingControls DataContext="{Binding Timing}" Foreground="{DynamicResource Brush.Text}" Grid.Column="1" />
-                            </Grid>
-                            <Grid ColumnDefinitions="*,138" IsVisible="{Binding HasTimedLyrics}"
-                                ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.LyricsRateHint}}">
-                                <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.LyricsRate}}" VerticalAlignment="Center" />
-                                <NumericUpDown
-                                    AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.LyricsRate}}"
-                                    ClipValueToMinMax="True" FormatString="0.0" Grid.Column="1"
-                                    Increment="0.1" Maximum="110" Minimum="90"
-                                    Value="{Binding Timing.RatePercent, Mode=TwoWay}" />
                             </Grid>
                             <StackPanel Spacing="8">
                                 <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.LyricsFontFamilies}}" />

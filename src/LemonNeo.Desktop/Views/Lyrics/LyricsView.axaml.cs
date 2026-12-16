@@ -1,5 +1,8 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Interactivity;
+using LemonNeo.Application.Lyrics;
+using LemonNeo.Desktop.ViewModels.Lyrics;
 
 namespace LemonNeo.Desktop.Views.Lyrics;
 
@@ -11,9 +14,34 @@ public partial class LyricsView : UserControl
         SizeChanged += (_, _) => UpdateLayoutMode();
     }
 
+    private async void OnSearchLyrics(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not LyricsViewModel { IsStopped: false } vm ||
+            TopLevel.GetTopLevel(this) is not Window owner) return;
+        var playback = vm.Playback.Snapshot;
+        if (PlaybackLyricsService.GetSearchTrack(playback) is not { } track) return;
+        var dialog = new LyricsSearchDialog(vm.LyricsSearch, track, vm.CurrentLyrics);
+        void CheckTrack(object? _, EventArgs args)
+        {
+            if (vm.Playback.Snapshot.RequestId != playback.RequestId || vm.IsStopped) dialog.Close();
+        }
+
+        vm.Playback.MetadataChanged += CheckTrack;
+        vm.Playback.StateChanged += CheckTrack;
+        try
+        {
+            if (await dialog.ShowDialog<LyricsChoice?>(owner) is { } choice)
+                await vm.SelectLyricsAsync(playback.RequestId, choice.Selection);
+        }
+        finally
+        {
+            vm.Playback.MetadataChanged -= CheckTrack;
+            vm.Playback.StateChanged -= CheckTrack;
+        }
+    }
+
     private void UpdateLayoutMode()
     {
-
         var size = Math.Clamp(Math.Min(Bounds.Width * .36, Bounds.Height * .7), 180, 512);
         NowPlayingCover.Width = NowPlayingCover.Height = size;
     }

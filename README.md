@@ -98,7 +98,9 @@ Metadata is not tied to whichever service a track came from:
 ### Highly customizable
 
 - **Appearance** — light, dark, or system; accent palettes or colors derived from the track's artwork; the mesh background and visualizer tuned with presets or turned off; a reduced-motion option.
-- **Lyrics** — font size, bold, alignment, translation and romanization toggles, one or two lines, and a floating desktop lyrics window you can place anywhere.
+- **Lyrics matching** — Lemon Neo tries song IDs and audio hashes first. If no lyrics are available, it looks for high-confidence matches using the title, artists, duration, album and edition.
+- **Choose lyrics** — Click the magnifying glass in the top right of **Now Playing**. Filter by source, or edit the title or artist and press Enter to search again. The current version is marked **In use** when it appears in the results. Select a result to preview its timing, then click **Use these lyrics**. The choice stays in the lyrics cache for this track until you choose **Restore automatic selection** or clear that cache.
+- **Lyrics display** — font size, bold, alignment, translation and romanization toggles, one or two lines, and a floating desktop lyrics window you can place anywhere.
 - **Playback** — preferred audio quality, playback modes, and source choice when several plugins can play the same track.
 - **Library** — drag-and-drop playlists, folder import with embedded covers and tags, remote playlist import and export, and moving your library or cache without restarting. Optional [one-way source sync](docs/playlist-sync.md) supports manual sync and automatic-sync pauses for one or all playlists. Metadata matching and external ID edits remain available in synced playlists. Create an editable copy or convert to a local playlist to change membership.
 

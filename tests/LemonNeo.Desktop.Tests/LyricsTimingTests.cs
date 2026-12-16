@@ -11,7 +11,7 @@ public sealed class LyricsTimingTests
     public void RepeatedAdjustmentsUseTheCurrentAudioTimeWithoutAccumulatingLineRounding()
     {
         var now = TimeSpan.FromMilliseconds(1750);
-        var timing = new LyricsTimingViewModel(() => now, () => { });
+        var timing = new LyricsTimingViewModel(() => { });
         var lyrics = new Lyrics("", Lines: [
             new("Before", 0),
             new("ABC", Words: [new("A", 2000, 2200), new("B", 2200, 2600), new("C", 2600, 3000)])
@@ -29,29 +29,23 @@ public sealed class LyricsTimingTests
     }
 
     [Fact]
-    public void RateCorrectionKeepsTheCurrentWordAndProjectsFutureTimesAndSeeks()
+    public void OffsetStaysConstantAcrossTheTrackUntilReset()
     {
         var now = TimeSpan.FromMilliseconds(35125);
-        var timing = new LyricsTimingViewModel(() => now, () => { });
+        var timing = new LyricsTimingViewModel(() => { });
         timing.AdvanceCommand.Execute(null);
-        timing.RatePercent = 101;
-        Assert.Equal(35625, timing.ToLyricsMilliseconds(now), 6);
+        Assert.Equal(35625, timing.ToLyricsMilliseconds(now));
         now += TimeSpan.FromMinutes(1);
-        Assert.Equal(96225, timing.ToLyricsMilliseconds(now), 6);
-        Assert.Equal(now.TotalSeconds, timing.ToPlaybackSeconds(96225), 6);
-        timing.RatePercent = 99.5m;
-        Assert.Equal(96225, timing.ToLyricsMilliseconds(now), 6);
-        timing.DelayCommand.Execute(null);
-        Assert.Equal(now.TotalSeconds + .5, timing.ToPlaybackSeconds(96225), 6);
+        Assert.Equal(95625, timing.ToLyricsMilliseconds(now));
+        Assert.Equal(now.TotalSeconds, timing.ToPlaybackSeconds(95625));
         timing.ResetCommand.Execute(null);
-        Assert.Equal(100m, timing.RatePercent);
         Assert.Equal(now.TotalMilliseconds, timing.ToLyricsMilliseconds(now));
     }
 
     [Fact]
     public void AdjustmentsAccumulateAndSeekingInvertsTheDisplayOffset()
     {
-        var timing = new LyricsTimingViewModel(() => TimeSpan.Zero, () => { });
+        var timing = new LyricsTimingViewModel(() => { });
         var position = TimeSpan.FromSeconds(10);
         timing.AdvanceCommand.Execute(null);
         timing.AdvanceCommand.Execute(null);
@@ -67,7 +61,7 @@ public sealed class LyricsTimingTests
     [Fact]
     public void DelayingTheFirstWordKeepsItUnhighlightedAtPlaybackStart()
     {
-        var timing = new LyricsTimingViewModel(() => TimeSpan.Zero, () => { });
+        var timing = new LyricsTimingViewModel(() => { });
         var lyrics = new Lyrics("First", Lines: [new("First", Words: [new("First", 0, 1000)])]);
         timing.DelayCommand.Execute(null);
 
@@ -82,14 +76,12 @@ public sealed class LyricsTimingTests
     [Fact]
     public void OnlyChangingTracksClearsTheAdjustment()
     {
-        var timing = new LyricsTimingViewModel(() => TimeSpan.Zero, () => { });
+        var timing = new LyricsTimingViewModel(() => { });
         timing.SetTrack(new("local", "one"));
         timing.DelayCommand.Execute(null);
         timing.SetTrack(new("local", "one"));
         Assert.Equal(0.5, timing.ToPlaybackSeconds(0));
-        timing.RatePercent = 102;
         timing.SetTrack(new("local", "two"));
-        Assert.Equal(100m, timing.RatePercent);
         Assert.Equal(0, timing.ToPlaybackSeconds(0));
     }
 }

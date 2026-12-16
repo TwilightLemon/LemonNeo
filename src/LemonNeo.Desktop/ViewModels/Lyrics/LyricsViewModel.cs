@@ -37,7 +37,7 @@ public sealed class LyricsViewModel : PageViewModel
         TwoDesktopLinesCommand = new RelayCommand(() => DesktopLyricLineCount = 2);
         HorizontalDesktopLyricsCommand = new RelayCommand(() => SetDesktopDisplayMode(LyricDisplayMode.Horizontal));
         VerticalDesktopLyricsCommand = new RelayCommand(() => SetDesktopDisplayMode(LyricDisplayMode.Vertical));
-        Timing = new LyricsTimingViewModel(SamplePlaybackPosition, UpdateLyricsPosition);
+        Timing = new LyricsTimingViewModel(RefreshAdjustedPosition);
         SeekLyricCommand = new AsyncRelayCommand<double>(position => Playback.SeekAsync(Timing.ToPlaybackSeconds(position)),
             position => position >= 0 && Playback.CanSeek);
         _lyricsSubscription = Context.Settings.Subscribe<LyricsPreferences>(_ => RefreshLyricsPreferenceProperties());
@@ -59,6 +59,22 @@ public sealed class LyricsViewModel : PageViewModel
     public LyricsTimingViewModel Timing { get; }
     public DesktopNotificationService DesktopNotifications { get; } = new();
     public CoreLyrics? Document { get; private set; }
+    internal LyricsService LyricsSearch => _host.Get<LyricsService>();
+    internal LyricsLookupResult? CurrentLyrics
+    {
+        get
+        {
+            var current = _lyrics.Snapshot;
+            return current.RequestId == Playback.Snapshot.RequestId ? current.Result : null;
+        }
+    }
+
+    internal Task SelectLyricsAsync(long requestId, LyricsLookupResult? selection) =>
+        RunOperationAsync(async token =>
+        {
+            if (await _lyrics.SetSelectionAsync(requestId, selection, token) && Playback.Snapshot.RequestId == requestId)
+                Timing.ResetCommand.Execute(null);
+        }, showBusy: false);
 
     public double PlaybackSpeed => _snapshot.PlaybackSpeed;
     public double PlaybackPositionMilliseconds => _snapshot.Timeline.Position.TotalMilliseconds;
@@ -321,16 +337,12 @@ public sealed class LyricsViewModel : PageViewModel
         UpdateLyricsPosition();
     }
 
-    private TimeSpan SamplePlaybackPosition()
+    private void RefreshAdjustedPosition()
     {
         // The periodic UI snapshot can be a quarter second behind a toolbar click.
         var current = _host.Get<PlaybackSessionService>().GetCurrentSnapshot();
-        if (current.RequestId == _snapshot.RequestId)
-        {
-            _snapshot = current;
-            OnPropertyChanged(nameof(PlaybackPositionMilliseconds));
-        }
-        return _snapshot.Timeline.Position;
+        if (current.RequestId == _snapshot.RequestId) _snapshot = current;
+        UpdateLyricsPosition();
     }
 
     private void OnLyricsChanged(object? sender, EventArgs args) => Dispatcher.UIThread.Post(() =>

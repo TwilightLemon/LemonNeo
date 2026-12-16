@@ -153,15 +153,6 @@
                                         Spacing="16"
                                         Width="240">
                                         <TextBlock Classes="section" Text="{Translate {x:Static i18n:LanguageManager+Keys.DesktopLyrics}}" />
-                                        <Grid ColumnDefinitions="*,138" IsVisible="{Binding HasTimedLyrics}"
-                                            ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.LyricsRateHint}}">
-                                            <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.LyricsRate}}" VerticalAlignment="Center" />
-                                            <NumericUpDown
-                                                AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.LyricsRate}}"
-                                                ClipValueToMinMax="True" FormatString="0.0" Grid.Column="1"
-                                                Increment="0.1" Maximum="110" Minimum="90"
-                                                Value="{Binding Timing.RatePercent, Mode=TwoWay}" />
-                                        </Grid>
                                         <StackPanel Spacing="8">
                                             <Grid ColumnDefinitions="*,Auto">
                                                 <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.DesktopToolbarSize}}" />
