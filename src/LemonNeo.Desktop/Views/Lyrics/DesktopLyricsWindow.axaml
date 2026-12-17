@@ -4,7 +4,6 @@
     CanMinimize="False"
     CanResize="True"
     Height="300"
-    MinHeight="110"
     ShowActivated="False"
     ShowInTaskbar="False"
     SizeToContent="Manual"
@@ -65,7 +64,7 @@
         CornerRadius="16"
         Margin="6"
         Name="HoverCard"
-        Padding="16,6,16,14"
+        Padding="16,6"
         PointerPressed="OnDragWindow">
         <Grid Name="DesktopLayout" RowDefinitions="Auto,*">
             <Border Name="Toolbar" Padding="3" VerticalAlignment="Center">
@@ -207,14 +206,19 @@
                                         <ToggleSwitch Content="{Translate {x:Static i18n:LanguageManager+Keys.ShowTranslation}}" IsChecked="{Binding DesktopShowTranslation, Mode=TwoWay}" />
                                         <ToggleSwitch Content="{Translate {x:Static i18n:LanguageManager+Keys.ShowRomanization}}" IsChecked="{Binding DesktopShowRomanization, Mode=TwoWay}" />
                                         <StackPanel Spacing="8">
-                                            <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.LyricsFontSize}}" />
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.LyricsFontSize}}" />
+                                                <TextBlock Classes="muted" Grid.Column="1" Name="DesktopLyricFontSizeLabel"
+                                                           Text="{Binding #DesktopLyricFontSizeSlider.Value, StringFormat={}{0:0}}" />
+                                            </Grid>
                                             <Slider
                                                 AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.LyricsFontSize}}"
                                                 IsSnapToTickEnabled="True"
-                                                Maximum="64"
-                                                Minimum="16"
+                                                Maximum="{x:Static config:DesktopLyricsPreferences.MaximumFontSize}"
+                                                Minimum="{x:Static config:DesktopLyricsPreferences.MinimumFontSize}"
+                                                Name="DesktopLyricFontSizeSlider"
                                                 TickFrequency="1"
-                                                Value="{Binding DesktopLyricFontSize, Mode=TwoWay}" />
+                                                Value="{x:Static config:DesktopLyricsPreferences.DefaultFontSize}" />
                                         </StackPanel>
                                     </StackPanel>
                                 </Flyout>
@@ -231,39 +235,42 @@
                     </StackPanel>
                 </Grid>
             </Border>
-            <Viewbox Grid.Row="1" Name="LyricsScaleBox" Stretch="Uniform">
-                <lyricsControls:LyricsPresenter
-                    BoldLyrics="True"
-                    Document="{Binding Document}"
-                    DurationMilliseconds="{Binding DurationMilliseconds}"
-                    EmptyText="{Binding Playback.NowTitle}"
-                    FontSize="{Binding DesktopLyricFontSize}"
-                    LyricFontFamilies="{Binding DesktopLyricFontFamilies}"
-                    IsVertical="{Binding IsVerticalDesktopLyrics}"
-                    Foreground="White"
-                    IsPlaying="{Binding Playback.IsPlaying}"
-                    IsStopped="{Binding IsStopped}"
-                    Name="DesktopLyricsTimeline"
-                    PlaybackSpeed="{Binding PlaybackSpeed}"
-                    PositionMilliseconds="{Binding PlaybackPositionMilliseconds}"
-                    ReachedBrush="{DynamicResource Brush.Accent}"
-                    ReduceMotion="{Binding ReduceMotion}"
-                    ShowRomanization="{Binding DesktopShowRomanization}"
-                    ShowTranslation="{Binding DesktopShowTranslation}"
-                    TextAlignment="Center"
-                    Timing="{Binding Timing.Mapping}"
-                    UnreachedBrush="White"
-                    VisibleLineCount="{Binding DesktopLyricLineCount}">
-                    <lyricsControls:LyricsPresenter.Effect>
-                        <DropShadowEffect
-                            BlurRadius="4"
-                            Color="Black"
-                            OffsetX="0"
-                            OffsetY="1"
-                            Opacity="1" />
-                    </lyricsControls:LyricsPresenter.Effect>
-                </lyricsControls:LyricsPresenter>
-            </Viewbox>
+            <LayoutTransformControl Grid.Row="1" Name="LyricsScaleBox" UseLayoutRounding="False" VerticalAlignment="Center">
+                <!-- Measure the full row stack across the lines, but constrain each scrolling line. -->
+                <StackPanel Name="LyricsRows">
+                    <lyricsControls:LyricsPresenter
+                        BoldLyrics="True"
+                        Document="{Binding Document}"
+                        DurationMilliseconds="{Binding DurationMilliseconds}"
+                        EmptyText="{Binding Playback.NowTitle}"
+                        FontSize="{x:Static config:DesktopLyricsPreferences.DefaultFontSize}"
+                        LyricFontFamilies="{Binding DesktopLyricFontFamilies}"
+                        IsVertical="{Binding IsVerticalDesktopLyrics}"
+                        Foreground="White"
+                        IsPlaying="{Binding Playback.IsPlaying}"
+                        IsStopped="{Binding IsStopped}"
+                        Name="DesktopLyricsTimeline"
+                        PlaybackSpeed="{Binding PlaybackSpeed}"
+                        PositionMilliseconds="{Binding PlaybackPositionMilliseconds}"
+                        ReachedBrush="{DynamicResource Brush.Accent}"
+                        ReduceMotion="{Binding ReduceMotion}"
+                        ShowRomanization="{Binding DesktopShowRomanization}"
+                        ShowTranslation="{Binding DesktopShowTranslation}"
+                        TextAlignment="Center"
+                        Timing="{Binding Timing.Mapping}"
+                        UnreachedBrush="White"
+                        VisibleLineCount="{Binding DesktopLyricLineCount}">
+                        <lyricsControls:LyricsPresenter.Effect>
+                            <DropShadowEffect
+                                BlurRadius="4"
+                                Color="Black"
+                                OffsetX="0"
+                                OffsetY="1"
+                                Opacity="1" />
+                        </lyricsControls:LyricsPresenter.Effect>
+                    </lyricsControls:LyricsPresenter>
+                </StackPanel>
+            </LayoutTransformControl>
             <sharedControls:NotificationHost
                 Grid.ColumnSpan="2"
                 Grid.RowSpan="2"

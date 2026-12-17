@@ -146,7 +146,7 @@ public sealed class LyricsViewModel : PageViewModel
         get => _desktopPreferences.FontSize;
         set
         {
-            var size = double.IsFinite(value) ? value : 28;
+            var size = DesktopLyricsPreferences.NormalizeFontSize(value);
             if (size == DesktopLyricFontSize) return;
             ApplyDesktopPreferences(p => p with { FontSize = size });
         }

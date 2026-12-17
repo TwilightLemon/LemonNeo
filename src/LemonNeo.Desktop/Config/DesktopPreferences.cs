@@ -57,13 +57,12 @@ public static class DesktopPreferences
             Alignment = Enum.IsDefined(value.Alignment) ? value.Alignment : LyricAlignment.Center,
             LyricFontFamilies = value.LyricFontFamilies ?? ""
         });
-        settings.Register(nameof(DesktopLyricsPreferences), new DesktopLyricsPreferences(), value => value with
+        settings.Register(nameof(DesktopLyricsPreferences), new DesktopLyricsPreferences(), value => value.NormalizeFont() with
         {
             LineCount = Math.Clamp(value.LineCount, 1, 2),
             ToolbarSize = DesktopLyricsPreferences.NormalizeToolbarSize(value.ToolbarSize),
-            FontSize = double.IsFinite(value.FontSize) ? Math.Clamp(value.FontSize, 16, 100) : 28,
-            WindowWidth = double.IsFinite(value.WindowWidth) ? Math.Clamp(value.WindowWidth, 110, 3000) : 760,
-            WindowHeight = double.IsFinite(value.WindowHeight) ? Math.Clamp(value.WindowHeight, 110, 3000) : 300,
+            WindowWidth = double.IsFinite(value.WindowWidth) ? Math.Clamp(value.WindowWidth, 48, 3000) : 760,
+            WindowHeight = double.IsFinite(value.WindowHeight) ? Math.Clamp(value.WindowHeight, 48, 3000) : 300,
             DisplayMode = Enum.IsDefined(value.DisplayMode) ? value.DisplayMode : LyricDisplayMode.Horizontal,
             LyricFontFamilies = value.LyricFontFamilies ?? ""
         });

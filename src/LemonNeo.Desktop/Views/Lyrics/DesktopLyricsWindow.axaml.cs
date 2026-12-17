@@ -15,8 +15,6 @@ namespace LemonNeo.Desktop.Views.Lyrics;
 
 public partial class DesktopLyricsWindow : Window
 {
-    private const double MinimumLyricFontSize = 16;
-    private const double ReferenceWindowLength = 760;
     private readonly Cursor _diagonalResize = new(StandardCursorType.TopLeftCorner);
     private readonly Cursor _horizontalResize = new(StandardCursorType.SizeWestEast);
     private readonly Cursor _reverseDiagonalResize = new(StandardCursorType.TopRightCorner);
@@ -29,6 +27,8 @@ public partial class DesktopLyricsWindow : Window
     private LyricsViewModel? _viewModel;
     private bool _isVertical;
     private double _toolbarSize;
+    private double _requestedFontSize = DesktopLyricsPreferences.DefaultFontSize;
+    private bool _updatingFontSlider;
 
     // Five center buttons, room for two actions at each end, the readout and spacing.
     private double MinimumToolbarLength => 9 * _toolbarSize + 180;
@@ -38,6 +38,12 @@ public partial class DesktopLyricsWindow : Window
     public DesktopLyricsWindow()
     {
         InitializeComponent();
+        DesktopLyricFontSizeSlider.ValueChanged += (_, _) =>
+        {
+            if (_updatingFontSlider) return;
+            SetFontSize(DesktopLyricFontSizeSlider.Value);
+            KeepOnScreen();
+        };
         ApplyToolbarSize(DesktopLyricsPreferences.DefaultToolbarSize);
         DesktopLyricsPlatform.Configure(this);
         AddHandler(PointerPressedEvent, OnResizePressed, RoutingStrategies.Tunnel);
@@ -52,7 +58,7 @@ public partial class DesktopLyricsWindow : Window
         LayoutUpdated += (_, _) => KeepOnScreen();
         Screens.Changed += OnScreensChanged;
         // Save while the native window is still alive: by the time Closed fires, PlatformImpl is gone and
-        // Position reads back (0, 0). Placement is written once here; dragging and resizing never touch config.
+        // Position reads back (0, 0). Placement is independent of the lyric font size.
         Closing += (_, _) =>
         {
             if (_viewModel is { } viewModel)
@@ -83,6 +89,7 @@ public partial class DesktopLyricsWindow : Window
         _viewModel = DataContext as LyricsViewModel;
         if (DataContext is not LyricsViewModel vm) return;
         _viewModel!.PropertyChanged += OnLyricsPreferenceChanged;
+        _requestedFontSize = vm.DesktopLyricFontSize;
         ApplyToolbarSize(vm.DesktopToolbarSize);
         ApplyDisplayMode(vm.IsVerticalDesktopLyrics, false);
         Width = vm.DesktopLyricWindowWidth;
@@ -92,6 +99,12 @@ public partial class DesktopLyricsWindow : Window
     private void OnLyricsPreferenceChanged(object? sender, PropertyChangedEventArgs args)
     {
         if (_viewModel is not { } vm) return;
+        if (args.PropertyName == nameof(LyricsViewModel.DesktopLyricFontSize) &&
+            _requestedFontSize != vm.DesktopLyricFontSize)
+        {
+            _requestedFontSize = vm.DesktopLyricFontSize;
+            KeepOnScreen();
+        }
         if (args.PropertyName == nameof(LyricsViewModel.DesktopToolbarSize))
             ApplyToolbarSize(vm.DesktopToolbarSize);
         if (args.PropertyName == nameof(LyricsViewModel.IsVerticalDesktopLyrics) && _isVertical != vm.IsVerticalDesktopLyrics)
@@ -115,15 +128,16 @@ public partial class DesktopLyricsWindow : Window
         var oldWidth = Width;
         var oldHeight = Height;
         _isVertical = vertical;
-        MinWidth = vertical ? 110 : MinimumToolbarLength;
-        MinHeight = vertical ? MinimumToolbarLength : 110;
+        MinWidth = vertical ? 0 : MinimumToolbarLength;
+        MinHeight = vertical ? MinimumToolbarLength : 0;
+        HoverCard.Padding = vertical ? new Thickness(6, 16) : new Thickness(16, 6);
         DesktopLayout.ColumnDefinitions = new ColumnDefinitions(vertical ? "Auto,*" : "*");
         DesktopLayout.RowDefinitions = new RowDefinitions(vertical ? "*" : "Auto,*");
         Grid.SetColumn(LyricsScaleBox, vertical ? 1 : 0);
         Grid.SetRow(LyricsScaleBox, vertical ? 0 : 1);
-        // Clear the old length constraints before measuring the new orientation.
-        DesktopLyricsTimeline.MinWidth = DesktopLyricsTimeline.MinHeight = 0;
-        DesktopLyricsTimeline.MaxWidth = DesktopLyricsTimeline.MaxHeight = double.PositiveInfinity;
+        LyricsRows.Orientation = vertical ? Orientation.Horizontal : Orientation.Vertical;
+        LyricsScaleBox.VerticalAlignment = vertical ? VerticalAlignment.Stretch : VerticalAlignment.Center;
+        LyricsScaleBox.HorizontalAlignment = vertical ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
         Toolbar.VerticalAlignment = vertical ? VerticalAlignment.Stretch : VerticalAlignment.Center;
         ToolbarLayout.ColumnDefinitions = new ColumnDefinitions(vertical ? "*" : "*,Auto,Auto,*");
         ToolbarLayout.RowDefinitions = new RowDefinitions(vertical ? "*,Auto,Auto,*" : "*");
@@ -167,7 +181,7 @@ public partial class DesktopLyricsWindow : Window
                 screen.WorkingArea.X + (screen.WorkingArea.Width - (int)(Bounds.Width * DesktopScaling)) / 2,
                 screen.WorkingArea.Bottom - (int)((Bounds.Height + 48) * DesktopScaling));
         KeepOnScreen();
-        // The initial native layout may increase the height to fit the selected lyric rows.
+        // Reposition after the native window has fitted the visible rows.
         Dispatcher.UIThread.Post(() =>
         {
             if (!IsVisible) return;
@@ -184,52 +198,83 @@ public partial class DesktopLyricsWindow : Window
         KeepOnScreen();
     }
 
-    private void UpdateLyricScale()
+    private void SetFontSize(double size)
     {
-        var length = _isVertical ? DesktopLayout.Bounds.Height : DesktopLayout.Bounds.Width;
-        if (length <= 0) return;
+        size = DesktopLyricsPreferences.NormalizeFontSize(size);
+        if (_requestedFontSize == size) return;
+        _requestedFontSize = size;
+        if (_viewModel is { } vm) vm.DesktopLyricFontSize = size;
+    }
 
-        // Measure at the user's preferred font size in a default-width window. Long lines
-        // can shrink to the readability limit, then the timed viewport scrolls the rest.
-        var minimumScale = MinimumLyricFontSize / DesktopLyricsTimeline.FontSize;
-        var maxLength = Math.Floor(length / minimumScale);
+    private void FitLyricFrame(double availableThickness, double? draggedThickness)
+    {
+        var thickness = _isVertical ? Width : Height;
         var frame = default(Size).Inflate(HoverCard.Margin).Inflate(HoverCard.Padding);
-        var preferredLength = ReferenceWindowLength - (_isVertical ? frame.Height : frame.Width);
+        var inset = _isVertical
+            ? frame.Width + DesktopLayout.ColumnDefinitions[0].ActualWidth
+            : frame.Height + DesktopLayout.RowDefinitions[0].ActualHeight;
+        var content = _isVertical ? DesktopLyricsTimeline.DesiredSize.Width : DesktopLyricsTimeline.DesiredSize.Height;
+        if (content <= 0 || !double.IsFinite(thickness)) return;
 
-        // The viewbox measures at natural size, including translations and animation padding.
-        var natural = DesktopLyricsTimeline.DesiredSize;
+        // Measure once at a fixed size so dragging does not reshape every line of the song.
+        var thicknessPerFontUnit = content / DesktopLyricsTimeline.FontSize;
+        var minimumThickness = Math.Ceiling(DesktopLyricsPreferences.MinimumFontSize * thicknessPerFontUnit + inset);
+        var maximumFontSize = Math.Clamp(Math.Floor((availableThickness - inset) / thicknessPerFontUnit),
+            DesktopLyricsPreferences.MinimumFontSize, DesktopLyricsPreferences.MaximumFontSize);
+        if (draggedThickness is { } requested)
+            SetFontSize(requested <= minimumThickness ? DesktopLyricsPreferences.MinimumFontSize
+                : Math.Min(maximumFontSize, (requested - inset) / thicknessPerFontUnit));
+
+        // Fitting extra rows on a small screen must not overwrite the user's chosen size.
+        var fontSize = Math.Min(_requestedFontSize, maximumFontSize);
+        if (DesktopLyricFontSizeSlider.Value != fontSize || DesktopLyricFontSizeSlider.Maximum != maximumFontSize)
+        {
+            _updatingFontSlider = true;
+            try
+            {
+                DesktopLyricFontSizeSlider.Maximum = maximumFontSize;
+                DesktopLyricFontSizeSlider.Value = fontSize;
+            }
+            finally { _updatingFontSlider = false; }
+        }
+
+        var scale = fontSize / DesktopLyricsTimeline.FontSize;
+        if (LyricsScaleBox.LayoutTransform is not ScaleTransform current || current.ScaleX != scale)
+            LyricsScaleBox.LayoutTransform = new ScaleTransform(scale, scale);
+
+        var target = Math.Ceiling(fontSize * thicknessPerFontUnit + inset);
+        // At fractional display scales the native size can be a fraction of a DIP off.
+        var resize = Math.Abs(thickness - target) > .5;
         if (_isVertical)
         {
-            DesktopLyricsTimeline.MinHeight = Math.Min(preferredLength, maxLength);
-            DesktopLyricsTimeline.MaxHeight = maxLength;
-            var inset = frame.Width + DesktopLayout.ColumnDefinitions[0].ActualWidth;
-            MinWidth = Math.Max(110, Math.Ceiling(natural.Width * minimumScale + inset));
+            MinWidth = minimumThickness;
+            if (resize) Width = target;
         }
         else
         {
-            DesktopLyricsTimeline.MinWidth = Math.Min(preferredLength, maxLength);
-            DesktopLyricsTimeline.MaxWidth = maxLength;
-            var inset = frame.Height + DesktopLayout.RowDefinitions[0].ActualHeight;
-            MinHeight = Math.Max(110, Math.Ceiling(natural.Height * minimumScale + inset));
+            MinHeight = minimumThickness;
+            if (resize) Height = target;
         }
     }
 
-    private void KeepOnScreen()
+    private void KeepOnScreen(double? draggedThickness = null)
     {
         if (!IsVisible || Bounds.Width <= 0 || Bounds.Height <= 0) return;
-        UpdateLyricScale();
         var screen = Screens.ScreenFromWindow(this) ?? Screens.Primary;
-        if (screen is null) return;
-        var area = screen.WorkingArea;
         // macOS desktop coordinates use logical points even on Retina displays; Windows uses scaled pixels.
-        var availableWidth = Math.Max(MinWidth, area.Width / DesktopScaling - 48);
-        var availableHeight = Math.Max(MinHeight, area.Height / DesktopScaling - 48);
+        var area = screen?.WorkingArea;
+        var availableWidth = area?.Width / DesktopScaling - 48 ?? double.PositiveInfinity;
+        var availableHeight = area?.Height / DesktopScaling - 48 ?? double.PositiveInfinity;
+        FitLyricFrame(Math.Floor(_isVertical ? availableWidth : availableHeight), draggedThickness);
+        if (area is not { } workArea) return;
+        availableWidth = Math.Max(MinWidth, availableWidth);
+        availableHeight = Math.Max(MinHeight, availableHeight);
         if (Width > availableWidth) Width = availableWidth;
         if (Height > availableHeight) Height = availableHeight;
         var width = (int)Math.Ceiling(Bounds.Width * DesktopScaling);
         var height = (int)Math.Ceiling(Bounds.Height * DesktopScaling);
-        var position = new PixelPoint(Math.Clamp(Position.X, area.X, Math.Max(area.X, area.Right - width)),
-            Math.Clamp(Position.Y, area.Y, Math.Max(area.Y, area.Bottom - height)));
+        var position = new PixelPoint(Math.Clamp(Position.X, workArea.X, Math.Max(workArea.X, workArea.Right - width)),
+            Math.Clamp(Position.Y, workArea.Y, Math.Max(workArea.Y, workArea.Bottom - height)));
         if (Position != position) Position = position;
     }
 
@@ -280,8 +325,20 @@ public partial class DesktopLyricsWindow : Window
             var right = edge is WindowEdge.East or WindowEdge.NorthEast or WindowEdge.SouthEast;
             var top = edge is WindowEdge.North or WindowEdge.NorthWest or WindowEdge.NorthEast;
             var bottom = edge is WindowEdge.South or WindowEdge.SouthWest or WindowEdge.SouthEast;
-            Width = Math.Clamp(_resizeSize.Width + (right ? deltaX : left ? -deltaX : 0), MinWidth, MaxWidth);
-            Height = Math.Clamp(_resizeSize.Height + (bottom ? deltaY : top ? -deltaY : 0), MinHeight, MaxHeight);
+            // Only a deliberate drag across the lines changes font size. Native window
+            // restoration and fitting a different number of lines must never feed back into it.
+            if (left || right)
+            {
+                var width = _resizeSize.Width + (right ? deltaX : -deltaX);
+                if (_isVertical) KeepOnScreen(width);
+                else Width = Math.Clamp(width, MinWidth, MaxWidth);
+            }
+            if (top || bottom)
+            {
+                var height = _resizeSize.Height + (bottom ? deltaY : -deltaY);
+                if (_isVertical) Height = Math.Clamp(height, MinHeight, MaxHeight);
+                else KeepOnScreen(height);
+            }
             Position = new PixelPoint(
                 _resizePosition.X + (left ? (int)Math.Round((_resizeSize.Width - Width) * _resizeScaling) : 0),
                 _resizePosition.Y + (top ? (int)Math.Round((_resizeSize.Height - Height) * _resizeScaling) : 0));

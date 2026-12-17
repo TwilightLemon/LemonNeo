@@ -364,7 +364,8 @@ public sealed class LyricsPresenter : UserControl
             _scroll.HorizontalAlignment = UsesVerticalLayout ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
             _lines.Orientation = UsesVerticalLayout ? Orientation.Horizontal : Orientation.Vertical;
             _lines.Spacing = IsCompact ? 10 : 32;
-            _lines.Margin = new Thickness(IsCompact ? 4 : 12, 0);
+            _lines.Margin = UsesVerticalLayout ? new Thickness(0, 4) : new Thickness(IsCompact ? 4 : 12, 0);
+            _empty.Margin = IsCompact ? default : new Thickness(24);
             _empty.TextWrapping = IsCompact ? TextWrapping.NoWrap : TextWrapping.Wrap;
             _empty.TextTrimming = IsCompact ? TextTrimming.CharacterEllipsis : TextTrimming.None;
             _empty.IsVertical = UsesVerticalLayout;
@@ -455,7 +456,8 @@ public sealed class LyricsPresenter : UserControl
         IsFollowing = true;
         _follow.IsVisible = false;
         var document = Document is { } lyrics ? LyricsDocument.Create(lyrics) : [];
-        if (!UsesVerticalLayout) _lines.Children.Add(_topSpace);
+        // Zero-height spacers would still add StackPanel spacing above and below desktop lyrics.
+        if (!IsCompact) _lines.Children.Add(_topSpace);
         foreach (var (row, index) in document.Select((row, index) => (row, index)))
         {
             var panel = new StackPanel
@@ -511,7 +513,7 @@ public sealed class LyricsPresenter : UserControl
             UpdateAuxiliary(controls, row.Main.EffectiveStartTimeMs ?? 0);
         }
 
-        if (!UsesVerticalLayout) _lines.Children.Add(_bottomSpace);
+        if (!IsCompact) _lines.Children.Add(_bottomSpace);
         _timedRows = _rows.Select((r, i) => (Index: i, Start: r.Source.Main.EffectiveStartTimeMs))
             .Where(r => r.Start is not null).Select(r => (r.Index, r.Start!.Value)).ToArray();
         _empty.IsVisible = _rows.Count == 0;

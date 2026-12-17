@@ -27,6 +27,20 @@ public sealed class DesktopLyricsWindowTests(AvaloniaFixture fixture)
     }
 
     [Theory]
+    [InlineData(28, null, 28)]
+    [InlineData(16, 2.5, 40)]
+    [InlineData(48, 0.2, 16)]
+    [InlineData(64, 2d, 100)]
+    public void SavedZoomIsFoldedIntoTheFontSizeOnlyOnce(double size, double? zoom, double expected)
+    {
+        var saved = new DesktopLyricsPreferences(FontSize: size, WindowScale: zoom);
+        var normalized = saved.NormalizeFont();
+        Assert.Equal(expected, normalized.FontSize);
+        Assert.Null(normalized.WindowScale);
+        Assert.Equal(normalized, normalized.NormalizeFont());
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public Task ToolbarResizesInPlaceWithoutChangingTheLyricFontSetting(bool vertical) =>
@@ -146,6 +160,176 @@ public sealed class DesktopLyricsWindowTests(AvaloniaFixture fixture)
         });
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public Task ResizingAlongTheLineChangesOnlyTheViewport(bool vertical, bool longLine) =>
+        WithWindow(vertical, (window, lyrics) =>
+        {
+            var text = longLine ? new string('歌', 120) : "One";
+            // Use enough rows to keep both frame sizes within the supported font range.
+            lyrics.Document = new("", Lines: [new(text, 0, 2000, Romanization: "one"), new("Two", 2000, Romanization: "two")],
+                Translation: "First\nSecond");
+            Layout(window);
+            DragFrame(window, vertical, 420);
+            double EffectiveSize() => lyrics.FontSize * lyrics.TransformToVisual(window)!.Value.M11;
+            var initial = EffectiveSize();
+            var viewport = lyrics.GetVisualDescendants().OfType<LyricLineViewport>()
+                .Single(v => v.Child is TextBlock block && block.Text == text);
+            double Offset() => vertical ? viewport.VerticalOffset : viewport.HorizontalOffset;
+            var offset = Offset();
+            foreach (var length in new[] { 760, 1040, 600, 480 })
+            {
+                if (vertical) window.Height = length;
+                else window.Width = length;
+                Layout(window);
+                Assert.Equal(initial, EffectiveSize(), 5);
+                if (longLine && length > 480) Assert.InRange(Offset(), 0.01, offset - 1);
+            }
+
+            DragFrame(window, vertical, 300);
+            Assert.True(EffectiveSize() < initial);
+            Assert.Equal(window.FindControl<Slider>("DesktopLyricFontSizeSlider")!.Value, EffectiveSize(), 3);
+        });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task FontSliderTracksTheRenderedSizeBeforeAndAfterOpeningSettings(bool vertical) =>
+        WithWindow(vertical, (window, lyrics) =>
+        {
+            var slider = window.FindControl<Slider>("DesktopLyricFontSizeSlider")!;
+            var label = window.FindControl<TextBlock>("DesktopLyricFontSizeLabel")!;
+            var settings = window.FindControl<Button>("DesktopLyricsSettingsButton")!;
+            double EffectiveSize() => lyrics.FontSize * lyrics.TransformToVisual(window)!.Value.M11;
+            double Thickness() => vertical ? window.Bounds.Width : window.Bounds.Height;
+            lyrics.VisibleLineCount = 1;
+            Layout(window);
+            Assert.Equal(28, slider.Value);
+            var grip = vertical ? new Point(Thickness() - 2, 120) : new Point(120, Thickness() - 2);
+            var end = grip + (vertical ? new Vector(30, 0) : new Vector(0, 30));
+            window.MouseDown(grip, MouseButton.Left);
+            window.MouseMove(end);
+            Layout(window);
+            Assert.True(slider.Value > 28);
+            Assert.Equal(slider.Value, EffectiveSize(), 3);
+            window.MouseUp(end, MouseButton.Left);
+
+            settings.Flyout!.ShowAt(settings);
+            Layout(window);
+            Assert.Equal(slider.Value.ToString("0"), label.Text);
+            foreach (var size in new[] { 16, 43, 100, 28 })
+            {
+                slider.Value = size;
+                Layout(window);
+                Assert.Equal(size, EffectiveSize(), 3);
+                Assert.Equal(size.ToString(), label.Text);
+            }
+            settings.Flyout.Hide();
+            Layout(window);
+            Assert.Equal(28, EffectiveSize(), 3);
+            DragFrame(window, vertical, 420);
+            Assert.Equal(slider.Maximum, slider.Value);
+            Assert.Equal(slider.Value, EffectiveSize(), 3);
+            DragFrame(window, vertical, 40);
+            Assert.Equal(slider.Minimum, slider.Value);
+            Assert.Equal(slider.Value, EffectiveSize(), 3);
+        });
+
+    [Fact]
+    public Task SwitchingOrientationSwapsTheResizeAxisAndKeepsLyricsCentered() =>
+        WithWindow(false, (window, lyrics) =>
+        {
+            window.Width = 560;
+            Layout(window);
+            DragFrame(window, false, 250);
+            var scale = lyrics.TransformToVisual(window)!.Value.M11;
+            foreach (var vertical in new[] { true, false })
+            {
+                window.ApplyDisplayMode(vertical, true);
+                lyrics.IsVertical = vertical;
+                Layout(window);
+                if (vertical) window.Height = 800;
+                else window.Width = 940;
+                Layout(window);
+
+                Assert.Equal(scale, lyrics.TransformToVisual(window)!.Value.M11, 5);
+                var layout = window.FindControl<Grid>("DesktopLayout")!;
+                var center = lyrics.TranslatePoint(new Rect(lyrics.Bounds.Size).Center, layout)!.Value;
+                var left = vertical ? layout.ColumnDefinitions[0].ActualWidth : 0;
+                var top = vertical ? 0 : layout.RowDefinitions[0].ActualHeight;
+                Assert.InRange(Math.Abs(center.X - (layout.Bounds.Width + left) / 2), 0, 1);
+                Assert.InRange(Math.Abs(center.Y - (layout.Bounds.Height + top) / 2), 0, 1);
+            }
+        });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task FrameFitsVisibleLinesWithoutChangingTheFont(bool vertical) =>
+        WithWindow(vertical, (window, lyrics) =>
+        {
+            double Thickness() => vertical ? window.Bounds.Width : window.Bounds.Height;
+            double Length() => vertical ? window.Bounds.Height : window.Bounds.Width;
+            var frame = window.FindControl<Border>("HoverCard")!;
+            Layout(window);
+            var length = Length();
+            var scale = lyrics.TransformToVisual(window)!.Value.M11;
+            var twoLines = Thickness();
+            foreach (var count in new[] { 1, 2, 1, 2 })
+            {
+                lyrics.VisibleLineCount = count;
+                Layout(window);
+                Assert.Equal(length, Length());
+                Assert.Equal(scale, lyrics.TransformToVisual(window)!.Value.M11, 5);
+                if (count == 1) Assert.True(Thickness() < twoLines - 10, $"Single {Thickness()}, double {twoLines}");
+                else Assert.Equal(twoLines, Thickness());
+
+                var lastEdge = lyrics.GetVisualDescendants().OfType<LyricLineViewport>()
+                    .Where(v => v.IsEffectivelyVisible)
+                    .Max(v =>
+                    {
+                        var end = v.TranslatePoint(new Point(v.Bounds.Width, v.Bounds.Height), frame)!.Value;
+                        return vertical ? end.X : end.Y;
+                    });
+                var gap = (vertical ? frame.Bounds.Width : frame.Bounds.Height) - lastEdge;
+                Assert.InRange(gap, 4, 9);
+            }
+        });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task AuxiliaryRowsFitTheFrameAtTheManuallyResizedScale(bool vertical) =>
+        WithWindow(vertical, (window, lyrics) =>
+        {
+            double Thickness() => vertical ? window.Bounds.Width : window.Bounds.Height;
+            double Scale() => lyrics.TransformToVisual(window)!.Value.M11;
+            lyrics.Document = new("", Lines: [new("One", 0, Romanization: "one"), new("Two", 2000, Romanization: "two")],
+                Translation: "First\nSecond");
+            Layout(window);
+            var initial = Scale();
+            DragFrame(window, vertical, Thickness() + 36);
+            var resized = Scale();
+            var full = Thickness();
+            Assert.True(resized > initial);
+
+            lyrics.ShowTranslation = false;
+            Layout(window);
+            var translatedOff = Thickness();
+            Assert.True(translatedOff < full);
+            lyrics.ShowRomanization = false;
+            Layout(window);
+            Assert.True(Thickness() < translatedOff);
+            Assert.Equal(resized, Scale(), 5);
+            lyrics.ShowTranslation = lyrics.ShowRomanization = true;
+            Layout(window);
+            Assert.Equal(full, Thickness());
+            Assert.Equal(resized, Scale(), 5);
+        });
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public Task ResizingScalesBothLinesAndKeepsTranslationInsideTheWindow(bool vertical) =>
@@ -157,13 +341,13 @@ public sealed class DesktopLyricsWindowTests(AvaloniaFixture fixture)
             Layout(window);
             var small = EffectiveSize();
             Assert.True(small >= 15.9, $"Minimum size was {small}.");
-            window.Width = vertical ? 420 : 900;
-            window.Height = vertical ? 900 : 420;
-            Layout(window);
+            if (vertical) window.Height = 900;
+            else window.Width = 900;
+            DragFrame(window, vertical, 420);
             Assert.True(EffectiveSize() > small);
-            window.Width = window.MinWidth;
-            window.Height = window.MinHeight;
-            Layout(window);
+            if (vertical) window.Height = window.MinHeight;
+            else window.Width = window.MinWidth;
+            DragFrame(window, vertical, vertical ? window.MinWidth : window.MinHeight);
             Assert.InRange(EffectiveSize(), 15.9, small + 0.1);
             var viewports = lyrics.GetVisualDescendants().OfType<LyricLineViewport>().Where(v => v.IsEffectivelyVisible).ToList();
             Assert.Equal(6, viewports.Count);
@@ -173,8 +357,9 @@ public sealed class DesktopLyricsWindowTests(AvaloniaFixture fixture)
             {
                 var start = viewport.TranslatePoint(default, window)!.Value;
                 var end = viewport.TranslatePoint(new Point(viewport.Bounds.Width, viewport.Bounds.Height), window)!.Value;
-                Assert.True(start.X >= (vertical ? toolbarEnd.X : 22) - 1 && start.Y >= (vertical ? 12 : toolbarEnd.Y) - 1);
-                Assert.True(end.X <= window.Bounds.Width - 21 && end.Y <= window.Bounds.Height - 19);
+                Assert.True(start.X >= (vertical ? toolbarEnd.X : 22) - 1 && start.Y >= (vertical ? 22 : toolbarEnd.Y) - 1);
+                Assert.True(end.X <= window.Bounds.Width - (vertical ? 12 : 22) + 1);
+                Assert.True(end.Y <= window.Bounds.Height - (vertical ? 22 : 12) + 1);
             }
         });
 
@@ -185,11 +370,11 @@ public sealed class DesktopLyricsWindowTests(AvaloniaFixture fixture)
         WithWindow(vertical, (window, lyrics) =>
         {
             lyrics.VisibleLineCount = 1;
-            lyrics.FontSize = 48;
+            window.FindControl<Slider>("DesktopLyricFontSizeSlider")!.Value = 48;
             Layout(window);
-            window.Width = window.MinWidth;
-            window.Height = window.MinHeight;
-            Layout(window);
+            if (vertical) window.Height = window.MinHeight;
+            else window.Width = window.MinWidth;
+            DragFrame(window, vertical, vertical ? window.MinWidth : window.MinHeight);
             var longLine = new string('歌', 120);
             lyrics.VisibleLineCount = 2;
             lyrics.Document = new("", Lines: [new(longLine, 0, 2000, Romanization: "one"), new("Two", 2000, Romanization: "two")],
@@ -203,6 +388,16 @@ public sealed class DesktopLyricsWindowTests(AvaloniaFixture fixture)
             Assert.True((vertical ? line.VerticalOffset : line.HorizontalOffset) > 0);
             Assert.True(window.Bounds.Height >= window.MinHeight && window.Bounds.Width >= window.MinWidth);
         });
+
+    private static void DragFrame(Window window, bool vertical, double thickness)
+    {
+        var grip = vertical ? new Point(window.Bounds.Width - 2, 120) : new Point(120, window.Bounds.Height - 2);
+        var end = vertical ? new Point(thickness - 2, 120) : new Point(120, thickness - 2);
+        window.MouseDown(grip, MouseButton.Left);
+        window.MouseMove(end);
+        window.MouseUp(end, MouseButton.Left);
+        Layout(window);
+    }
 
     private static void Layout(Window window)
     {
@@ -224,7 +419,6 @@ public sealed class DesktopLyricsWindowTests(AvaloniaFixture fixture)
             lyrics.ReduceMotion = true;
             lyrics.IsVertical = vertical;
             lyrics.VisibleLineCount = 2;
-            lyrics.FontSize = 28;
             lyrics.IsStopped = false;
             lyrics.PositionMilliseconds = 1000;
             lyrics.Document = new("", Lines: [new("One", 500), new("Two", 1000), new("Three", 1500)]);
