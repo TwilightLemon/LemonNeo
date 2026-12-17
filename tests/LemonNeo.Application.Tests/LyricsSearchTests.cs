@@ -1,5 +1,8 @@
 using LemonNeo.Abstractions.Providers;
+using LemonNeo.Application.Library;
 using LemonNeo.Application.Lyrics;
+using LemonNeo.Application.Playback;
+using LemonNeo.Core.Playback;
 using LemonNeo.Application.Providers;
 using LyricsModel = LemonNeo.Core.Lyrics.Lyrics;
 using LemonNeo.Core.Music;
@@ -127,6 +130,89 @@ public sealed class LyricsSearchTests
         Assert.Empty(provider.Downloads);
     }
 
+    [Fact]
+    public async Task UnavailablePreferenceFallsBackOnceAndRecoversWithoutChangingTheChoice()
+    {
+        var preferred = Song.ExternalIds[0];
+        var song = Song with
+        {
+            ExternalIds = [preferred, new("kugou", "backup", "audio-hash")],
+            PreferredLyricsId = preferred with { Namespace = "CATALOG" }
+        };
+        var provider = new Provider { FailKnown = true };
+        var fallback = await Service(provider).GetLyricsAsync(song);
+        Assert.False(fallback.IsManual);
+        Assert.Equal("backup", fallback.ResolvedId?.Value);
+        Assert.Equal(1, provider.KnownRequests);
+        Assert.Null(provider.Query);
+        var recovered = await Service(new Provider()).GetLyricsAsync(song);
+        Assert.True(recovered.IsManual);
+        Assert.Equal("original", recovered.Lyrics?.Text);
+    }
+
+    [Fact]
+    public async Task SourcesComeFromKnownIdsAndCacheEvictionDoesNotLoseThePreferredId()
+    {
+        var provider = new Provider();
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var cache = new LyricsCache(() => folder.FullName, NullLogger<LyricsCache>.Instance);
+            var service = Service(provider, cache);
+            var id = new ExternalMusicId("kugou", "chosen", "audio-hash");
+            var song = Song with
+            {
+                ExternalIds = [Song.ExternalIds[0], id, new("kugou", "unrelated", "song-id")],
+                PreferredLyricsId = id
+            };
+            Assert.Equal(["123", "chosen"], service.GetSources(song).Select(s => s.Id.Value));
+            Assert.Null(provider.Query);
+            Assert.Empty(provider.Downloads);
+            Assert.True((await service.GetLyricsAsync(song)).IsManual);
+            Assert.True((await service.GetLyricsAsync(song)).IsManual);
+            Assert.Single(provider.Downloads);
+            Assert.False(Directory.Exists(Path.Combine(cache.DirectoryPath, "Selections")));
+            Directory.Delete(cache.DirectoryPath, recursive: true);
+            Assert.Equal("chosen", (await service.GetLyricsAsync(song)).Lyrics?.Text);
+            Assert.Equal(["chosen", "chosen"], provider.Downloads);
+            Assert.Equal(0, provider.KnownRequests);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
+    public async Task ExportUsesTheChosenLyricsWithoutChangingTheAudioSource()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var file = Path.Combine(root.FullName, "original.wav");
+            await File.WriteAllBytesAsync(file, "RIFF____WAVE"u8.ToArray());
+            var id = new ExternalMusicId("kugou", "chosen", "audio-hash");
+            var track = Song with
+            {
+                ExternalIds = [new("file", file, "path"), Song.ExternalIds.Single(), id],
+                PreferredLyricsId = id
+            };
+            var provider = new Provider();
+            var registry = new ProviderRegistry([provider]);
+            var discovery = new PlaybackSourceDiscoveryService(registry,
+                new MetadataService(registry, new TrackLookupService(registry)),
+                new PlaybackAudioCache(() => root.FullName, NullLogger<PlaybackAudioCache>.Instance));
+            using var client = new HttpClient();
+            await using var images = new ImageCache(() => root.FullName, client, NullLogger<ImageCache>.Instance);
+            var exporter = new TrackExportService(discovery, Service(provider), images, client);
+            var output = Path.Combine(root.FullName, "export");
+            var result = await exporter.ExportAsync(track, output, AudioQuality.High, true, false);
+            Assert.False(result.LyricsMissing);
+            Assert.Equal("chosen", (await File.ReadAllTextAsync(Assert.Single(Directory.GetFiles(output, "*.lrc")))).Trim());
+            Assert.Equal(await File.ReadAllBytesAsync(file),
+                await File.ReadAllBytesAsync(Assert.Single(Directory.GetFiles(output, "*.wav"))));
+            Assert.Equal(0, provider.KnownRequests);
+        }
+        finally { root.Delete(true); }
+    }
+
     private sealed class Provider : IMusicProvider, ILyricsProvider, ISearchProvider, ICatalogProvider
     {
         public string Id => "lyrics";
@@ -134,6 +220,7 @@ public sealed class LyricsSearchTests
         public IReadOnlyCollection<MusicIdScheme> AcceptedIdSchemes =>
             [new("catalog", "song-id"), new("kugou", "audio-hash")];
         public IReadOnlyCollection<string> SearchNamespaces => ["kugou"];
+        public int KnownRequests { get; private set; }
         public bool FailKnown { get; init; }
         public bool TitleOnly { get; init; }
         public bool LongerCut { get; init; }
@@ -148,8 +235,11 @@ public sealed class LyricsSearchTests
         {
             Duration = duration;
             if (id.Value == "123")
+            {
+                KnownRequests++;
                 return FailKnown ? throw new IOException("offline") : Task.FromResult<LyricsModel?>(LongerCut
                     ? new("longer", Lines: [new("longer", 265000)]) : new("original"));
+            }
             Downloads.Add(id.Value);
             return Task.FromResult<LyricsModel?>(id.Value == "missing" ? null : new(id.Value, SourceId: id));
         }

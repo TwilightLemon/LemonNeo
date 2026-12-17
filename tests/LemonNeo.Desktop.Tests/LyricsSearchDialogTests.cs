@@ -1,5 +1,4 @@
 using Avalonia.Controls;
-using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.VisualTree;
@@ -13,14 +12,13 @@ using Xunit;
 namespace LemonNeo.Desktop.Tests;
 
 [Collection("Avalonia")]
-public sealed class LyricsSearchDialogTests
+public sealed class LyricsSearchDialogTests(AvaloniaFixture fixture)
 {
     [Fact]
     public async Task SwitchingPreviewCancelsOldDownloadAndOnlyAppliesTheVisibleResult()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(App));
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        await session.Dispatch(async () =>
+        await fixture.Session.Dispatch(async () =>
         {
             var source = new Source();
             var service = new LyricsService(source, new MetadataService(source, new TrackLookupService(source)));
@@ -60,6 +58,9 @@ public sealed class LyricsSearchDialogTests
                 apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var choice = await outcome.WaitAsync(timeout.Token);
                 Assert.Equal("new", choice?.Selection?.Lyrics?.Text);
+                Assert.Equal("new", choice?.Selection?.ResolvedId?.Value);
+                Assert.Equal(1, matches.ItemCount);
+                Assert.Equal(["first", "second"], Source.Track.ExternalIds.Select(i => i.Value));
                 return true;
             }
             finally { owner.Close(); }
@@ -67,11 +68,10 @@ public sealed class LyricsSearchDialogTests
     }
 
     [Fact]
-    public async Task SavedEditionIsVisibleAndSourceFilterDoesNotRepeatSearch()
+    public async Task FallbackShowsPreferredAndCurrentSeparatelyWithoutSearching()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(App));
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        await session.Dispatch(async () =>
+        await fixture.Session.Dispatch(async () =>
         {
             var source = new Source();
             var service = new LyricsService(source, new MetadataService(source, new TrackLookupService(source)));
@@ -80,8 +80,9 @@ public sealed class LyricsSearchDialogTests
             try
             {
                 var saved = new LyricsLookupResult(new("saved", SourceId: new("ZZ", "second", "LYRICS-ID")),
-                    "test", new Dictionary<string, string>()) { IsManual = true };
-                var dialog = new LyricsSearchDialog(service, Source.Track with { PreferredLyricsId = Source.Track.ExternalIds[0] }, saved);
+                    "test", new Dictionary<string, string>());
+                var track = Source.Track with { PreferredLyricsId = Source.Track.ExternalIds[0] };
+                var dialog = new LyricsSearchDialog(service, track, saved);
                 var outcome = dialog.ShowDialog<LyricsChoice?>(owner);
                 var filter = dialog.FindControl<ComboBox>("SourceFilter")!;
                 var matches = dialog.FindControl<ListBox>("Matches")!;
@@ -90,7 +91,10 @@ public sealed class LyricsSearchDialogTests
                 Assert.True(filter.IsVisible);
                 Assert.Equal(3, filter.ItemCount);
                 Assert.Equal(1, matches.SelectedIndex);
-                Assert.True(Assert.IsType<LyricsSearchRow>(matches.SelectedItem).IsCurrent);
+                var current = Assert.IsType<LyricsSearchRow>(matches.SelectedItem);
+                Assert.True(current.IsCurrent);
+                Assert.False(current.IsPreferred);
+                Assert.True(Assert.IsType<LyricsSearchRow>(matches.Items[0]).IsPreferred);
                 Assert.Equal("saved", preview.Text);
                 Assert.False(source.Started.Task.IsCompleted);
                 filter.SelectedIndex = 1;
@@ -104,6 +108,44 @@ public sealed class LyricsSearchDialogTests
                 Assert.True(reset.IsVisible);
                 reset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Assert.Null(Assert.IsType<LyricsChoice>(await outcome.WaitAsync(timeout.Token)).Selection);
+                return true;
+            }
+            finally { owner.Close(); }
+        }, timeout.Token);
+    }
+
+    [Fact]
+    public async Task EmptyTrackWaitsForExplicitSearchAndCancelsPreviewWhenReturningToMatchedSources()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        await fixture.Session.Dispatch(async () =>
+        {
+            var source = new Source();
+            var service = new LyricsService(source, new MetadataService(source, new TrackLookupService(source)));
+            var owner = new Window();
+            owner.Show();
+            try
+            {
+                var track = Source.Track with { ExternalIds = [] };
+                var dialog = new LyricsSearchDialog(service, track, null, linked: true);
+                var outcome = dialog.ShowDialog<LyricsChoice?>(owner);
+                var tabs = dialog.FindControl<TabControl>("SourceTabs")!;
+                var matches = dialog.FindControl<ListBox>("Matches")!;
+                var apply = dialog.FindControl<Button>("ApplyButton")!;
+                Assert.Equal(0, matches.ItemCount);
+                Assert.False(apply.IsEnabled);
+                Assert.Equal(0, source.SearchCount);
+                tabs.SelectedIndex = 1;
+                await source.Started.Task.WaitAsync(timeout.Token);
+                Assert.Equal(2, source.SearchCount);
+                Assert.Equal(2, matches.ItemCount);
+                tabs.SelectedIndex = 0;
+                await source.Cancelled.Task.WaitAsync(timeout.Token);
+                Assert.Equal(0, matches.ItemCount);
+                Assert.False(apply.IsEnabled);
+                dialog.Close();
+                Assert.Null(await outcome.WaitAsync(timeout.Token));
+                Assert.Empty(track.ExternalIds);
                 return true;
             }
             finally { owner.Close(); }
@@ -136,7 +178,7 @@ public sealed class LyricsSearchDialogTests
             string? hit = request.Keyword switch
             {
                 "not found" => null,
-                "new" => ns == Id ? "new" : null,
+                "new" => ns == Id ? "new" : "second",
                 _ => ns == Id ? "first" : "second"
             };
             return Task.FromResult(new SearchResult(Id, hit is null ? [] :

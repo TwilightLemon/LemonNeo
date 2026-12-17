@@ -41,8 +41,8 @@ public sealed class LyricsService(IProviderRegistry registry, MetadataService me
     {
         cancellationToken.ThrowIfCancellationRequested();
         var errors = new Dictionary<string, string>(StringComparer.Ordinal);
-        var known = MusicCacheIdentity.GetIdentifiers(MusicCacheIdentity.KnownIds(track))
-            .Select(id => new LyricsMatch(track, id, 1)).ToList();
+        var knownIds = MusicCacheIdentity.GetIdentifiers(MusicCacheIdentity.KnownIds(track));
+        var known = knownIds.Select(id => new LyricsMatch(track, id, 1)).ToList();
         var schemes = Schemes;
         var hasSupportedId = known.Any(m => schemes.Any(s => s.Accepts(m.Id)));
         if (track.PreferredLyricsId is { } preference &&
@@ -76,7 +76,8 @@ public sealed class LyricsService(IProviderRegistry registry, MetadataService me
         }
 
         // Compare recording confidence before lyric features. Try one edition per source at a time.
-        var remaining = Ranked(matches).ToList();
+        var remaining = Ranked(matches)
+            .Where(m => !knownIds.Contains(MusicCacheIdentity.Normalize(m.Id))).ToList();
         for (var attempt = 0; attempt < AutomaticAttempts && remaining.Count > 0; attempt++)
         {
             var batch = remaining.Where(m => m.Confidence == remaining[0].Confidence)

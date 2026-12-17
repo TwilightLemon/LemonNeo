@@ -14,7 +14,7 @@ using Xunit;
 namespace LemonNeo.Desktop.Tests;
 
 [Collection("Avalonia")]
-public sealed class DesktopLyricsWindowTests
+public sealed class DesktopLyricsWindowTests(AvaloniaFixture fixture)
 {
     [Fact]
     public void MissingToolbarSizeDefaultsToTwentyAndSavedValuesAreBounded()
@@ -211,10 +211,9 @@ public sealed class DesktopLyricsWindowTests
         window.UpdateLayout();
     }
 
-    private static async Task WithWindow(bool vertical, Action<DesktopLyricsWindow, LyricsPresenter> verify)
+    private async Task WithWindow(bool vertical, Action<DesktopLyricsWindow, LyricsPresenter> verify)
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(App));
-        await session.Dispatch(() =>
+        await fixture.Session.Dispatch(() =>
         {
             var window = new DesktopLyricsWindow();
             window.ApplyDisplayMode(vertical, false);

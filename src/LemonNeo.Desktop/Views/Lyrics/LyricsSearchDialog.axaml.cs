@@ -197,7 +197,7 @@ public partial class LyricsSearchDialog : Window
         PreviewMessage.Text = GetCurrentValue(Keys.LyricsLoading);
         try
         {
-            var result = row.IsCurrent && _current is not null
+            var result = !row.IsSearch && row.IsCurrent && _current is not null
                 ? _current
                 : await Task.Run(() => _service.PreviewAsync(row.Match, preview.Token), preview.Token);
             if (preview.IsCancellationRequested) return;
