@@ -64,6 +64,8 @@
   "PlaylistSearch": "Search playlists",
   "CreateAndAdd": "Create and add",
   "QuickFavorite": "Save to favorites",
+  "RemoveFavorite": "Remove from favorites",
+  "FavoriteRemoved": "Removed the track from “{0}”",
   "ChooseFavorite": "Set as favorite destination",
   "FavoriteName": "My favorites",
   "RecentlyUsed": "Recent",

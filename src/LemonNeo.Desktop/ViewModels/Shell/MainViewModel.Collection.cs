@@ -10,17 +10,49 @@ public sealed partial class MainViewModel
 {
     internal LibraryPreferences Preferences => Context.Settings.Get<LibraryPreferences>();
 
-    public bool IsFavorite => Playback.Snapshot.CurrentTrack is { } track &&
-        Context.Playlists.FirstOrDefault(p => p.Id == Preferences.FavoritePlaylistId)?
-            .Items.Any(i => i.Track.Id == track.Id) == true;
+    private Playlist? FavoritePlaylist
+    {
+        get
+        {
+            var id = Preferences.FavoritePlaylistId;
+            return Context.Playlists.FirstOrDefault(p => p.Id == id && !_host.Get<PlaylistService>().IsReadOnly(p.Id));
+        }
+    }
 
-    private void RefreshFavorite(object? sender, EventArgs e) => OnPropertyChanged(nameof(IsFavorite));
+    public bool IsFavorite => Playback.Snapshot.CurrentTrack is { } track &&
+        FavoritePlaylist?.Items.Any(i => i.Track.Id == track.Id) == true;
+
+    public string QuickFavoriteLabel =>
+        _text[IsFavorite ? LanguageManager.Keys.RemoveFavorite : LanguageManager.Keys.QuickFavorite];
+
+    private void RefreshFavorite(object? sender, EventArgs e)
+    {
+        OnPropertyChanged(nameof(IsFavorite));
+        OnPropertyChanged(nameof(QuickFavoriteLabel));
+    }
+
+    internal Task ToggleQuickFavoriteAsync(Func<string, Track[], Track[], Task<Track[]?>> filter)
+    {
+        if (Playback.Snapshot.CurrentTrack is not { } track) return Task.CompletedTask;
+        var target = FavoritePlaylist;
+        if (target is null || !IsFavorite)
+            return AddToListsAsync([track], target is null ? [] : [target],
+                target is null ? _text[LanguageManager.Keys.FavoriteName] : null,
+                Preferences.InsertAtStart, filter, favorite: true);
+
+        return ExecuteAsync(async ct =>
+        {
+            await _host.Get<PlaylistService>().RemoveTrackAsync(target.Id, track.Id, ct);
+            Context.RefreshLibrary();
+            Notify(NotificationLevel.Success, LanguageManager.Keys.FavoriteRemoved, target.Name);
+        });
+    }
 
     internal Task SetFavoriteAsync(Playlist target) => ExecuteAsync(async ct =>
     {
         Context.Settings.Apply<LibraryPreferences>(p => p with { FavoritePlaylistId = target.Id });
         await _host.Settings.SaveAsync(ct);
-        OnPropertyChanged(nameof(IsFavorite));
+        RefreshFavorite(this, EventArgs.Empty);
         Notify(NotificationLevel.Success, LanguageManager.Keys.FavoriteSet, target.Name);
     });
 
