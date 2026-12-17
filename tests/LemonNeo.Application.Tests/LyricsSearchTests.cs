@@ -112,7 +112,7 @@ public sealed class LyricsSearchTests
     }
 
     [Fact]
-    public async Task CancellationStopsDirectLookupAndPreview()
+    public async Task CancellationStopsCatalogueLookupAndPreview()
     {
         var provider = new Provider();
         var service = Service(provider);
@@ -124,11 +124,13 @@ public sealed class LyricsSearchTests
         Assert.Empty(provider.Downloads);
     }
 
-    private sealed class Provider : IMusicProvider, ILyricsProvider, ILyricsSearchProvider
+    private sealed class Provider : IMusicProvider, ILyricsProvider, ISearchProvider, ICatalogProvider
     {
         public string Id => "lyrics";
         public ProviderDescriptor Descriptor => new("Test lyrics", "");
-        public IReadOnlyCollection<MusicIdScheme> AcceptedIdSchemes => [new("catalog", "song-id")];
+        public IReadOnlyCollection<MusicIdScheme> AcceptedIdSchemes =>
+            [new("catalog", "song-id"), new("kugou", "audio-hash")];
+        public IReadOnlyCollection<string> SearchNamespaces => ["kugou"];
         public bool FailKnown { get; init; }
         public bool TitleOnly { get; init; }
         public bool LongerCut { get; init; }
@@ -136,29 +138,39 @@ public sealed class LyricsSearchTests
         public TimeSpan? Duration { get; private set; }
         public List<string> Downloads { get; } = [];
 
-        public Task<LyricsModel?> GetLyricsAsync(ExternalMusicId musicId, CancellationToken cancellationToken = default) =>
-            FailKnown ? throw new IOException("offline") : Task.FromResult<LyricsModel?>(LongerCut
-                ? new("longer", Lines: [new("longer", 265000)]) : new("original"));
+        public Task<LyricsModel?> GetLyricsAsync(ExternalMusicId id, CancellationToken token = default) =>
+            GetLyricsAsync(id, null, token);
 
-        public Task<IReadOnlyList<LyricsSearchHit>> SearchLyricsAsync(string keyword, TimeSpan? duration,
-            CancellationToken cancellationToken = default)
+        public Task<LyricsModel?> GetLyricsAsync(ExternalMusicId id, TimeSpan? duration, CancellationToken token)
         {
-            Query = keyword;
             Duration = duration;
-            if (TitleOnly && keyword != Song.Title) return Task.FromResult<IReadOnlyList<LyricsSearchHit>>([]);
-            return Task.FromResult<IReadOnlyList<LyricsSearchHit>>(
-                [Hit("short", 142), Hit("missing", 239), Hit("missing", 239), Hit("studio", 240)]);
+            if (id.Value == "123")
+                return FailKnown ? throw new IOException("offline") : Task.FromResult<LyricsModel?>(LongerCut
+                    ? new("longer", Lines: [new("longer", 265000)]) : new("original"));
+            Downloads.Add(id.Value);
+            return Task.FromResult<LyricsModel?>(id.Value == "missing" ? null : new(id.Value, SourceId: id));
         }
 
-        private LyricsSearchHit Hit(string value, int seconds)
+        public Task<SearchResult> SearchAsync(SearchRequest request, CancellationToken token = default)
         {
-            var id = new ExternalMusicId("kugou", value, "lyrics-id");
-            return new(Song with { Id = new("kugou", value), ExternalIds = [], Duration = TimeSpan.FromSeconds(seconds) },
-                id, _ =>
-                {
-                    Downloads.Add(value);
-                    return Task.FromResult<LyricsModel?>(value == "missing" ? null : new(value, SourceId: id));
-                });
+            Query = request.Keyword;
+            return Task.FromResult(new SearchResult(Id, TitleOnly && Query != Song.Title ? [] :
+                [Hit("short", 142), Hit("missing", 239), Hit("missing", 239), Hit("studio", 240)]));
         }
+
+        private static Track Hit(string value, int seconds) => Song with
+        {
+            Id = new("kugou", value), ExternalIds = [new("kugou", value, "audio-hash")],
+            Duration = TimeSpan.FromSeconds(seconds)
+        };
+
+        public Task<IReadOnlyList<Album>> SearchAlbumsAsync(SearchRequest request, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task<IReadOnlyList<Artist>> SearchArtistsAsync(SearchRequest request, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task<AlbumDetail?> GetAlbumAsync(string albumId, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task<Artist?> GetArtistAsync(string artistId, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
     }
 }

@@ -356,13 +356,13 @@ public sealed class MetadataServiceTests
             ExternalIds = [new("file", "周杰伦 - 青花瓷.flac", "path")]
         };
         var provider = new Provider("") { Candidates = [Song("netease", "studio", "青花瓷", "周杰伦", 239)] };
-        var registry = new ProviderRegistry([provider, new UnavailableLyricsSearch()]);
+        var registry = new ProviderRegistry([provider, new UnavailableCatalogue()]);
         var lyrics = new LyricsService(registry, new MetadataService(registry, new TrackLookupService(registry)));
         var automatic = await lyrics.GetLyricsAsync(local);
         Assert.Equal("studio", automatic.Lyrics?.Text);
-        Assert.Contains("offline", automatic.ProviderErrors.Keys);
+        Assert.Contains("metadata/offline/netease", automatic.ProviderErrors.Keys);
         var results = await lyrics.SearchAsync(local);
-        Assert.Contains("offline", results.ProviderErrors.Keys);
+        Assert.Contains("offline/netease", results.ProviderErrors.Keys);
         Assert.Equal("studio", Assert.Single(results.Matches).Id.Value);
     }
 
@@ -477,12 +477,21 @@ public sealed class MetadataServiceTests
         Assert.Empty(track.ExternalIdentities);
     }
 
-    private sealed class UnavailableLyricsSearch : IMusicProvider, ILyricsSearchProvider
+    private sealed class UnavailableCatalogue : IMusicProvider, ISearchProvider, ICatalogProvider
     {
         public string Id => "offline";
         public ProviderDescriptor Descriptor => new("Offline", "");
-        public Task<IReadOnlyList<LyricsSearchHit>> SearchLyricsAsync(string keyword, TimeSpan? duration,
-            CancellationToken cancellationToken = default) => throw new HttpRequestException("Unavailable");
+        public IReadOnlyCollection<string> SearchNamespaces => ["netease"];
+        public Task<SearchResult> SearchAsync(SearchRequest request, CancellationToken token = default) =>
+            throw new HttpRequestException("Unavailable");
+        public Task<IReadOnlyList<Album>> SearchAlbumsAsync(SearchRequest request, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task<IReadOnlyList<Artist>> SearchArtistsAsync(SearchRequest request, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task<AlbumDetail?> GetAlbumAsync(string albumId, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task<Artist?> GetArtistAsync(string artistId, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
     }
 
     private sealed class StreamProvider : IMusicProvider, IPlaybackProvider

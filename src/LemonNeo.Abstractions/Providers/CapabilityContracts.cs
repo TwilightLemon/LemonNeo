@@ -135,16 +135,6 @@ public interface ILyricsProvider
         GetLyricsAsync(musicId, cancellationToken);
 }
 
-/// <summary>Optional direct search for lyric editions with their own IDs and short-lived download credentials.</summary>
-public interface ILyricsSearchProvider
-{
-    Task<IReadOnlyList<LyricsSearchHit>> SearchLyricsAsync(string keyword, TimeSpan? duration,
-        CancellationToken cancellationToken = default);
-}
-
-public sealed record LyricsSearchHit(Track Track, ExternalMusicId LyricsId,
-    Func<CancellationToken, Task<Lyrics?>> DownloadAsync);
-
 public sealed record PlaybackSourceProviderRegistration(
     string ProviderId,
     IMusicProvider MusicProvider,

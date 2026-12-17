@@ -12,7 +12,7 @@ using KugouCandidate = Lyricify.Lyrics.Providers.Web.Kugou.SearchLyricsResponse.
 
 namespace LemonNeo.Plugin.Lyricify;
 
-public sealed class LyricifyLyricsPlugin : ILemonPlugin, IMusicProvider, ILyricsProvider, ILyricsSearchProvider
+public sealed class LyricifyLyricsPlugin : ILemonPlugin, IMusicProvider, ILyricsProvider
 {
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(20);
 
@@ -39,7 +39,7 @@ public sealed class LyricifyLyricsPlugin : ILemonPlugin, IMusicProvider, ILyrics
 
     ProviderDescriptor IMusicProvider.Descriptor { get; } = new(
         "Lyricify Lyrics",
-        "Fetches lyrics by platform ID and searches Kugou lyric editions.");
+        "Fetches lyrics by known platform IDs using Lyricify Lyrics Helper.");
 
     public IReadOnlyCollection<MusicIdScheme> AcceptedIdSchemes { get; } =
     [
@@ -99,33 +99,14 @@ public sealed class LyricifyLyricsPlugin : ILemonPlugin, IMusicProvider, ILyrics
         return Parse(raw, type, id, translation, romanization);
     }
 
-    public async Task<IReadOnlyList<LyricsSearchHit>> SearchLyricsAsync(string keyword, TimeSpan? duration,
-        CancellationToken cancellationToken = default)
-    {
-        var matches = await FindKugouAsync(keyword, null, duration, cancellationToken);
-        return matches.Where(c => !string.IsNullOrWhiteSpace(c.Song)).Select(c =>
-        {
-            var id = new ExternalMusicId(MusicIdNamespaces.KugouMusic, c.Id, "lyrics-id");
-            var track = new Track
-            {
-                Id = new(id.Namespace, $"lyrics:{c.Id}"),
-                Title = c.Song,
-                Artists = (c.Singer ?? "").Split(['、', '；', ';', '，'], StringSplitOptions.TrimEntries |
-                    StringSplitOptions.RemoveEmptyEntries).Select(name => new ArtistRef { Name = name }).ToArray(),
-                Duration = c.Duration > 0 ? TimeSpan.FromMilliseconds(c.Duration) : null
-            };
-            return new LyricsSearchHit(track, id, token => DownloadKugouAsync(c, id, token));
-        }).ToArray();
-    }
-
-    private static async Task<KugouCandidate[]> FindKugouAsync(string? keyword, string? hash, TimeSpan? duration,
+    private static async Task<KugouCandidate[]> FindKugouAsync(string hash, TimeSpan? duration,
         CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         int? milliseconds = duration?.TotalMilliseconds is > 0 and <= int.MaxValue
             ? (int)duration.Value.TotalMilliseconds : null;
         var response = await new KugouApi().GetSearchLyrics(
-            keyword is null ? null : Uri.EscapeDataString(keyword), milliseconds, hash)
+            null, milliseconds, hash)
             .WaitAsync(RequestTimeout, token);
         return (response?.Candidates ?? []).Where(c => !string.IsNullOrWhiteSpace(c.Id) &&
                 !string.IsNullOrWhiteSpace(c.AccessKey))
@@ -136,7 +117,7 @@ public sealed class LyricifyLyricsPlugin : ILemonPlugin, IMusicProvider, ILyrics
 
     private static async Task<LemonLyrics?> FetchKugouAsync(ExternalMusicId id, TimeSpan? duration, CancellationToken token)
     {
-        var candidates = await FindKugouAsync(null, id.Value, duration, token);
+        var candidates = await FindKugouAsync(id.Value, duration, token);
         Exception? failure = null;
         foreach (var candidate in candidates.Where(c => duration is not { Ticks: > 0 } length ||
                      c.Duration <= 0 || Math.Abs(c.Duration - length.TotalMilliseconds) <= 8000).Take(3))

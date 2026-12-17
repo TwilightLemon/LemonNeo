@@ -77,7 +77,7 @@ public sealed class LyricsSearchDialogTests
             owner.Show();
             try
             {
-                var saved = new LyricsLookupResult(new("saved", SourceId: new("OTHER", "second", "LYRICS-ID")),
+                var saved = new LyricsLookupResult(new("saved", SourceId: new("ZZ", "second", "LYRICS-ID")),
                     "test", new Dictionary<string, string>()) { IsManual = true };
                 var dialog = new LyricsSearchDialog(service, Source.Track, saved);
                 var outcome = dialog.ShowDialog<LyricsChoice?>(owner);
@@ -97,7 +97,7 @@ public sealed class LyricsSearchDialogTests
                 filter.SelectedIndex = 2;
                 await source.Cancelled.Task.WaitAsync(timeout.Token);
                 Assert.Equal("saved", preview.Text);
-                Assert.Equal(1, source.SearchCount);
+                Assert.Equal(2, source.SearchCount);
                 var reset = dialog.FindControl<Button>("AutomaticButton")!;
                 Assert.True(reset.IsVisible);
                 reset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -108,7 +108,7 @@ public sealed class LyricsSearchDialogTests
         }, timeout.Token);
     }
 
-    private sealed class Source : IProviderRegistry, IMusicProvider, ILyricsSearchProvider
+    private sealed class Source : IProviderRegistry, IMusicProvider, ISearchProvider, ICatalogProvider, ILyricsProvider
     {
         public static Track Track { get; } = new()
         {
@@ -123,27 +123,42 @@ public sealed class LyricsSearchDialogTests
         public TaskCompletionSource Cancelled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int SearchCount { get; private set; }
 
-        public Task<IReadOnlyList<LyricsSearchHit>> SearchLyricsAsync(string keyword, TimeSpan? duration,
-            CancellationToken cancellationToken = default)
+        public IReadOnlyCollection<string> SearchNamespaces => [Id, "zz"];
+        public IReadOnlyCollection<MusicIdScheme> AcceptedIdSchemes => [new(Id, "lyrics-id"), new("zz", "lyrics-id")];
+
+        public Task<SearchResult> SearchAsync(SearchRequest request, CancellationToken token = default)
         {
             SearchCount++;
-            return Task.FromResult<IReadOnlyList<LyricsSearchHit>>(keyword switch
+            var ns = request.SourceNamespace!;
+            string? hit = request.Keyword switch
             {
-                "not found" => [],
-                "new" => [Hit("new")],
-                _ => [Hit("first"), Hit("second")]
-            });
+                "not found" => null,
+                "new" => ns == Id ? "new" : null,
+                _ => ns == Id ? "first" : "second"
+            };
+            return Task.FromResult(new SearchResult(Id, hit is null ? [] :
+                [Track with { Id = new(ns, hit), ExternalIds = [new(ns, hit, "lyrics-id")] }]));
         }
 
-        private LyricsSearchHit Hit(string text) => new(Track, new(text == "second" ? "other" : Id, text, "lyrics-id"), async token =>
+        public async Task<LemonNeo.Core.Lyrics.Lyrics?> GetLyricsAsync(ExternalMusicId id, CancellationToken token = default)
         {
+            var text = id.Value;
             if (text == "first")
             {
                 Started.TrySetResult();
                 using var registration = token.Register(() => Cancelled.TrySetResult());
                 await Task.Delay(Timeout.Infinite, token);
             }
-            return new(text, IsSynchronized: true, Lines: [new(text, 2350)]);
-        });
+            return new(text, IsSynchronized: true, Lines: [new(text, 2350)], SourceId: id);
+        }
+
+        public Task<IReadOnlyList<Album>> SearchAlbumsAsync(SearchRequest request, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task<IReadOnlyList<Artist>> SearchArtistsAsync(SearchRequest request, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task<AlbumDetail?> GetAlbumAsync(string albumId, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+        public Task<Artist?> GetArtistAsync(string artistId, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
     }
 }
