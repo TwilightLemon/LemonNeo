@@ -38,16 +38,18 @@ public sealed class LyricsSearchDialogTests
                 Assert.Equal("Song Artist", query.Text);
                 Assert.False(apply.IsEnabled);
                 Assert.False(dialog.FindControl<Button>("AutomaticButton")!.IsVisible);
+                Assert.Equal(0, source.SearchCount);
                 Assert.Equal(2, matches.ItemCount);
                 matches.SelectedIndex = 1;
                 await source.Cancelled.Task.WaitAsync(timeout.Token);
                 while (!apply.IsEnabled) await Task.Delay(10, timeout.Token);
                 Assert.Equal("0:02.35    second", preview.Text);
                 dialog.UpdateLayout();
-                Assert.Contains(matches.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "Song");
+                Assert.Contains(matches.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "zz");
                 Assert.True(preview.Bounds.Width > 0);
 
                 query.Text = "not found";
+                dialog.FindControl<TabControl>("SourceTabs")!.SelectedIndex = 1;
                 query.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
                 Assert.False(apply.IsEnabled);
                 Assert.Empty(preview.Text!);
@@ -79,7 +81,7 @@ public sealed class LyricsSearchDialogTests
             {
                 var saved = new LyricsLookupResult(new("saved", SourceId: new("ZZ", "second", "LYRICS-ID")),
                     "test", new Dictionary<string, string>()) { IsManual = true };
-                var dialog = new LyricsSearchDialog(service, Source.Track, saved);
+                var dialog = new LyricsSearchDialog(service, Source.Track with { PreferredLyricsId = Source.Track.ExternalIds[0] }, saved);
                 var outcome = dialog.ShowDialog<LyricsChoice?>(owner);
                 var filter = dialog.FindControl<ComboBox>("SourceFilter")!;
                 var matches = dialog.FindControl<ListBox>("Matches")!;
@@ -97,7 +99,7 @@ public sealed class LyricsSearchDialogTests
                 filter.SelectedIndex = 2;
                 await source.Cancelled.Task.WaitAsync(timeout.Token);
                 Assert.Equal("saved", preview.Text);
-                Assert.Equal(2, source.SearchCount);
+                Assert.Equal(0, source.SearchCount);
                 var reset = dialog.FindControl<Button>("AutomaticButton")!;
                 Assert.True(reset.IsVisible);
                 reset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -112,6 +114,7 @@ public sealed class LyricsSearchDialogTests
     {
         public static Track Track { get; } = new()
         {
+            ExternalIds = [new("test", "first", "lyrics-id"), new("zz", "second", "lyrics-id")],
             Id = new("local", "song"), Title = "Song", Artists = [new() { Name = "Artist" }]
         };
 

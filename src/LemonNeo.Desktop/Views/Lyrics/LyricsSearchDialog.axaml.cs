@@ -10,11 +10,11 @@ namespace LemonNeo.Desktop.Views.Lyrics;
 
 internal sealed record LyricsChoice(LyricsLookupResult? Selection);
 
-public sealed record LyricsSearchRow(LyricsMatch Match, bool IsCurrent)
+public sealed record LyricsSearchRow(LyricsMatch Match, bool IsCurrent, bool IsPreferred, bool IsSearch)
 {
-    public string Title => Match.Track.Title;
+    public string Title => IsSearch ? Match.Track.Title : SourceName;
     public string Score => Match.Confidence.ToString("P0");
-    public string Source => $"{SourceName}  ·  #{Match.Id.Value}";
+    public string Source => $"{(IsSearch ? SourceName : Match.Id.Kind)}  ·  #{Match.Id.Value}";
     public string SourceName => Match.Id.Namespace.ToLowerInvariant() switch
     {
         MusicIdNamespaces.KugouMusic => GetCurrentValue(Keys.SourceKugou),
@@ -36,6 +36,7 @@ public partial class LyricsSearchDialog : Window
     private readonly LyricsService _service = null!;
     private readonly Track _track = null!;
     private readonly LyricsLookupResult? _current;
+    private readonly bool _linked;
     private LyricsSearchRow[] _rows = [];
     private CancellationTokenSource? _search;
     private CancellationTokenSource? _preview;
@@ -43,20 +44,29 @@ public partial class LyricsSearchDialog : Window
 
     public LyricsSearchDialog() => InitializeComponent();
 
-    internal LyricsSearchDialog(LyricsService service, Track track, LyricsLookupResult? current) : this()
+    internal LyricsSearchDialog(LyricsService service, Track track, LyricsLookupResult? current, bool linked = false) : this()
     {
         _service = service;
         _track = track;
         _current = current;
-        var manual = current?.IsManual == true;
+        _linked = linked;
         TrackLabel.Text = string.Join("  ·  ", new[] { track.Title, LyricsSearchRow.Artists(track) }
             .Where(value => !string.IsNullOrWhiteSpace(value)));
         DurationLabel.Text = LyricsSearchRow.FormatTime(track.Duration);
-        AutomaticButton.IsVisible = manual;
-        SaveHint.Text = GetCurrentValue(manual ? Keys.LyricsManualHint : Keys.LyricsSaveHint);
+        AutomaticButton.IsVisible = track.PreferredLyricsId is not null;
         Query.Text = MetadataService.GetTrackSearchKeyword(track);
-        Opened += async (_, _) =>
+        Opened += (_, _) => ShowMatchedSources();
+        SourceTabs.SelectionChanged += async (_, e) =>
         {
+            if (e.Source != SourceTabs) return;
+            if (SourceTabs.SelectedIndex == 0)
+            {
+                ShowMatchedSources();
+                return;
+            }
+            SearchFields.IsVisible = true;
+            ApplyButton.Content = GetCurrentValue(Keys.LyricsAddSource);
+            SaveHint.Text = GetCurrentValue(_linked ? Keys.LyricsAddHint : Keys.LyricsAddTemporaryHint);
             Query.Focus();
             Query.SelectAll();
             await SearchAsync();
@@ -83,7 +93,7 @@ public partial class LyricsSearchDialog : Window
         await SearchAsync();
     }
 
-    private async Task SearchAsync()
+    private void ResetRows()
     {
         _search?.Cancel();
         _rows = [];
@@ -93,6 +103,37 @@ public partial class LyricsSearchDialog : Window
         ClearPreview();
         CountLabel.Text = GetCurrentValue(Keys.MatchResults);
         PartialLabel.IsVisible = false;
+    }
+
+    private void ShowMatchedSources()
+    {
+        ResetRows();
+        SearchFields.IsVisible = false;
+        ApplyButton.Content = GetCurrentValue(Keys.UseLyrics);
+        SaveHint.Text = GetCurrentValue(_linked ? Keys.LyricsSaveHint : Keys.LyricsTemporaryHint);
+        ShowRows(_service.GetSources(_track), false, false);
+    }
+
+    private void ShowRows(IEnumerable<LyricsMatch> candidates, bool search, bool failed)
+    {
+        var currentId = _current?.ResolvedId ?? _current?.Lyrics?.SourceId;
+        bool Is(ExternalMusicId? id, LyricsMatch m) => id is not null &&
+            MusicCacheIdentity.Normalize(id) == MusicCacheIdentity.Normalize(m.Id);
+        _rows = candidates.Select(m => new LyricsSearchRow(m, Is(currentId, m),
+            Is(_track.PreferredLyricsId, m), search)).ToArray();
+        PartialLabel.IsVisible = failed && _rows.Length > 0;
+        SearchMessage.Text = _rows.Length > 0 ? "" : GetCurrentValue(!search ? Keys.LyricsNoMatched :
+            failed ? Keys.LyricsSearchFailed : Keys.LyricsNoResults);
+        var sources = _rows.Select(row => row.SourceName).Distinct().ToArray();
+        SourceFilter.IsVisible = sources.Length > 1;
+        SourceFilter.ItemsSource = sources.Prepend(GetCurrentValue(Keys.AllSearchSources)).ToArray();
+        SourceFilter.SelectedIndex = 0;
+    }
+
+    private async Task SearchAsync()
+    {
+        if (SourceTabs.SelectedIndex != 1) return;
+        ResetRows();
         var query = Query.Text?.Trim();
         if (string.IsNullOrEmpty(query))
         {
@@ -107,17 +148,9 @@ public partial class LyricsSearchDialog : Window
         {
             var result = await Task.Run(() => _service.SearchAsync(_track, query, search.Token), search.Token);
             if (search.IsCancellationRequested) return;
-            var currentId = _current?.Lyrics?.SourceId is { } id ? MusicCacheIdentity.Normalize(id) : null;
-            _rows = result.Matches.Select(m => new LyricsSearchRow(m, currentId is not null &&
-                MusicCacheIdentity.Normalize(m.Id) == currentId)).ToArray();
-            var failed = result.ProviderErrors.Count > 0;
-            PartialLabel.IsVisible = failed && _rows.Length > 0;
-            SearchMessage.Text = _rows.Length > 0 ? "" :
-                GetCurrentValue(failed ? Keys.LyricsSearchFailed : Keys.LyricsNoResults);
-            var sources = _rows.Select(row => row.SourceName).Distinct().ToArray();
-            SourceFilter.IsVisible = sources.Length > 1;
-            SourceFilter.ItemsSource = sources.Prepend(GetCurrentValue(Keys.AllSearchSources)).ToArray();
-            SourceFilter.SelectedIndex = 0;
+            var known = MusicCacheIdentity.KnownIds(_track).Select(MusicCacheIdentity.Normalize).ToHashSet();
+            ShowRows(result.Matches.Where(m => !known.Contains(MusicCacheIdentity.Normalize(m.Id))),
+                true, result.ProviderErrors.Count > 0);
         }
         catch (OperationCanceledException) when (search.IsCancellationRequested) { }
         catch (Exception)
@@ -136,7 +169,9 @@ public partial class LyricsSearchDialog : Window
         var source = SourceFilter.SelectedItem as string;
         var rows = SourceFilter.SelectedIndex == 0 ? _rows :
             _rows.Where(row => row.SourceName == source).ToArray();
-        CountLabel.Text = string.Format(GetCurrentValue(Keys.MatchCandidates), rows.Length);
+        var count = string.Format(GetCurrentValue(Keys.MatchCandidates), rows.Length);
+        CountLabel.Text = SourceTabs.SelectedIndex == 0 && _track.PreferredLyricsId is null
+            ? $"{GetCurrentValue(Keys.LyricsAutomaticSource)}  ·  {count}" : count;
         var selected = Matches.SelectedItem as LyricsSearchRow;
         Matches.ItemsSource = rows;
         Matches.SelectedItem = selected is not null && rows.Contains(selected) ? selected :
@@ -183,7 +218,7 @@ public partial class LyricsSearchDialog : Window
                 .Where(l => !string.IsNullOrWhiteSpace(l.Text)).Select(l => l.EffectiveStartTimeMs is { } ms
                     ? $"{LyricsSearchRow.FormatTime(TimeSpan.FromMilliseconds(ms))}    {l.Text}" : l.Text));
             if (string.IsNullOrWhiteSpace(PreviewText.Text)) PreviewText.Text = lyrics.Text;
-            _selection = result;
+            _selection = result with { ResolvedId = row.Match.Id };
             ApplyButton.IsEnabled = true;
         }
         catch (OperationCanceledException) when (preview.IsCancellationRequested) { }

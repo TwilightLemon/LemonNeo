@@ -16,24 +16,32 @@
                        TextTrimming="CharacterEllipsis" />
             <TextBlock Name="DurationLabel" Grid.Column="2" Classes="muted" VerticalAlignment="Center" />
         </Grid>
-        <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
-            <TextBox Name="Query" Classes="toolbarSearch" KeyDown="OnQueryKeyDown"
-                     AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.MetadataSearchQuery}}"
-                     PlaceholderText="{Translate {x:Static i18n:LanguageManager+Keys.LyricsQueryHint}}" />
-            <Button Grid.Column="1" Classes="ghost icon" Click="OnRestoreQuery"
-                    AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.UseTrackSearchQuery}}"
-                    ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.UseTrackSearchQuery}}">
-                <Path Classes="icon" Data="{StaticResource Icon.Reset}" />
-            </Button>
-            <ComboBox Name="SourceFilter" Grid.Column="2" MinWidth="132" MaxWidth="164" IsVisible="False"
-                      AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.SearchSources}}"
-                      SelectionChanged="OnSourceChanged" />
-            <Button Name="SearchButton" Grid.Column="3" Click="OnSearch">
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Path Classes="icon" Data="{StaticResource Icon.Search}" />
-                    <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.MatchSearch}}" />
-                </StackPanel>
-            </Button>
+        <Grid Grid.Row="1" RowDefinitions="Auto,Auto" RowSpacing="10">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <TabControl Name="SourceTabs" SelectedIndex="0" Padding="0">
+                    <TabItem Header="{Translate {x:Static i18n:LanguageManager+Keys.LyricsMatchedSources}}" />
+                    <TabItem Header="{Translate {x:Static i18n:LanguageManager+Keys.LyricsSearchMore}}" />
+                </TabControl>
+                <ComboBox Name="SourceFilter" Grid.Column="1" MinWidth="132" MaxWidth="164" IsVisible="False"
+                          AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.SearchSources}}"
+                          SelectionChanged="OnSourceChanged" />
+            </Grid>
+            <Grid Grid.Row="1" Name="SearchFields" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" IsVisible="False">
+                <TextBox Name="Query" Classes="toolbarSearch" KeyDown="OnQueryKeyDown"
+                         AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.MetadataSearchQuery}}"
+                         PlaceholderText="{Translate {x:Static i18n:LanguageManager+Keys.LyricsQueryHint}}" />
+                <Button Grid.Column="1" Classes="ghost icon" Click="OnRestoreQuery"
+                        AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.UseTrackSearchQuery}}"
+                        ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.UseTrackSearchQuery}}">
+                    <Path Classes="icon" Data="{StaticResource Icon.Reset}" />
+                </Button>
+                <Button Name="SearchButton" Grid.Column="2" Click="OnSearch">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Path Classes="icon" Data="{StaticResource Icon.Search}" />
+                        <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.MatchSearch}}" />
+                    </StackPanel>
+                </Button>
+            </Grid>
         </Grid>
         <Grid Grid.Row="2" ColumnDefinitions="9*,11*" ColumnSpacing="16">
             <Grid RowDefinitions="Auto,*" RowSpacing="10">
@@ -48,6 +56,9 @@
                     <ListBox.ItemTemplate>
                         <DataTemplate x:DataType="lyrics:LyricsSearchRow">
                             <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="4">
+                                <TextBlock Grid.Column="1" IsVisible="{Binding IsPreferred}" Classes="caption"
+                                           Foreground="{DynamicResource Brush.AccentText}" VerticalAlignment="Center"
+                                           Text="{Translate {x:Static i18n:LanguageManager+Keys.LyricsPreferred}}" />
                                 <Grid ColumnDefinitions="Auto,*">
                                     <TextBlock IsVisible="{Binding IsCurrent}" Classes="caption" Margin="0,0,8,0"
                                                Foreground="{DynamicResource Brush.AccentText}" VerticalAlignment="Center"
@@ -55,13 +66,13 @@
                                     <TextBlock Grid.Column="1" Text="{Binding Title}" FontWeight="Medium"
                                                TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Title}" />
                                 </Grid>
-                                <TextBlock Grid.Column="1" Text="{Binding Score}" Foreground="{DynamicResource Brush.AccentText}"
+                                <TextBlock Grid.Column="1" IsVisible="{Binding IsSearch}" Text="{Binding Score}" Foreground="{DynamicResource Brush.AccentText}"
                                            ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.MatchLevel}}" />
                                 <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Classes="muted" Text="{Binding Description}"
                                            TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Description}" />
                                 <TextBlock Grid.Row="2" Classes="caption" Text="{Binding Source}" TextTrimming="CharacterEllipsis"
                                            ToolTip.Tip="{Binding Source}" />
-                                <TextBlock Grid.Row="2" Grid.Column="1" Classes="caption" Text="{Binding Duration}" />
+                                <TextBlock Grid.Row="2" Grid.Column="1" Classes="caption" IsVisible="{Binding IsSearch}" Text="{Binding Duration}" />
                             </Grid>
                         </DataTemplate>
                     </ListBox.ItemTemplate>

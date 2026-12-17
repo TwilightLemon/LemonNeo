@@ -29,6 +29,7 @@ public sealed partial class TrackEditorViewModel : ObservableObject
         PlaylistId = playlistId;
         ItemId = itemId;
         IsNew = isNew;
+        _identities.CollectionChanged += (_, _) => OnPropertyChanged(nameof(PreferredLyricsSource));
         Apply(track);
     }
 
@@ -39,6 +40,12 @@ public sealed partial class TrackEditorViewModel : ObservableObject
     public bool HasMatchedMetadata { get; private set; }
     public string ItemIdentity => ItemId?.ToString() ?? "—";
     public ReadOnlyObservableCollection<ExternalMusicIdentity> ExternalIdentities { get; }
+
+    public string PreferredLyricsSource => _snapshot.PreferredLyricsId is { } id &&
+        (_identities.Any(g => g.Ids.Any(i => MusicCacheIdentity.Normalize(i) == MusicCacheIdentity.Normalize(id))) ||
+         MusicCacheIdentity.Normalize(MusicCacheIdentity.FromTrackId(_snapshot.Id)) == MusicCacheIdentity.Normalize(id))
+        ? $"{id.Namespace}  ·  {id.Kind}  ·  #{id.Value}"
+        : _text[LanguageManager.Keys.LyricsAutomaticSource];
 
     public void Apply(Track track)
     {

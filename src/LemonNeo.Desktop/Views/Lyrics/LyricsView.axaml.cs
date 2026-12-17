@@ -20,10 +20,12 @@ public partial class LyricsView : UserControl
             TopLevel.GetTopLevel(this) is not Window owner) return;
         var playback = vm.Playback.Snapshot;
         if (PlaybackLyricsService.GetSearchTrack(playback) is not { } track) return;
-        var dialog = new LyricsSearchDialog(vm.LyricsSearch, track, vm.CurrentLyrics);
+        var dialog = new LyricsSearchDialog(vm.LyricsSearch, track, vm.CurrentLyrics, playback.CurrentPlaylistEntry is not null);
         void CheckTrack(object? _, EventArgs args)
         {
-            if (vm.Playback.Snapshot.RequestId != playback.RequestId || vm.IsStopped) dialog.Close();
+            var current = vm.Playback.Snapshot;
+            if (current.RequestId != playback.RequestId || current.CurrentQueueItemId != playback.CurrentQueueItemId ||
+                current.CurrentTrack?.Id != track.Id || vm.IsStopped) dialog.Close();
         }
 
         vm.Playback.MetadataChanged += CheckTrack;

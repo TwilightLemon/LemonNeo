@@ -34,6 +34,10 @@
     </DataTemplate>
     <DataTemplate x:DataType="metadataVm:TrackEditorViewModel" x:Key="ExternalIdentitiesEditorTemplate">
         <StackPanel>
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12" Margin="0,0,0,10">
+                <TextBlock Classes="muted" Text="{Translate {x:Static i18n:LanguageManager+Keys.LyricsPreferredSource}}" />
+                <TextBlock Grid.Column="1" Text="{Binding PreferredLyricsSource}" TextWrapping="Wrap" />
+            </Grid>
             <TextBlock
                 Classes="muted"
                 IsVisible="{Binding !ExternalIdentities.Count}"
