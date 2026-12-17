@@ -73,7 +73,10 @@ public sealed class LyricsViewModel : PageViewModel
         RunOperationAsync(async token =>
         {
             if (await _lyrics.SetSelectionAsync(requestId, selection, token) && Playback.Snapshot.RequestId == requestId)
+            {
                 Timing.ResetCommand.Execute(null);
+                Context.RefreshLibrary();
+            }
         }, showBusy: false);
 
     public double PlaybackSpeed => _snapshot.PlaybackSpeed;

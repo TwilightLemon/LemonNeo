@@ -296,6 +296,8 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
             if (_initialized) return;
             ObjectDisposedException.ThrowIf(_stopping, this);
             _queue.Restore(_settings.Get<PlaybackQueueState>());
+            _library.PlaylistsSaved += OnPlaylistsSaved;
+            RefreshQueueIdentitiesLocked(_library.Current.Playlists);
             var resume = _settings.Get<PlaybackResumeState>();
             if (_queue.CurrentItem is { } item && item.Id == resume.ItemId)
             {
@@ -555,7 +557,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
                 _queue.CurrentItem is not { } current || !ReferenceEquals(current.Track, original)) return;
 
             var retain = _preload is { } plan && IsCurrentLocked(plan);
-            if (CommitDiscoveredIdsLocked(original, expanded))
+            if (CommitDiscoveredIdsLocked(original, expanded, lyricsOnly: true))
                 TrackCleanupLocked(Task.Run(SaveDiscoveredIdsAsync));
             if (retain) _preload!.Queue = _queue.Snapshot();
             PublishLocked(WithQueue(_snapshot));
@@ -564,7 +566,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
     }
 
     // Called under the session gate only after activation or a successful lyrics request.
-    private bool CommitDiscoveredIdsLocked(Track original, Track expanded)
+    private bool CommitDiscoveredIdsLocked(Track original, Track expanded, bool lyricsOnly = false)
     {
         if (ReferenceEquals(original, expanded) || original.Id != expanded.Id ||
             _queue.CurrentItem is not { } current || !ReferenceEquals(current.Track, original)) return false;
@@ -585,7 +587,10 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
 
             var updated = original with { ExternalIdentities = expanded.ExternalIdentities };
             _queue.UpdateTrack(current.Id, updated);
-            return _playlists.EnrichExternalIds(original, updated);
+            if (!lyricsOnly) return _playlists.EnrichExternalIds(original, updated);
+            if (current.PlaylistEntry is not { } target) return false;
+            _playlists.UpdateExternalIdentities(target.PlaylistId, target.ItemId, updated.ExternalIdentities);
+            return true;
         }
         catch (Exception exception)
         {
@@ -979,6 +984,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
         lock (_gate)
         {
             _stopping = true;
+            _library.PlaylistsSaved -= OnPlaylistsSaved;
             CancelPreloadLocked(keepCurrent: false);
             if (_initialized) UpdateSettingsLocked();
             _operation?.Cancel();

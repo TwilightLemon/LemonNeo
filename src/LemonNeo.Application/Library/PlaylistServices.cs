@@ -48,7 +48,7 @@ public sealed class FractionalPlaylistOrderingService : IPlaylistOrderingService
     }
 }
 
-public sealed class PlaylistService(
+public sealed partial class PlaylistService(
     LibraryService library,
     IPlaylistOrderingService ordering)
 {
@@ -82,7 +82,7 @@ public sealed class PlaylistService(
         var playlist = GetRequired(playlistId);
         var item = new PlaylistItem
         {
-            Track = track,
+            Track = InheritPreference(playlist, track),
             SortKey = ordering.GetKeyForEnd(playlist.Items)
         };
         playlist.Items.Add(item);
@@ -125,7 +125,11 @@ public sealed class PlaylistService(
             var target = GetItemRequired(playlistId, id);
             index = existing.IndexOf(target) + (after ? 1 : 0);
         }
-        var added = values.Select(track => new PlaylistItem { Track = track, SortKey = "0" }).ToArray();
+        var preferences = PreferredTracks(playlist);
+        var added = values.Select(track => new PlaylistItem
+        {
+            Track = InheritPreference(track, preferences.GetValueOrDefault(track.Id)), SortKey = "0"
+        }).ToArray();
         if (added.Length == 0) return added;
         playlist.Items.AddRange(added);
         existing.InsertRange(index, added);
@@ -144,12 +148,16 @@ public sealed class PlaylistService(
         var original = source.Items.ToArray();
         var keys = original.Concat(destination.Items).ToDictionary(i => i, i => i.SortKey);
         var moving = ids.Distinct().Select(id => GetItemRequired(sourceId, id)).ToArray();
+        var originals = moving.ToDictionary(i => i, i => i.Track);
         var retained = destination.Items.OrderBy(i => FractionalPlaylistOrderingService.Parse(i.SortKey))
             .ThenBy(i => i.Id).ToArray();
         var selected = moving.ToHashSet();
         using (library.BeginMutation())
         {
             source.Items.RemoveAll(selected.Contains);
+            var preferences = PreferredTracks(destination);
+            foreach (var item in moving)
+                item.Track = InheritPreference(item.Track, preferences.GetValueOrDefault(item.Track.Id));
             destination.Items.AddRange(moving);
             SetOrder(destination, atStart ? moving.Concat(retained) : retained.Concat(moving));
             Touch(source);
@@ -159,6 +167,7 @@ public sealed class PlaylistService(
         {
             using var mutation = library.BeginMutation();
             destination.Items.RemoveAll(selected.Contains);
+            foreach (var item in moving) item.Track = originals[item];
             source.Items.AddRange(moving);
             foreach (var (entry, key) in keys) entry.SortKey = key;
             Touch(source);
@@ -237,7 +246,7 @@ public sealed class PlaylistService(
         ValidateTrack(track);
         var playlist = GetRequired(playlistId);
         var item = GetItemRequired(playlistId, itemId);
-        item.Track = track;
+        ReplaceTrack(playlist, item, track);
         Touch(playlist);
         return item;
     }
@@ -263,6 +272,20 @@ public sealed class PlaylistService(
                 if (updated.Id != original.Id) throw new ArgumentException("Track identity changed.");
                 foreach (var id in updated.ExternalIds) ValidateExternalId(id);
                 pending.Add((item, original, updated, item.HasMetadataOverride));
+            }
+            // A reviewed batch may also remove a selected source on one duplicate.
+            var reset = pending.Where(c => c.Updated.PreferredLyricsId is { } id && !HasId(c.Updated, id))
+                .Select(c => c.Updated.Id).ToHashSet();
+            if (reset.Count > 0)
+            {
+                foreach (var item in entries.Values.Where(i => reset.Contains(i.Track.Id)))
+                    pending.Add((item, item.Track, item.Track, item.HasMetadataOverride));
+                for (var i = 0; i < pending.Count; i++)
+                {
+                    var change = pending[i];
+                    if (reset.Contains(change.Updated.Id))
+                        pending[i] = change with { Updated = change.Updated with { PreferredLyricsId = null } };
+                }
             }
             var mirrored = IsReadOnly(playlistId);
             foreach (var (item, original, updated, _) in pending)
@@ -304,7 +327,7 @@ public sealed class PlaylistService(
         if (track.Id != item.Track.Id)
             throw new ArgumentException("Metadata matching cannot change the source track identity.");
         foreach (var id in track.ExternalIds) ValidateExternalId(id);
-        item.Track = track;
+        ReplaceTrack(GetRequired(playlistId), item, track);
         if (IsReadOnly(playlistId)) item.HasMetadataOverride = true;
         Touch(GetRequired(playlistId));
         return item;
@@ -318,7 +341,7 @@ public sealed class PlaylistService(
         using var mutation = library.BeginMutation();
         foreach (var id in identities.SelectMany(group => group.Ids)) ValidateExternalId(id);
         var item = GetItemRequired(playlistId, itemId);
-        item.Track = item.Track with { ExternalIdentities = identities };
+        ReplaceTrack(GetRequired(playlistId), item, item.Track with { ExternalIdentities = identities });
         Touch(GetRequired(playlistId));
     }
 

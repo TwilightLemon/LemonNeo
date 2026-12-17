@@ -23,31 +23,13 @@ public sealed class LyricsCache(Func<string> getCacheDirectory, ILogger<LyricsCa
     };
 
     public string DirectoryPath => Path.Combine(Path.GetFullPath(getCacheDirectory()), "Lyrics");
-    private string SelectionDirectory => Path.Combine(DirectoryPath, "Selections");
 
-    public Task<LyricsLookupResult?> TryGetAsync(ExternalMusicId identifier,
-        CancellationToken cancellationToken = default) => ReadAsync(DirectoryPath, identifier, cancellationToken);
-
-    // A user's choice can point at a different release. Never replace a shared platform document.
-    internal Task<LyricsLookupResult?> GetSelectionAsync(MusicItemId track, CancellationToken token) =>
-        ReadAsync(SelectionDirectory, MusicCacheIdentity.FromTrackId(track), token);
-
-    internal Task SetSelectionAsync(MusicItemId track, LyricsLookupResult? selection, CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        var id = MusicCacheIdentity.FromTrackId(track);
-        if (selection is not null)
-            return WriteAsync(SelectionDirectory, id, selection.Lyrics!, selection.ProviderId, token, isSelection: true);
-        try { File.Delete(GetPath(SelectionDirectory, id)); }
-        catch (DirectoryNotFoundException) { }
-        return Task.CompletedTask;
-    }
-
-    private async Task<LyricsLookupResult?> ReadAsync(string directory, ExternalMusicId identifier,
-        CancellationToken cancellationToken)
+    public async Task<LyricsLookupResult?> TryGetAsync(ExternalMusicId identifier,
+        CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         identifier = MusicCacheIdentity.Normalize(identifier);
+        var directory = DirectoryPath;
         var path = GetPath(directory, identifier);
         try
         {
@@ -71,16 +53,13 @@ public sealed class LyricsCache(Func<string> getCacheDirectory, ILogger<LyricsCa
         }
     }
 
-    public Task StoreAsync(ExternalMusicId identifier, LyricsModel lyrics, string? providerId = null,
-        CancellationToken cancellationToken = default) =>
-        WriteAsync(DirectoryPath, identifier, lyrics, providerId, cancellationToken, isSelection: false);
-
-    private async Task WriteAsync(string directory, ExternalMusicId identifier, LyricsModel lyrics, string? providerId,
-        CancellationToken cancellationToken, bool isSelection)
+    public async Task StoreAsync(ExternalMusicId identifier, LyricsModel lyrics, string? providerId = null,
+        CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!IsValid(lyrics)) return;
         identifier = MusicCacheIdentity.Normalize(identifier);
+        var directory = DirectoryPath;
         var temporaryPath = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".part");
         try
         {
@@ -95,8 +74,7 @@ public sealed class LyricsCache(Func<string> getCacheDirectory, ILogger<LyricsCa
             cancellationToken.ThrowIfCancellationRequested();
             File.Move(temporaryPath, GetPath(directory, identifier), true);
         }
-        catch (Exception exception) when (!isSelection &&
-            exception is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {
             logger.LogWarning(exception, "Could not cache lyrics for {MusicId}. Fetched lyrics remain available.",
                 identifier);

@@ -13,6 +13,7 @@ public sealed class LibraryService(ILibraryRepository repository)
     private long _indexVersion;
 
     public MusicLibrary Current { get; private set; } = new();
+    internal event Action<IReadOnlyList<Playlist>>? PlaylistsSaved;
     internal object SyncRoot => _changesGate;
 
     internal IDisposable BeginMutation()
@@ -55,9 +56,9 @@ public sealed class LibraryService(ILibraryRepository repository)
     public async Task SaveAsync(CancellationToken cancellationToken = default)
     {
         await _gate.WaitAsync(cancellationToken);
+        LibrarySaveSnapshot snapshot;
         try
         {
-            LibrarySaveSnapshot snapshot;
             Dictionary<Guid, long> changedVersions;
             Dictionary<Guid, long> deletedVersions;
             long indexVersion;
@@ -103,6 +104,8 @@ public sealed class LibraryService(ILibraryRepository repository)
         {
             _gate.Release();
         }
+        // Notify after persistence and outside both locks. Listeners must not affect save rollback.
+        if (snapshot.ChangedPlaylists.Count > 0) PlaylistsSaved?.Invoke(snapshot.ChangedPlaylists);
     }
 
     public void Replace(MusicLibrary library)

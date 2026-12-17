@@ -21,6 +21,8 @@ public sealed class PlaybackLyricsService : IAsyncDisposable
     private readonly object _gate = new();
     private readonly List<Load> _loads = [];
     private Load? _load;
+    private ExternalMusicId? _preferred;
+    private long? _savingRequest;
     private bool _disposed;
     private PlaybackLyricsSnapshot _snapshot = new(0, PlaybackLyricsStatus.Empty);
 
@@ -51,14 +53,34 @@ public sealed class PlaybackLyricsService : IAsyncDisposable
         if (playback.RequestId != requestId || playback.CurrentTrack is not { } track ||
             playback.State is not (PlaybackState.Playing or PlaybackState.Paused)) return false;
 
-        await _lyrics.SetSelectionAsync(track.Id, selection, token);
+        var id = selection?.ResolvedId ?? selection?.Lyrics?.SourceId;
+        if (selection is not null && (id is null || !LyricsCache.IsValid(selection.Lyrics)))
+            throw new ArgumentException("A valid lyric preview and its source are required.", nameof(selection));
+
+        lock (_gate)
+        {
+            if (_disposed || _savingRequest == requestId) return false;
+            _savingRequest = requestId;
+        }
+        try
+        {
+            if (!await _playback.SaveLyricsPreferenceAsync(requestId, id, selection?.SelectedIdentity, token))
+                return false;
+        }
+        finally
+        {
+            lock (_gate)
+                if (_savingRequest == requestId) _savingRequest = null;
+        }
         lock (_gate)
         {
             var current = _playback.Snapshot;
             if (_disposed || current.RequestId != requestId || current.CurrentTrack?.Id != track.Id ||
+                current.CurrentQueueItemId != playback.CurrentQueueItemId || current.CurrentTrack.PreferredLyricsId != id ||
                 current.State is not (PlaybackState.Playing or PlaybackState.Paused)) return false;
             _load?.Cancel();
             _load = null;
+            _preferred = id;
             _snapshot = selection is null
                 ? new(requestId, PlaybackLyricsStatus.Empty)
                 : new(requestId, PlaybackLyricsStatus.Loaded, selection with { IsManual = true });
@@ -77,7 +99,10 @@ public sealed class PlaybackLyricsService : IAsyncDisposable
         lock (_gate)
         {
             if (_disposed) return;
-            if (_snapshot.RequestId != playback.RequestId || playback.State is PlaybackState.Loading or PlaybackState.Failed or PlaybackState.Stopped)
+            var preferenceChanged = _savingRequest != playback.RequestId &&
+                _preferred != playback.CurrentTrack?.PreferredLyricsId;
+            if (preferenceChanged || _snapshot.RequestId != playback.RequestId ||
+                playback.State is PlaybackState.Loading or PlaybackState.Failed or PlaybackState.Stopped)
             {
                 _load?.Cancel();
                 _load = null;
@@ -90,6 +115,7 @@ public sealed class PlaybackLyricsService : IAsyncDisposable
             {
                 for (var i = _loads.Count - 1; i >= 0; i--)
                     if (_loads[i].Task.IsCompleted) { _loads[i].Dispose(); _loads.RemoveAt(i); }
+                _preferred = playback.CurrentTrack.PreferredLyricsId;
                 var load = new Load(playback.RequestId);
                 _load = load;
                 _loads.Add(load);

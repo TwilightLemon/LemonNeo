@@ -11,6 +11,9 @@ public sealed record LyricsLookupResult(
     IReadOnlyDictionary<string, string> ProviderErrors)
 {
     public bool IsManual { get; init; }
+    // Providers need not include SourceId in their documents. Keep the actual lookup key.
+    public ExternalMusicId? ResolvedId { get; init; }
+    internal ExternalMusicIdentity? SelectedIdentity { get; init; }
 
     // Set only when a newly discovered identity actually supplied valid lyrics.
     internal Track? ExpandedTrack { get; init; }
@@ -37,16 +40,23 @@ public sealed class LyricsService(IProviderRegistry registry, MetadataService me
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (cache is not null && await cache.GetSelectionAsync(track.Id, cancellationToken) is { } selection)
-            return selection with { IsManual = true };
-
         var errors = new Dictionary<string, string>(StringComparer.Ordinal);
         var known = MusicCacheIdentity.GetIdentifiers(MusicCacheIdentity.KnownIds(track))
-            .Select(id => new LyricsMatch(track, id, 1)).ToArray();
+            .Select(id => new LyricsMatch(track, id, 1)).ToList();
+        var schemes = Schemes;
+        var hasSupportedId = known.Any(m => schemes.Any(s => s.Accepts(m.Id)));
+        if (track.PreferredLyricsId is { } preference &&
+            known.Find(m => m.Id == MusicCacheIdentity.Normalize(preference)) is { } preferred)
+        {
+            // Manual choices may deliberately refer to a longer recording, just like a preview.
+            if (await ResolveAsync([preferred], errors, cancellationToken) is { } chosen)
+                return Result(chosen, errors) with { IsManual = true };
+            known.Remove(preferred);
+        }
+
         if (await ResolveAsync(known, errors, cancellationToken, track.Duration) is { } exact)
             return Result(exact, errors);
 
-        var schemes = Schemes;
         var expansion = await metadata.ExpandAsync(track, schemes, cancellationToken, AutomaticAttempts);
         foreach (var error in expansion.Errors) errors[$"metadata/{error.Key}"] = error.Value;
         var matches = expansion.Candidates.SelectMany(c => c.Group.Ids
@@ -54,7 +64,7 @@ public sealed class LyricsService(IProviderRegistry registry, MetadataService me
             .Select(id => new LyricsMatch(c.Track, id, c.Confidence))).ToList();
 
         if (matches.Count == 0 && !MetadataService.IsCurated(track) &&
-            !known.Any(m => schemes.Any(s => s.Accepts(m.Id))) &&
+            !hasSupportedId &&
             track.Artists.Any(a => !string.IsNullOrWhiteSpace(a.Name)) && !string.IsNullOrWhiteSpace(track.Title))
         {
             // Retry a simpler catalogue query, preserving the original recording checks.
@@ -149,14 +159,12 @@ public sealed class LyricsService(IProviderRegistry registry, MetadataService me
     public async Task<LyricsLookupResult> PreviewAsync(LyricsMatch match, CancellationToken cancellationToken = default)
     {
         var errors = new Dictionary<string, string>();
-        return Result(await ResolveAsync([match], errors, cancellationToken), errors);
-    }
-
-    public Task SetSelectionAsync(MusicItemId track, LyricsLookupResult? selection, CancellationToken token = default)
-    {
-        if (selection is not null && !LyricsCache.IsValid(selection.Lyrics))
-            throw new ArgumentException("A selection must contain a valid lyric document.", nameof(selection));
-        return cache?.SetSelectionAsync(track, selection, token) ?? Task.CompletedTask;
+        var choice = await ResolveAsync([match], errors, cancellationToken);
+        return Result(choice, errors) with
+        {
+            ResolvedId = choice is null ? null : match.Id,
+            SelectedIdentity = match.Identity ?? new ExternalMusicIdentity([match.Id])
+        };
     }
 
     private async Task<Candidate?> ResolveAsync(IReadOnlyList<LyricsMatch> matches,
@@ -231,7 +239,7 @@ public sealed class LyricsService(IProviderRegistry registry, MetadataService me
         .ThenBy(candidate => candidate.ProviderId, StringComparer.Ordinal).FirstOrDefault();
 
     private static LyricsLookupResult Result(Candidate? candidate, IReadOnlyDictionary<string, string> errors) =>
-        new(candidate?.Lyrics, candidate?.ProviderId, errors);
+        new(candidate?.Lyrics, candidate?.ProviderId, errors) { ResolvedId = candidate?.Id };
 
     private static (int Synchronization, int AuxiliaryKinds) Quality(LyricsModel lyrics)
     {

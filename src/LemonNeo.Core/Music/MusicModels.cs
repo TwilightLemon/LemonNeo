@@ -80,6 +80,10 @@ public sealed record Track
     public AlbumRef? Album { get; init; }
     public TimeSpan? Duration { get; init; }
     public Uri? ArtworkUri { get; init; }
+    /// <summary>Local lyric choice for this playlist's recording. Null selects automatically.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ExternalMusicId? PreferredLyricsId { get; init; }
+
     private readonly IReadOnlyList<ExternalMusicIdentity> _identities = [];
     public IReadOnlyList<ExternalMusicIdentity> ExternalIdentities
     {

@@ -93,17 +93,20 @@ public sealed class LyricsSearchTests
             var preview = await service.PreviewAsync(match);
             Assert.Equal("short", preview.Lyrics?.Text);
             Assert.Equal("original", (await service.GetLyricsAsync(Song)).Lyrics?.Text);
-            await service.SetSelectionAsync(Song.Id, preview);
+            var chosen = Song with
+            {
+                ExternalIdentities = [.. Song.ExternalIdentities, match.Identity!],
+                PreferredLyricsId = match.Id
+            };
 
             var restarted = Service(new Provider { FailKnown = true }, cache);
-            var selected = await restarted.GetLyricsAsync(Song);
+            var selected = await restarted.GetLyricsAsync(chosen);
             Assert.True(selected.IsManual);
             Assert.Equal("short", selected.Lyrics?.Text);
             Assert.Equal("short", selected.Lyrics?.SourceId?.Value);
             var other = Song with { Id = new("local", "another") };
             Assert.Equal("original", (await restarted.GetLyricsAsync(other)).Lyrics?.Text);
 
-            await restarted.SetSelectionAsync(Song.Id, null);
             var automatic = await restarted.GetLyricsAsync(Song);
             Assert.False(automatic.IsManual);
             Assert.Equal("original", automatic.Lyrics?.Text);
