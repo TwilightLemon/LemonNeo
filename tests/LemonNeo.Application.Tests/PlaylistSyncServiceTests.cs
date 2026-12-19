@@ -99,6 +99,22 @@ public sealed class PlaylistSyncServiceTests
     }
 
     [Fact]
+    public async Task RemoveTrackRestoresAllOccurrencesInPlaceOnStorageFailure()
+    {
+        using var fixture = new Fixture();
+        var playlist = fixture.Playlists.Create("Favorites");
+        var track = Song("a");
+        var entries = fixture.Playlists.AddRange(playlist.Id, [track, Song("b"), track]);
+        var before = playlist.UpdatedAt;
+        fixture.Repository.FailSave = true;
+
+        await Assert.ThrowsAsync<IOException>(() => fixture.Playlists.RemoveTrackAsync(playlist.Id, track.Id));
+
+        Assert.Equal(entries, playlist.Items);
+        Assert.Equal(before, playlist.UpdatedAt);
+    }
+
+    [Fact]
     public async Task UpdatesMembershipOrderAndMetadataWhilePreservingOccurrencesAndEnrichedIds()
     {
         using var fixture = new Fixture();

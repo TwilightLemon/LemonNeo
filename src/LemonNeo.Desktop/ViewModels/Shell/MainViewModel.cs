@@ -359,6 +359,7 @@ public sealed partial class MainViewModel : PageViewModel
     protected override void RefreshLocalizedProperties()
     {
         base.RefreshLocalizedProperties();
+        OnPropertyChanged(nameof(QuickFavoriteLabel));
         if (Context.IsInitialized) OnLibraryChanged(this, EventArgs.Empty);
     }
 

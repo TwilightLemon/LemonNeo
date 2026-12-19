@@ -596,8 +596,8 @@
                         </Button>
                         <Button Classes="ghost icon compact favorite" Classes.active="{Binding IsFavorite}" Click="OnQuickFavorite"
                                 IsEnabled="{Binding Playback.HasCurrentTrack}"
-                                AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.QuickFavorite}}"
-                                ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.QuickFavorite}}">
+                                AutomationProperties.Name="{Binding QuickFavoriteLabel}"
+                                ToolTip.Tip="{Binding QuickFavoriteLabel}">
                             <Path Classes="icon" Data="{StaticResource Icon.Heart}" />
                         </Button>
                         <Button

@@ -64,6 +64,8 @@
   "PlaylistSearch": "搜索歌单",
   "CreateAndAdd": "新建并加入",
   "QuickFavorite": "快捷收藏",
+  "RemoveFavorite": "取消收藏",
+  "FavoriteRemoved": "已从「{0}」移除歌曲",
   "ChooseFavorite": "设为快捷收藏目标",
   "FavoriteName": "我喜欢的音乐",
   "RecentlyUsed": "最近使用",

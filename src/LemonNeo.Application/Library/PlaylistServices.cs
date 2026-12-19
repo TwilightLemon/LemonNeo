@@ -107,6 +107,37 @@ public sealed partial class PlaylistService(
         return removed;
     }
 
+    /// <summary>Removes every occurrence of the same source track, including previously saved duplicates.</summary>
+    public async Task RemoveTrackAsync(Guid playlistId, MusicItemId trackId, CancellationToken cancellationToken = default)
+    {
+        Playlist playlist;
+        (PlaylistItem Item, int Index)[] removed;
+        DateTimeOffset before, after;
+        using (library.BeginMutation())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            EnsureEditable(playlistId);
+            playlist = GetRequired(playlistId);
+            removed = playlist.Items.Select((item, index) => (item, index))
+                .Where(entry => entry.item.Track.Id == trackId).ToArray();
+            if (removed.Length == 0) return;
+            before = playlist.UpdatedAt;
+            playlist.Items.RemoveAll(item => item.Track.Id == trackId);
+            Touch(playlist);
+            after = playlist.UpdatedAt;
+        }
+        try { await library.SaveAsync(cancellationToken); }
+        catch
+        {
+            using var mutation = library.BeginMutation();
+            foreach (var (item, index) in removed)
+                playlist.Items.Insert(Math.Min(index, playlist.Items.Count), item);
+            if (playlist.UpdatedAt == after) playlist.UpdatedAt = before;
+            library.Touch(playlist.Id);
+            throw;
+        }
+    }
+
     public IReadOnlyList<PlaylistItem> AddRange(Guid playlistId, IEnumerable<Track> tracks, bool insertAtStart = false) =>
         InsertRange(playlistId, tracks, null, after: !insertAtStart);
 
