@@ -24,7 +24,35 @@
                            TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Before}" />
                 <Path Grid.Column="2" Classes="icon small accent" Data="{StaticResource Icon.ArrowRight}" IsVisible="{Binding Changed}" />
                 <TextBox Grid.Column="3" Classes="toolbarSearch" Classes.changed="{Binding Changed}"
-                         Text="{Binding Value, Mode=TwoWay}" AutomationProperties.Name="{Binding Label}" />
+                         IsReadOnly="{Binding IsReadOnly}" Text="{Binding Value, Mode=TwoWay}" AutomationProperties.Name="{Binding Label}" />
+            </Grid>
+        </DataTemplate>
+        <DataTemplate x:Key="MatchSelectorRow" x:DataType="vm:MatchSelector">
+            <Grid ColumnDefinitions="108,*" ColumnSpacing="8" Margin="0,3">
+                <StackPanel VerticalAlignment="Center" Spacing="3">
+                    <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Status}" IsVisible="{Binding HasChoices}" Classes="caption" />
+                </StackPanel>
+                <TextBlock Grid.Column="1" Margin="12,0" VerticalAlignment="Center" Classes="muted"
+                           Text="{Binding Status}" IsVisible="{Binding !HasChoices}" />
+                <ComboBox Grid.Column="1"
+                          IsVisible="{Binding HasChoices}" MaxDropDownHeight="320"
+                          ItemsSource="{Binding Choices}" SelectedItem="{Binding Selection, Mode=TwoWay}"
+                          AutomationProperties.Name="{Binding Label}">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:MatchChoice">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" ToolTip.Tip="{Binding Hint}">
+                                <shared:Artwork Width="34" Height="34" CornerRadius="6" IsVisible="{Binding HasTrack}"
+                                                Loader="{Binding Loader}" SourceUri="{Binding Cover}" />
+                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center" MaxWidth="420">
+                                    <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding Details}" Classes="caption" IsVisible="{Binding HasTrack}" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <TextBlock Grid.Column="2" Text="{Binding Score}" Classes="changed" VerticalAlignment="Center" />
+                            </Grid>
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
             </Grid>
         </DataTemplate>
     </Window.Resources>
@@ -80,7 +108,7 @@
                                 <DataTemplate x:DataType="vm:MatchTrackDraft">
                                     <StackPanel Spacing="8">
                                         <Grid ColumnDefinitions="*,Auto">
-                                            <TextBlock Text="{Binding SourceLabel}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                            <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.MetadataLabel}}" FontWeight="SemiBold" VerticalAlignment="Center" />
                                             <Button Grid.Column="1" Classes="ghost compact" Command="{Binding ResetCommand}">
                                                 <StackPanel Orientation="Horizontal" Spacing="6">
                                                     <Path Classes="icon small" Data="{StaticResource Icon.Reset}" />
@@ -88,38 +116,8 @@
                                                 </StackPanel>
                                             </Button>
                                         </Grid>
-                                        <ItemsControl ItemsSource="{Binding Platforms}">
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate x:DataType="vm:MatchPlatform">
-                                                    <Grid ColumnDefinitions="108,*" ColumnSpacing="8" Margin="0,3">
-                                                        <StackPanel VerticalAlignment="Center" Spacing="3">
-                                                            <TextBlock Text="{Binding Namespace}" TextTrimming="CharacterEllipsis" />
-                                                            <TextBlock Text="{Binding Status}" IsVisible="{Binding HasChoices}" Classes="caption" />
-                                                        </StackPanel>
-                                                        <TextBlock Grid.Column="1" Margin="12,0" VerticalAlignment="Center" Classes="muted"
-                                                                   Text="{Binding Status}" IsVisible="{Binding !HasChoices}" />
-                                                        <ComboBox Grid.Column="1"
-                                                                  IsVisible="{Binding HasChoices}" MaxDropDownHeight="320"
-                                                                  ItemsSource="{Binding Choices}" SelectedItem="{Binding Selection, Mode=TwoWay}"
-                                                                  AutomationProperties.Name="{Binding Namespace}">
-                                                            <ComboBox.ItemTemplate>
-                                                                <DataTemplate x:DataType="vm:MatchChoice">
-                                                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" ToolTip.Tip="{Binding Hint}">
-                                                                        <shared:Artwork Width="34" Height="34" CornerRadius="6" IsVisible="{Binding HasTrack}"
-                                                                                        Loader="{Binding Loader}" SourceUri="{Binding Cover}" />
-                                                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center" MaxWidth="420">
-                                                                            <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
-                                                                            <TextBlock Text="{Binding Details}" Classes="caption" IsVisible="{Binding HasTrack}" TextTrimming="CharacterEllipsis" />
-                                                                        </StackPanel>
-                                                                        <TextBlock Grid.Column="2" Text="{Binding Score}" Classes="changed" VerticalAlignment="Center" />
-                                                                    </Grid>
-                                                                </DataTemplate>
-                                                            </ComboBox.ItemTemplate>
-                                                        </ComboBox>
-                                                    </Grid>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
+                                        <ContentControl Content="{Binding Metadata}" ContentTemplate="{StaticResource MatchSelectorRow}"
+                                                        HorizontalContentAlignment="Stretch" />
                                         <TextBlock IsVisible="{Binding HasErrors}" Text="{Binding Errors}" Foreground="{DynamicResource Brush.Danger}" TextWrapping="Wrap" />
                                         <Grid ColumnDefinitions="108,*,16,1.35*" ColumnSpacing="8" Margin="0,8,0,0">
                                             <TextBlock Grid.Column="1" Classes="caption" Text="{Translate {x:Static i18n:LanguageManager+Keys.BeforeMatch}}" />
@@ -127,9 +125,10 @@
                                         </Grid>
                                         <ItemsControl ItemsSource="{Binding Fields}" ItemTemplate="{StaticResource FieldRow}" />
                                         <TextBlock Classes="caption changed" Text="{Binding AlbumIdChange}" IsVisible="{Binding HasAlbumIdChange}" TextWrapping="Wrap" />
-                                        <StackPanel IsVisible="{Binding HasIds}" Spacing="6">
+                                        <StackPanel Spacing="6" Margin="0,6,0,0">
                                             <TextBlock FontWeight="SemiBold" Text="{Translate {x:Static i18n:LanguageManager+Keys.ExternalIds}}" />
                                             <TextBlock Classes="caption" IsVisible="{Binding HasExistingIds}" Text="{Binding ExistingIds}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding ExistingIds}" />
+                                            <ItemsControl ItemsSource="{Binding Platforms}" ItemTemplate="{StaticResource MatchSelectorRow}" />
                                             <ItemsControl ItemsSource="{Binding AddedIds}" ItemTemplate="{StaticResource FieldRow}" />
                                         </StackPanel>
                                     </StackPanel>

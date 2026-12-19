@@ -8,13 +8,10 @@ namespace LemonNeo.Application.Providers;
 internal sealed record IdentityExpansion(IReadOnlyList<ExternalMusicIdentity> Groups,
     IReadOnlyDictionary<string, string> Errors)
 {
-    public IEnumerable<ExternalMusicId> Ids => Groups.SelectMany(group => group.Ids);
-
     public Track ForSource(Track original, ExternalMusicId source, ExternalMusicIdentity? selected = null)
     {
         var matches = Groups.Where(group => group.Ids.Any(id =>
             MusicCacheIdentity.Normalize(id) == MusicCacheIdentity.Normalize(source))).ToArray();
-        // A lyric result can identify a shared hash without knowing which recording supplied it.
         if (selected is null && matches.Length != 1) return original;
         var match = matches.FirstOrDefault(g => selected is null || g.IsSubsetOf(selected));
         return match is null ? original : Apply(original, match);
@@ -28,8 +25,14 @@ internal sealed record IdentityExpansion(IReadOnlyList<ExternalMusicIdentity> Gr
 
 public sealed partial class MetadataService
 {
-    internal async Task<IdentityExpansion> ExpandAsync(Track track, IEnumerable<MusicIdScheme> requested,
-        CancellationToken token)
+    internal Task<IdentityExpansion> ExpandAsync(Track track, IEnumerable<MusicIdScheme> requested,
+        CancellationToken token) => ExpandCoreAsync(track, requested, token, exactOnly: false);
+
+    internal Task<IdentityExpansion> CompleteKnownIdsAsync(Track track, IEnumerable<MusicIdScheme> requested,
+        CancellationToken token) => ExpandCoreAsync(track, requested, token, exactOnly: true);
+
+    private async Task<IdentityExpansion> ExpandCoreAsync(Track track, IEnumerable<MusicIdScheme> requested,
+        CancellationToken token, bool exactOnly)
     {
         var errors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var added = new List<ExternalMusicIdentity>();
@@ -39,7 +42,7 @@ public sealed partial class MetadataService
         var search = new List<string>();
         // Keep curated lists closed to new platforms. A precise lookup can still fill the
         // missing half of an existing recording (e.g. QQ song-mid -> song-id).
-        var curated = known.Select(i => i.Namespace).Distinct(StringComparer.OrdinalIgnoreCase).Skip(1).Any();
+        var curated = exactOnly || IsCurated(track);
         foreach (var ns in targets)
         {
             token.ThrowIfCancellationRequested();
@@ -61,9 +64,9 @@ public sealed partial class MetadataService
             else if (!curated) search.Add(ns);
         }
 
-        if (added.Count == 0 && search.Count > 0 && track.Artists.Any(a => !string.IsNullOrWhiteSpace(a.Name)))
+        if (added.Count == 0 && search.Count > 0)
         {
-            var lookup = await LookupAsync(track, search, limitPerSource: 1, minimumConfidence: 0.90,
+            var lookup = await LookupAsync(track, search, limitPerSource: 1, minimumConfidence: AutomaticThreshold,
                 cancellationToken: token);
             foreach (var error in lookup.SourceErrors) errors[error.Key] = error.Value;
             foreach (var match in lookup.Matches) Include(match.SourceNamespace, match.Track);
@@ -84,4 +87,9 @@ public sealed partial class MetadataService
             }
         }
     }
+
+    internal const double AutomaticThreshold = 0.80;
+
+    internal static bool IsCurated(Track track) =>
+        track.ExternalIds.Select(i => i.Namespace).Distinct(StringComparer.OrdinalIgnoreCase).Skip(1).Any();
 }

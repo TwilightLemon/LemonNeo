@@ -204,7 +204,8 @@ public sealed class KugouLibraryTests
             Id = new MusicItemId("local", "recording"), Title = "Song",
             Artists = [new ArtistRef { Name = "Singer" }], Duration = TimeSpan.FromMinutes(2)
         };
-        var (matched, _) = await metadata.MatchAndReplaceAsync(local, ["kugou"]);
+        var lookup = await metadata.LookupMissingAsync(local, ["kugou"]);
+        var matched = MetadataService.AddSelectedIdentities(local, [lookup.Matches[0]]);
         Assert.Equal(local.Id, matched.Id);
         Assert.Equal(["song-id", "audio-hash"], matched.ExternalIds.Select(id => id.Kind));
         Assert.Empty((await metadata.LookupMissingAsync(matched, ["kugou"])).Matches);

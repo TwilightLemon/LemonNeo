@@ -1,0 +1,45 @@
+<UserControl
+    Name="TimingControls"
+    x:Class="LemonNeo.Desktop.Views.Lyrics.LyricsTimingControls"
+    x:DataType="lyricsVm:LyricsTimingViewModel"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:i18n="using:LemonNeo.Desktop.Services"
+    xmlns:lyricsVm="using:LemonNeo.Desktop.ViewModels.Lyrics"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid ColumnDefinitions="Auto,Auto,Auto" ColumnSpacing="2" HorizontalAlignment="Center">
+        <Button
+            AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.DelayLyrics}}"
+            Classes="ghost icon compact lyricTiming"
+            Command="{Binding DelayCommand}"
+            Name="DelayLyricsButton"
+            ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.DelayLyrics}}">
+            <Path Classes="icon" Data="{StaticResource Icon.LyricsLeft}" Stroke="{Binding #TimingControls.Foreground}" />
+        </Button>
+        <Button
+            AutomationProperties.HelpText="{Binding OffsetLabel}"
+            AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.ResetLyricsTiming}}"
+            Classes="ghost compact lyricTiming"
+            Command="{Binding ResetCommand}"
+            Grid.Column="1"
+            HorizontalAlignment="Stretch"
+            MinWidth="56"
+            Name="ResetLyricsTimingButton"
+            Padding="0"
+            ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.ResetLyricsTiming}}">
+            <TextBlock
+                FontSize="{DynamicResource Font.Caption}"
+                FontWeight="Medium"
+                Foreground="{Binding #TimingControls.Foreground}"
+                Text="{Binding OffsetLabel}" />
+        </Button>
+        <Button
+            AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.AdvanceLyrics}}"
+            Classes="ghost icon compact lyricTiming"
+            Command="{Binding AdvanceCommand}"
+            Grid.Column="2"
+            Name="AdvanceLyricsButton"
+            ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.AdvanceLyrics}}">
+            <Path Classes="icon" Data="{StaticResource Icon.LyricsRight}" Stroke="{Binding #TimingControls.Foreground}" />
+        </Button>
+    </Grid>
+</UserControl>

@@ -1,6 +1,6 @@
 # LemonNeo 内置音频引擎
 
-Desktop 和 Console 共享 `LemonNeo.Audio`。BASS 随宿主构建、初始化和释放，空插件目录也可导入和播放本地音乐。音源插件通过 `IPlaybackProvider` 返回文件或直连 HTTP 资源，系统媒体插件通过 `IPlaybackInteraction` 控制会话。插件不注册播放器，也不管理设备或原生句柄。
+Desktop 使用 `LemonNeo.Audio`。BASS 随宿主构建、初始化和释放，空插件目录也可导入和播放本地音乐。音源插件通过 `IPlaybackProvider` 返回文件或直连 HTTP 资源，系统媒体插件通过 `IPlaybackInteraction` 控制会话。插件不注册播放器，也不管理设备或原生句柄。
 
 ## 依赖与职责
 
@@ -11,7 +11,7 @@ Desktop 和 Console 共享 `LemonNeo.Audio`。BASS 随宿主构建、初始化�
 | Audio | 引用 Core、日志抽象和 Bass.Net。管理原生库、流、解码、效果、FFT 和设备 |
 | Application | 直接使用 Audio。管理队列、音源发现、缓存、配置优先级、请求仲裁和快照 |
 | Hosting | 将引擎注册为单例，提供日志、动态代理，负责宿主关闭与异步释放 |
-| Desktop、Console | 通过播放会话操作音频，显示引擎、可扫描格式和设备信息 |
+| Desktop | 通过播放会话操作音频，显示引擎、可扫描格式和设备信息 |
 
 `AudioEngine` 与嵌套的 `PlaybackStream` 是随宿主同步编译的具体类型。只有下载字节回调 `IPlaybackDownloadSink` 需要由上层实现，以便缓存路径、索引和发布策略留在 Application。引擎不引用插件、配置存储或 UI。
 
@@ -40,5 +40,5 @@ Desktop 和 Console 共享 `LemonNeo.Audio`。BASS 随宿主构建、初始化�
 `Directory.Build.targets` 按宿主 RID 复制原生库，未指定 RID 时包含所有随附平台。音频项目提供 `Bass.Net.dll` 和 `THIRD-PARTY.BASS.md`。`BassRuntime` 为托管绑定和直接 P/Invoke 安装解析器，从 `runtimes/<rid>/native/` 加载原生库。
 
 - 运行 `dotnet test LemonNeo.slnx -c Release`。随附 BASSmix 的平台用无声设备验证逐采样衔接、延迟补偿、撤销、变采样率、拖动定位、淡化、独立流、FLAC 及本地 HTTP 下载转发。
-- 使用 `dotnet publish src/LemonNeo.Console -c Release -r win-x64 --self-contained false -p:SkipHostPlugins=true` 发布到全新目录。运行 `players` 检查引擎状态，使用 `import-folder` 和 `play-playlist` 验证本地播放。
+- 使用 `dotnet publish src/LemonNeo.Desktop -c Release -r win-x64 --self-contained false -p:SkipHostPlugins=true` 发布到全新目录。启动桌面端，导入本地文件夹并播放曲目。
 - 插件 API 已移除播放器注册和选择。旧解码器插件、旧插件包下的输出配置和旧设备校正键均不迁移。

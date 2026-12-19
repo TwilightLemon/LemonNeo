@@ -252,6 +252,7 @@ public sealed class PlaylistSyncService(
                             Track = previous is null ? track : Merge(track, previous, idsAtStart[previous.Id])
                         };
                     }).ToArray();
+                    PlaylistService.RestoreSyncedPreferences(playlist, next);
                     playlist.Name = remote.Name;
                     playlist.Description = remote.Description;
                     playlist.ArtworkUri = remote.ArtworkUri ?? playlist.ArtworkUri;

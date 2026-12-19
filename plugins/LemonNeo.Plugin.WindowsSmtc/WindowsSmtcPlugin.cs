@@ -22,8 +22,7 @@ public sealed class WindowsSmtcPlugin : InteractivePluginBase
     protected override ValueTask InitializeCoreAsync(IPluginContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        // A MediaPlayer owns a desktop SMTC session without relying on a console
-        // HWND (which belongs to the terminal). Audio remains owned by the host.
+        // A MediaPlayer owns a desktop SMTC session. Audio remains owned by the host.
         _owner = new MediaPlayer();
         _owner.CommandManager.IsEnabled = false;
         _controls = _owner.SystemMediaTransportControls;

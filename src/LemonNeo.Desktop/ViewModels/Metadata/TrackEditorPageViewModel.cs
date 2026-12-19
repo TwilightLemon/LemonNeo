@@ -150,11 +150,7 @@ public sealed partial class TrackEditorPageViewModel : PageViewModel
 
     private void UseTrackSearchQuery()
     {
-        MetadataSearchQuery = Editor is { } editor
-            ? string.Join(" ",
-                new[] { editor.Title.Trim() }.Concat(editor.Artists.Split(';',
-                    StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)))
-            : "";
+        MetadataSearchQuery = Editor is { } editor ? MetadataService.GetTrackSearchKeyword(editor.SearchTrack()) : "";
     }
 
     partial void OnMetadataSearchQueryChanged(string value)

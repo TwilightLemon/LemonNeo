@@ -26,7 +26,7 @@ public sealed class MacNowPlayingPlugin : InteractivePluginBase
         if (!File.Exists(executable))
             throw new FileNotFoundException("Build this plugin on macOS with Xcode Command Line Tools installed.",
                 executable);
-        // The helper owns AppKit's main run loop, leaving the console's main
+        // The helper owns AppKit's main run loop, leaving the host's main
         // thread and the player's audio output available to the host.
         var helper = new Process
         {

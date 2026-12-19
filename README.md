@@ -25,14 +25,14 @@ Lemon Neo gathers your music into one library. Bring local files, sign in to the
 
 Lemon Neo includes the BASS audio engine for local playback. Plugins supply music sources, lyrics, metadata, account sign-in and operating-system integration.
 
-A desktop app and a terminal client share the same core, library, and settings. Lemon Neo is a free software under the GPL-3.0 and currently in preview — expect rough edges and changing behavior.
+Lemon Neo is free software under the GPL-3.0 and currently in preview — expect rough edges and changing behavior.
 
 ## Requirements
 
 - [.NET SDK 10.0](https://dotnet.microsoft.com/download) or later. 
 - Windows 10 or later, macOS 13 or later.
 
-P.S. Linux is not currently supported due to the lack of audio output and window behavior support in Avalonia UI on that platform. It may be possible to run the console client on Linux, but it is untested.
+P.S. Linux is not currently supported due to the lack of audio output and window behavior support in Avalonia UI on that platform.
 
 ## Build and run
 
@@ -44,12 +44,9 @@ dotnet build LemonNeo.slnx
 
 # Desktop app
 dotnet run --project src/LemonNeo.Desktop
-
-# Terminal client
-dotnet run --project src/LemonNeo.Console
 ```
 
-Plugins are deployed into the host's `plugins/` directory automatically; pass `-p:SkipHostPlugins=true` to build a host without them. The console host accepts `--plugins <dir>`, `--library <dir>`, and `--startup <file>`.
+Plugins are deployed into the host's `plugins/` directory automatically; pass `-p:SkipHostPlugins=true` to build a host without them.
 
 ## Updates
 
@@ -91,14 +88,18 @@ The playback details panel shows the source, decoder, quality, and cache state a
 
 Metadata is not tied to whichever service a track came from:
 
-- Matches are scored with a **confidence value and match level**, filtered by a **minimum confidence**, and aimed at the **source namespaces** you choose.
-- Accepting a match **adds external IDs** instead of overwriting your metadata, so a track gains identities — and playback options — over time.
-- Whole playlists can be matched at once, and the track editor lets you hand-edit any field, including external IDs.
+- Match a playlist or selected tracks. Linked platforms are skipped. The highest-scoring candidate across the selected platforms supplies the metadata preview.
+- Review IDs separately for each platform. Only the best match above 80% is preselected. You can choose another result or skip that platform before saving.
+- Tracks with both title and artist only gain missing fields. Otherwise the best candidate can replace existing fields with nonempty values. Local files keep their original duration.
 
 ### Highly customizable
 
 - **Appearance** — light, dark, or system; accent palettes or colors derived from the track's artwork; the mesh background and visualizer tuned with presets or turned off; a reduced-motion option.
-- **Lyrics** — font size, bold, alignment, translation and romanization toggles, one or two lines, and a floating desktop lyrics window you can place anywhere.
+- **Local music** — Imports use embedded title, performer and album tags. Missing titles use the full filename stem and missing performers stay blank. Online matching recognizes both artist–title and title–artist labels.
+- **Lyrics matching** — Lemon Neo tries song IDs and audio hashes first. If no lyrics are available, it looks for high-confidence matches using the title, artists, duration, album and edition.
+- **Choose lyrics** — In **Now Playing**, click the magnifying glass to preview **Matched sources**. **Use source** sets a preference for all copies of the same song in this playlist. **Search more** searches the music catalogues. **Match automatically** retries matching. Neither action changes playback sources.
+- **Remembering lyrics** — Automatic matches and your picks share one preference per song in each playlist. A temporary queue item keeps its own source. Clearing the lyrics cache preserves these choices.
+- **Lyrics display** — font size, bold, alignment, translation and romanization toggles, one or two lines, and a floating desktop lyrics window you can place anywhere.
 - **Playback** — preferred audio quality, playback modes, and source choice when several plugins can play the same track.
 - **Library** — drag-and-drop playlists, folder import with embedded covers and tags, remote playlist import and export, and moving your library or cache without restarting. Optional [one-way source sync](docs/playlist-sync.md) supports manual sync and automatic-sync pauses for one or all playlists. Metadata matching and external ID edits remain available in synced playlists. Create an editable copy or convert to a local playlist to change membership.
 

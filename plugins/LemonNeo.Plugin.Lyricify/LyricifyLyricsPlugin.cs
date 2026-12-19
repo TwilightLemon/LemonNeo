@@ -7,6 +7,8 @@ using Lyricify.Lyrics.Models;
 using Lyricify.Lyrics.Providers.Web.Spotify;
 using LemonLyrics = LemonNeo.Core.Lyrics.Lyrics;
 using LemonLyricsLine = LemonNeo.Core.Lyrics.LyricsLine;
+using KugouApi = Lyricify.Lyrics.Providers.Web.Kugou.Api;
+using KugouCandidate = Lyricify.Lyrics.Providers.Web.Kugou.SearchLyricsResponse.Candidate;
 
 namespace LemonNeo.Plugin.Lyricify;
 
@@ -96,11 +98,28 @@ public sealed class LyricifyLyricsPlugin : ILemonPlugin, IMusicProvider, ILyrics
 
     private static async Task<LemonLyrics?> FetchKugouAsync(ExternalMusicId id, CancellationToken token)
     {
-        // Resolve download credentials using this recording's hash; no title/duration search.
-        var response = await new global::Lyricify.Lyrics.Providers.Web.Kugou.Api()
-            .GetSearchLyrics(hash: id.Value).WaitAsync(RequestTimeout, token);
-        var candidate = response?.Candidates?.FirstOrDefault();
-        if (candidate is null) return null;
+        var response = await new KugouApi().GetSearchLyrics(hash: id.Value).WaitAsync(RequestTimeout, token);
+        // Preserve the server's recommendation. Catalogue durations may be rounded to seconds.
+        var candidates = (response?.Candidates ?? []).Where(c => !string.IsNullOrWhiteSpace(c.Id) &&
+            !string.IsNullOrWhiteSpace(c.AccessKey)).DistinctBy(c => c.Id).Take(3);
+        Exception? failure = null;
+        foreach (var candidate in candidates)
+        {
+            try
+            {
+                if (await DownloadKugouAsync(candidate, id, token) is { } lyrics &&
+                    !string.IsNullOrWhiteSpace(lyrics.Text)) return lyrics;
+            }
+            catch (Exception e) when (!token.IsCancellationRequested) { failure = e; }
+        }
+        if (failure is not null) throw failure;
+        return null;
+    }
+
+    private static async Task<LemonLyrics?> DownloadKugouAsync(KugouCandidate candidate, ExternalMusicId id,
+        CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
         var raw = await Helper.GetLyricsAsync(candidate.Id, candidate.AccessKey).WaitAsync(RequestTimeout, token);
         return string.IsNullOrWhiteSpace(raw) ? null : Parse(raw, LyricsRawTypes.Krc, id);
     }
