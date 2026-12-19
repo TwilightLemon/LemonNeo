@@ -14,7 +14,6 @@
         <Project Path="src/LemonNeo.Abstractions/LemonNeo.Abstractions.csproj" />
         <Project Path="src/LemonNeo.Infrastructure/LemonNeo.Infrastructure.csproj" />
         <Project Path="src/LemonNeo.Application/LemonNeo.Application.csproj" />
-        <Project Path="src/LemonNeo.Console/LemonNeo.Console.csproj" />
         <Project Path="src/LemonNeo.Core/LemonNeo.Core.csproj" />
         <Project Path="src/LemonNeo.Desktop/LemonNeo.Desktop.csproj" />
         <Project Path="src/LemonNeo.Hosting/LemonNeo.Hosting.csproj" />

@@ -7,7 +7,6 @@
 | --- | --- |
 | Application | `LemonNeo.Application` |
 | Desktop | `LemonNeo.Desktop` |
-| Console | `LemonNeo.Console` |
 | 插件 | `LemonNeo.Plugin.<Name>`，例如 `LemonNeo.Plugin.Netease`、`LemonNeo.Plugin.QqMusic` |
 | 基础设施 | `LemonNeo.Infrastructure`；内部实现不作为插件包发布 |
 

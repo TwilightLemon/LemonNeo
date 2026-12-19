@@ -23,7 +23,7 @@ using Xunit;
 namespace LemonNeo.Desktop.Tests;
 
 [Collection("Avalonia")]
-public sealed class PageStyleTests
+public sealed class PageStyleTests(AvaloniaFixture fixture)
 {
     [Fact]
     public Task SettingsDropdownDoesNotInheritThePageInset() => WithPage(() => new SettingsView(), settings =>
@@ -140,6 +140,7 @@ public sealed class PageStyleTests
             var track = new Core.Music.Track
             {
                 Id = new("local", "song"), Title = "Song",
+                PreferredLyricsId = new("qqmusic", "256080893", "song-id"),
                 ExternalIdentities =
                 [
                     new([new("qqmusic", "256080893", "song-id"), new("qqmusic", "004JF8VZ3W3BHc", "song-mid")]),
@@ -148,6 +149,7 @@ public sealed class PageStyleTests
                 ]
             };
             var editor = new TrackEditorViewModel(track, text);
+            Assert.Contains("256080893", editor.PreferredLyricsSource);
             var section = page.FindControl<ContentControl>("ExternalIdentitiesEditor")!;
             section.Content = editor;
             page.UpdateLayout();
@@ -167,6 +169,7 @@ public sealed class PageStyleTests
             foreach (var button in remaining) button.Command!.Execute(button.CommandParameter);
             page.UpdateLayout();
             Assert.Empty(editor.Build().ExternalIdentities);
+            Assert.Contains("256080893", editor.PreferredLyricsSource);
             Assert.Empty(section.GetVisualDescendants().OfType<Button>());
             Assert.Contains(section.GetVisualDescendants().OfType<TextBlock>(),
                 block => block.IsVisible && block.Text == text[LanguageManager.Keys.NoExternalIdentities]);
@@ -287,10 +290,9 @@ public sealed class PageStyleTests
         Assert.True(window.CaptureLayout(new()).SidebarWidth > width);
     });
 
-    private static async Task WithPage<T>(Func<T> create, Action<T> verify) where T : Control
+    private async Task WithPage<T>(Func<T> create, Action<T> verify) where T : Control
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(App));
-        await session.Dispatch(() =>
+        await fixture.Session.Dispatch(() =>
         {
             var window = new MainWindow();
             var page = create();

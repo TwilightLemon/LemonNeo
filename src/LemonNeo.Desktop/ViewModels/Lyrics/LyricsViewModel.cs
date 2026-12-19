@@ -37,7 +37,8 @@ public sealed class LyricsViewModel : PageViewModel
         TwoDesktopLinesCommand = new RelayCommand(() => DesktopLyricLineCount = 2);
         HorizontalDesktopLyricsCommand = new RelayCommand(() => SetDesktopDisplayMode(LyricDisplayMode.Horizontal));
         VerticalDesktopLyricsCommand = new RelayCommand(() => SetDesktopDisplayMode(LyricDisplayMode.Vertical));
-        SeekLyricCommand = new AsyncRelayCommand<double>(position => Playback.SeekAsync(position / 1000),
+        Timing = new LyricsTimingViewModel(RefreshAdjustedPosition);
+        SeekLyricCommand = new AsyncRelayCommand<double>(position => Playback.SeekAsync(Timing.ToPlaybackSeconds(position)),
             position => position >= 0 && Playback.CanSeek);
         _lyricsSubscription = Context.Settings.Subscribe<LyricsPreferences>(_ => RefreshLyricsPreferenceProperties());
         _desktopSubscription =
@@ -55,12 +56,33 @@ public sealed class LyricsViewModel : PageViewModel
     private LyricsPreferences _lyricsPreferences => Context.Settings.Get<LyricsPreferences>();
     private DesktopLyricsPreferences _desktopPreferences => Context.Settings.Get<DesktopLyricsPreferences>();
     public PlaybackViewModel Playback { get; }
+    public LyricsTimingViewModel Timing { get; }
     public DesktopNotificationService DesktopNotifications { get; } = new();
     public CoreLyrics? Document { get; private set; }
+    internal LyricsService LyricsSearch => _host.Get<LyricsService>();
+    internal LyricsLookupResult? CurrentLyrics
+    {
+        get
+        {
+            var current = _lyrics.Snapshot;
+            return current.RequestId == Playback.Snapshot.RequestId ? current.Result : null;
+        }
+    }
+
+    internal Task SelectLyricsAsync(long requestId, LyricsLookupResult? selection) =>
+        RunOperationAsync(async token =>
+        {
+            if (await _lyrics.SetSelectionAsync(requestId, selection, token) && Playback.Snapshot.RequestId == requestId)
+            {
+                Timing.ResetCommand.Execute(null);
+                Context.RefreshLibrary();
+            }
+        }, showBusy: false);
 
     public double PlaybackSpeed => _snapshot.PlaybackSpeed;
-    public double PositionMilliseconds => _snapshot.Timeline.Position.TotalMilliseconds;
-    public double DurationMilliseconds => _snapshot.Timeline.Duration?.TotalMilliseconds ?? 0;
+    public double PlaybackPositionMilliseconds => _snapshot.Timeline.Position.TotalMilliseconds;
+    public double DurationMilliseconds => _snapshot.Timeline.Duration is { } duration
+        ? Timing.ToLyricsMilliseconds(duration) : 0;
     public bool IsStopped => _snapshot.State is not (PlaybackState.Playing or PlaybackState.Paused);
     public bool ReduceMotion => Context.Appearance.Current.ReduceMotion;
     public RelayCommand AlignLeftCommand { get; }
@@ -109,12 +131,22 @@ public sealed class LyricsViewModel : PageViewModel
     public int? DesktopLyricWindowX => _desktopPreferences.WindowX;
     public int? DesktopLyricWindowY => _desktopPreferences.WindowY;
 
+    public double DesktopToolbarSize
+    {
+        get => _desktopPreferences.ToolbarSize;
+        set
+        {
+            var size = DesktopLyricsPreferences.NormalizeToolbarSize(value);
+            if (size != DesktopToolbarSize) ApplyDesktopPreferences(p => p with { ToolbarSize = size });
+        }
+    }
+
     public double DesktopLyricFontSize
     {
         get => _desktopPreferences.FontSize;
         set
         {
-            var size = double.IsFinite(value) ? value : 28;
+            var size = DesktopLyricsPreferences.NormalizeFontSize(value);
             if (size == DesktopLyricFontSize) return;
             ApplyDesktopPreferences(p => p with { FontSize = size });
         }
@@ -255,7 +287,8 @@ public sealed class LyricsViewModel : PageViewModel
         foreach (var name in new[]
                  {
                      nameof(DesktopLyricLineCount), nameof(IsSingleDesktopLine), nameof(IsTwoDesktopLines),
-                     nameof(DesktopLyricFontSize), nameof(DesktopShowRomanization), nameof(DesktopShowTranslation),
+                     nameof(DesktopLyricFontSize), nameof(DesktopToolbarSize),
+                     nameof(DesktopShowRomanization), nameof(DesktopShowTranslation),
                      nameof(DesktopLyricWindowWidth), nameof(DesktopLyricWindowHeight),
                      nameof(DesktopLyricWindowX), nameof(DesktopLyricWindowY), nameof(DesktopLyricFontFamilies),
                      nameof(IsVerticalDesktopLyrics), nameof(IsHorizontalDesktopLyrics)
@@ -307,6 +340,14 @@ public sealed class LyricsViewModel : PageViewModel
         UpdateLyricsPosition();
     }
 
+    private void RefreshAdjustedPosition()
+    {
+        // The periodic UI snapshot can be a quarter second behind a toolbar click.
+        var current = _host.Get<PlaybackSessionService>().GetCurrentSnapshot();
+        if (current.RequestId == _snapshot.RequestId) _snapshot = current;
+        UpdateLyricsPosition();
+    }
+
     private void OnLyricsChanged(object? sender, EventArgs args) => Dispatcher.UIThread.Post(() =>
     {
         if (!_lifetime.IsCancellationRequested) UpdateSnapshot();
@@ -314,6 +355,7 @@ public sealed class LyricsViewModel : PageViewModel
 
     private void UpdateDocument()
     {
+        Timing.SetTrack(_snapshot.CurrentTrack?.Id);
         var snapshot = _lyrics.Snapshot;
         var current = snapshot.RequestId == _snapshot.RequestId;
         var document = current ? snapshot.Document : null;
@@ -333,10 +375,10 @@ public sealed class LyricsViewModel : PageViewModel
     private void UpdateLyricsPosition()
     {
         OnPropertyChanged(nameof(PlaybackSpeed));
-        OnPropertyChanged(nameof(PositionMilliseconds));
+        OnPropertyChanged(nameof(PlaybackPositionMilliseconds));
         OnPropertyChanged(nameof(DurationMilliseconds));
         OnPropertyChanged(nameof(IsStopped));
-        var milliseconds = _snapshot.Timeline.Position.TotalMilliseconds;
+        var milliseconds = Timing.ToLyricsMilliseconds(_snapshot.Timeline.Position);
         var index = -1;
         for (var i = 0; i < _lyricLines.Count; i++)
             if (_lyricLines[i].EffectiveStartTimeMs is { } start && start <= milliseconds)

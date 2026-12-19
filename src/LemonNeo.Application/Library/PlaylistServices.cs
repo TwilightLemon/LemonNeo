@@ -1,5 +1,6 @@
 using System.Globalization;
 using LemonNeo.Abstractions.Providers;
+using LemonNeo.Application.Providers;
 using LemonNeo.Core.Exceptions;
 using LemonNeo.Core.Library;
 using LemonNeo.Core.Music;
@@ -48,7 +49,7 @@ public sealed class FractionalPlaylistOrderingService : IPlaylistOrderingService
     }
 }
 
-public sealed class PlaylistService(
+public sealed partial class PlaylistService(
     LibraryService library,
     IPlaylistOrderingService ordering)
 {
@@ -82,7 +83,7 @@ public sealed class PlaylistService(
         var playlist = GetRequired(playlistId);
         var item = new PlaylistItem
         {
-            Track = track,
+            Track = InheritPreference(playlist, track),
             SortKey = ordering.GetKeyForEnd(playlist.Items)
         };
         playlist.Items.Add(item);
@@ -125,7 +126,11 @@ public sealed class PlaylistService(
             var target = GetItemRequired(playlistId, id);
             index = existing.IndexOf(target) + (after ? 1 : 0);
         }
-        var added = values.Select(track => new PlaylistItem { Track = track, SortKey = "0" }).ToArray();
+        var preferences = PreferredTracks(playlist);
+        var added = values.Select(track => new PlaylistItem
+        {
+            Track = InheritPreference(track, preferences.GetValueOrDefault(track.Id)), SortKey = "0"
+        }).ToArray();
         if (added.Length == 0) return added;
         playlist.Items.AddRange(added);
         existing.InsertRange(index, added);
@@ -144,12 +149,16 @@ public sealed class PlaylistService(
         var original = source.Items.ToArray();
         var keys = original.Concat(destination.Items).ToDictionary(i => i, i => i.SortKey);
         var moving = ids.Distinct().Select(id => GetItemRequired(sourceId, id)).ToArray();
+        var originals = moving.ToDictionary(i => i, i => i.Track);
         var retained = destination.Items.OrderBy(i => FractionalPlaylistOrderingService.Parse(i.SortKey))
             .ThenBy(i => i.Id).ToArray();
         var selected = moving.ToHashSet();
         using (library.BeginMutation())
         {
             source.Items.RemoveAll(selected.Contains);
+            var preferences = PreferredTracks(destination);
+            foreach (var item in moving)
+                item.Track = InheritPreference(item.Track, preferences.GetValueOrDefault(item.Track.Id));
             destination.Items.AddRange(moving);
             SetOrder(destination, atStart ? moving.Concat(retained) : retained.Concat(moving));
             Touch(source);
@@ -159,6 +168,7 @@ public sealed class PlaylistService(
         {
             using var mutation = library.BeginMutation();
             destination.Items.RemoveAll(selected.Contains);
+            foreach (var item in moving) item.Track = originals[item];
             source.Items.AddRange(moving);
             foreach (var (entry, key) in keys) entry.SortKey = key;
             Touch(source);
@@ -237,14 +247,24 @@ public sealed class PlaylistService(
         ValidateTrack(track);
         var playlist = GetRequired(playlistId);
         var item = GetItemRequired(playlistId, itemId);
-        item.Track = track;
+        ReplaceTrack(playlist, item, track);
         Touch(playlist);
         return item;
     }
 
     /// <summary>Commit the reviewed occurrences together, only if their snapshots are still current.</summary>
-    public async Task<bool> SaveMetadataChangesAsync(Guid playlistId,
-        IReadOnlyList<(Guid ItemId, Track Original, Track Updated)> changes, CancellationToken cancellationToken = default)
+    public Task<bool> SaveMetadataChangesAsync(Guid playlistId,
+        IReadOnlyList<(Guid ItemId, Track Original, Track Updated)> changes, CancellationToken cancellationToken = default) =>
+        CommitChangesAsync(playlistId, changes, lyricsOnly: false, cancellationToken);
+
+    private static bool SameMetadata(Track a, Track b) =>
+        ReferenceEquals(a, b) || a.Id == b.Id && a.Title == b.Title && a.Artists.SequenceEqual(b.Artists) &&
+        a.Album == b.Album && a.Duration == b.Duration && a.ArtworkUri == b.ArtworkUri &&
+        a.ExternalIdentities.SequenceEqual(b.ExternalIdentities);
+
+    private async Task<bool> CommitChangesAsync(Guid playlistId,
+        IReadOnlyList<(Guid ItemId, Track Original, Track Updated)> changes, bool lyricsOnly,
+        CancellationToken cancellationToken)
     {
         if (changes.Count == 0) return true;
         cancellationToken.ThrowIfCancellationRequested();
@@ -258,11 +278,17 @@ public sealed class PlaylistService(
             var entries = playlist.Items.ToDictionary(item => item.Id);
             foreach (var (itemId, original, updated) in changes)
             {
-                if (!entries.Remove(itemId, out var item) || !ReferenceEquals(item.Track, original)) return false;
+                if (!entries.Remove(itemId, out var item)) return false;
+                var current = item.Track;
+                if (lyricsOnly ? !ReferenceEquals(current, original) : !SameMetadata(current, original)) return false;
                 ValidateTrack(updated);
                 if (updated.Id != original.Id) throw new ArgumentException("Track identity changed.");
                 foreach (var id in updated.ExternalIds) ValidateExternalId(id);
-                pending.Add((item, original, updated, item.HasMetadataOverride));
+                // Playback may have saved a lyric choice while the review was open.
+                var merged = lyricsOnly ? updated : InheritPreference(updated, current);
+                if (merged.Duration != current.Duration && MetadataService.HasLocalFile(current))
+                    merged = merged with { Duration = current.Duration };
+                pending.Add((item, current, merged, item.HasMetadataOverride));
             }
             var mirrored = IsReadOnly(playlistId);
             foreach (var (item, original, updated, _) in pending)
@@ -304,21 +330,18 @@ public sealed class PlaylistService(
         if (track.Id != item.Track.Id)
             throw new ArgumentException("Metadata matching cannot change the source track identity.");
         foreach (var id in track.ExternalIds) ValidateExternalId(id);
-        item.Track = track;
+        ReplaceTrack(GetRequired(playlistId), item, track);
         if (IsReadOnly(playlistId)) item.HasMetadataOverride = true;
         Touch(GetRequired(playlistId));
         return item;
     }
-
-    public void UpdateExternalIds(Guid playlistId, Guid itemId, IReadOnlyList<ExternalMusicId> ids) =>
-        UpdateExternalIdentities(playlistId, itemId, ExternalMusicIdentity.FromFlat(ids));
 
     public void UpdateExternalIdentities(Guid playlistId, Guid itemId, IReadOnlyList<ExternalMusicIdentity> identities)
     {
         using var mutation = library.BeginMutation();
         foreach (var id in identities.SelectMany(group => group.Ids)) ValidateExternalId(id);
         var item = GetItemRequired(playlistId, itemId);
-        item.Track = item.Track with { ExternalIdentities = identities };
+        ReplaceTrack(GetRequired(playlistId), item, item.Track with { ExternalIdentities = identities });
         Touch(GetRequired(playlistId));
     }
 
@@ -342,62 +365,6 @@ public sealed class PlaylistService(
 
         ordering.Normalize(playlist);
         Touch(playlist);
-    }
-
-    public IReadOnlyList<ExternalMusicId> GetExternalIds(Guid playlistId, Guid itemId)
-    {
-        return GetItemRequired(playlistId, itemId).Track.ExternalIds;
-    }
-
-    public void AddExternalId(Guid playlistId, Guid itemId, ExternalMusicId id)
-    {
-        using var mutation = library.BeginMutation();
-        ValidateExternalId(id);
-        var item = GetItemRequired(playlistId, itemId);
-        if (item.Track.ExternalIds.Any(value => SameScheme(value, id)))
-            throw new ArgumentException(
-                $"External ID scheme '{id.Namespace}:{id.Kind ?? "-"}' already exists. Use update.");
-
-        EnsureUnambiguous(item.Track, id.Namespace);
-        UpdateExternalIdentities(playlistId, itemId, ExternalMusicIdentity.Enrich(item.Track.ExternalIdentities, [id]));
-    }
-
-    public void UpdateExternalId(Guid playlistId, Guid itemId, ExternalMusicId id)
-    {
-        using var mutation = library.BeginMutation();
-        ValidateExternalId(id);
-        var item = GetItemRequired(playlistId, itemId);
-        if (!item.Track.ExternalIds.Any(value => SameScheme(value, id)))
-            throw new ArgumentException($"External ID scheme '{id.Namespace}:{id.Kind ?? "-"}' was not found.");
-
-        EnsureUnambiguous(item.Track, id.Namespace);
-        UpdateExternalIdentities(playlistId, itemId, item.Track.ExternalIdentities.Select(group =>
-            new ExternalMusicIdentity(group.Ids.Select(value => SameScheme(value, id) ? id : value).ToArray())).ToArray());
-    }
-
-    public bool RemoveExternalId(Guid playlistId, Guid itemId, string namespaceName, string? kind)
-    {
-        using var mutation = library.BeginMutation();
-        ArgumentException.ThrowIfNullOrWhiteSpace(namespaceName);
-        var item = GetItemRequired(playlistId, itemId);
-        var scheme = new MusicIdScheme(namespaceName, kind);
-        if (!item.Track.ExternalIds.Any(scheme.Accepts)) return false;
-        EnsureUnambiguous(item.Track, namespaceName);
-        var remaining = item.Track.ExternalIdentities.Select(group => group.Ids.Where(id => !scheme.Accepts(id)).ToArray());
-        UpdateExternalIdentities(playlistId, itemId, remaining.Where(ids => ids.Length > 0)
-            .Select(ids => new ExternalMusicIdentity(ids)).ToArray());
-        return true;
-    }
-
-    private static void EnsureUnambiguous(Track track, string ns)
-    {
-        if (track.ExternalIdentities.Count(g => ns.Equals(g.Namespace, StringComparison.OrdinalIgnoreCase)) > 1)
-            throw new ArgumentException($"Multiple recordings for '{ns}'. Edit the group in the track editor.");
-    }
-
-    private static bool SameScheme(ExternalMusicId left, ExternalMusicId right)
-    {
-        return new MusicIdScheme(left.Namespace, left.Kind).Accepts(right);
     }
 
     private static void ValidateExternalId(ExternalMusicId id)
@@ -467,29 +434,6 @@ public sealed class PlaylistService(
         return changed;
     }
 
-    public void EnrichExternalIds(Guid playlistId, Guid itemId, IReadOnlyList<ExternalMusicId> ids)
-    {
-        using var mutation = library.BeginMutation();
-        var item = GetItemRequired(playlistId, itemId);
-        EnrichExternalIds(GetRequired(playlistId), item, ids);
-    }
-
-    private bool EnrichExternalIds(Playlist playlist, PlaylistItem item, IReadOnlyList<ExternalMusicId> ids)
-    {
-        var known = item.Track.ExternalIds.Select(MusicCacheIdentity.Normalize).ToHashSet();
-        var added = ids.GroupBy(id => id.Namespace, StringComparer.OrdinalIgnoreCase)
-            .Where(group => !group.Any(id =>
-                item.Track.ExternalIds.Any(other => SameScheme(id, other) && id.Value != other.Value)))
-            .SelectMany(group => group).Where(id => known.Add(MusicCacheIdentity.Normalize(id))).ToArray();
-        if (added.Length == 0) return false;
-
-        var enriched = ExternalMusicIdentity.Enrich(item.Track.ExternalIdentities, added);
-        if (item.Track.ExternalIdentities.SequenceEqual(enriched)) return false;
-        item.Track = item.Track with { ExternalIdentities = enriched };
-        Touch(playlist);
-        return true;
-    }
-
     public bool IsArtworkReadOnly(Guid playlistId) => library.Current.Mirrors.Any(mirror =>
         mirror.PlaylistId == playlistId && mirror.SourceKind == PlaylistSourceKind.Provider);
 
@@ -530,16 +474,6 @@ public sealed class ImportService(
     IProviderRegistry registry,
     PlaylistService playlists)
 {
-    public async Task<Playlist> ImportAsync(
-        string providerId,
-        string remotePlaylistId,
-        CancellationToken cancellationToken = default)
-    {
-        var remote = await GetRemotePlaylistAsync(providerId, remotePlaylistId, cancellationToken);
-        cancellationToken.ThrowIfCancellationRequested();
-        return ImportRemote(remote);
-    }
-
     /// <summary>Reads provider data without changing the shared library.</summary>
     public async Task<RemotePlaylist> GetRemotePlaylistAsync(
         string providerId,

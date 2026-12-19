@@ -296,6 +296,8 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
             if (_initialized) return;
             ObjectDisposedException.ThrowIf(_stopping, this);
             _queue.Restore(_settings.Get<PlaybackQueueState>());
+            _library.PlaylistsSaved += OnPlaylistsSaved;
+            RefreshQueuePreferencesLocked(_library.Current.Playlists);
             var resume = _settings.Get<PlaybackResumeState>();
             if (_queue.CurrentItem is { } item && item.Id == resume.ItemId)
             {
@@ -545,25 +547,6 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
         return playlistsChanged;
     }
 
-    internal void CommitLyricsIds(long requestId, Track original, Track expanded, CancellationToken token)
-    {
-        lock (_gate)
-        {
-            if (_stopping || token.IsCancellationRequested || _operation?.Token.IsCancellationRequested != false ||
-                requestId != _snapshot.RequestId ||
-                _snapshot.State is not (PlaybackState.Playing or PlaybackState.Paused) ||
-                _queue.CurrentItem is not { } current || !ReferenceEquals(current.Track, original)) return;
-
-            var retain = _preload is { } plan && IsCurrentLocked(plan);
-            if (CommitDiscoveredIdsLocked(original, expanded))
-                TrackCleanupLocked(Task.Run(SaveDiscoveredIdsAsync));
-            if (retain) _preload!.Queue = _queue.Snapshot();
-            PublishLocked(WithQueue(_snapshot));
-            UpdateSettingsLocked();
-        }
-    }
-
-    // Called under the session gate only after activation or a successful lyrics request.
     private bool CommitDiscoveredIdsLocked(Track original, Track expanded)
     {
         if (ReferenceEquals(original, expanded) || original.Id != expanded.Id ||
@@ -979,6 +962,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
         lock (_gate)
         {
             _stopping = true;
+            _library.PlaylistsSaved -= OnPlaylistsSaved;
             CancelPreloadLocked(keepCurrent: false);
             if (_initialized) UpdateSettingsLocked();
             _operation?.Cancel();

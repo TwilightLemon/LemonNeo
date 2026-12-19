@@ -43,14 +43,17 @@ so source bindings cannot silently follow another account. See [playlist sync](p
   number of external IDs (ISRC, and per-service namespaces such as `netease`, `qqmusic`, `spotify`).
   Playback tries all eligible qualities of the track's known identities before asking the host
   to expand IDs. An explicit local file binding takes priority, including a missing-file error.
-  [Recording ID expansion](playback.md#source-resolution-and-recording-ids) is shared with lyrics.
+  Playback and lyrics share [recording matching](playback.md#source-resolution-and-recording-ids).
   Resolution is retried independently per provider, and failures are reported per provider rather
   than aborting the whole attempt.
 - **Metadata matching** (`MetadataService`). The host uses namespaced song search from catalog
   providers to fetch and score candidates. Batch matching skips namespaces already linked to the
-  track and retains all returned candidates for review. The automatic selection takes the top
-  result at or above 80% per namespace. The best selected result supplies missing descriptive
-  fields. Each source reports errors independently.
+  track and retains all returned candidates for review. The highest-scoring candidate across
+  selected namespaces is preselected for metadata. Each namespace independently recommends
+  its best available ID group only above 80%. Reviewers can choose any returned candidate
+  or skip the selection before saving. Only the chosen metadata candidate
+  supplies descriptive fields, replacing populated fields only when the original scores below
+  75 points for completeness. Local durations are preserved. Each source reports errors independently.
 - **Quality classification** (`AudioQualities`). Measured stream properties take precedence over a
   provider's declared quality; bitrate alone never establishes lossless or HiRes.
 - **Interaction** (`IInteractivePlugin`). The plugin receives a platform-independent snapshot of the
@@ -204,6 +207,9 @@ Notes for plugin authors:
   fallback are outside this capability. A single provider can support multiple platforms and
   ID kinds. Lyricify supports eight lyric ID schemes. Plugins
   implementing the previous Track-based or provider-scoped contract must be rebuilt and adapted.
+- Return one document per request. For Kugou the ID is the audio hash. Lyricify tries
+  up to three distinct candidates in server order and keeps download credentials internal.
+  The host stores the successful lookup ID separately from the track's playback identities.
 - Supply a local file or a direct HTTP audio source with any required headers. The host opens
   the stream and manages decoding, caching, effects, volume and output devices.
 - Interactive plugins subscribe to `MetadataChanged`, `StateChanged`, `TimelineChanged`,
@@ -243,8 +249,7 @@ for authorization. A partial group is skipped. Playback does not use the library
 The plugin does not modify remote playlists. Cloud list IDs are scoped to the signed-in account.
 
 Desktop QR sign-in uses 酷狗概念版. The plugin renders the official login URL locally and uses
-the account confirmed by the QR endpoint. The console can use an existing session in the same
-data directory. Experimental website sign-in is disabled by default. To test it locally on Windows
+the account confirmed by the QR endpoint. Experimental website sign-in is disabled by default. To test it locally on Windows
 or macOS, set `LEMONNEO_KUGOU_WEB_LOGIN=1` for the Desktop process before launching it.
 Choose **Sign in** under Accounts and select QQ, WeChat or Kugou in the browser's dropdown.
 The official site handles consent and authentication. Only a Kugou session that passes both the

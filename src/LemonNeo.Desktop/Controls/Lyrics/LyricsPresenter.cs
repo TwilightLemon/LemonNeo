@@ -49,6 +49,9 @@ public sealed class LyricsPresenter : UserControl
     public static readonly StyledProperty<double> PositionMillisecondsProperty =
         AvaloniaProperty.Register<LyricsPresenter, double>(nameof(PositionMilliseconds));
 
+    public static readonly StyledProperty<LyricTiming> TimingProperty =
+        AvaloniaProperty.Register<LyricsPresenter, LyricTiming>(nameof(Timing), new LyricTiming());
+
     public static readonly StyledProperty<double> DurationMillisecondsProperty =
         AvaloniaProperty.Register<LyricsPresenter, double>(nameof(DurationMilliseconds));
 
@@ -123,7 +126,6 @@ public sealed class LyricsPresenter : UserControl
     private readonly List<RowControls> _rows = [];
     private readonly ScrollViewer _scroll;
     private readonly BlurTransitionHost _transition;
-    private bool _rebuildingRows;
     private CoreLyrics? _displayedDocument;
     private readonly Stopwatch _scrollClock = new();
     private readonly Cursor _seekCursor = new(StandardCursorType.Hand);
@@ -195,6 +197,12 @@ public sealed class LyricsPresenter : UserControl
     {
         get => GetValue(PositionMillisecondsProperty);
         set => SetValue(PositionMillisecondsProperty, value);
+    }
+
+    public LyricTiming Timing
+    {
+        get => GetValue(TimingProperty);
+        set => SetValue(TimingProperty, value);
     }
 
     public double DurationMilliseconds
@@ -356,14 +364,22 @@ public sealed class LyricsPresenter : UserControl
             _scroll.HorizontalAlignment = UsesVerticalLayout ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
             _lines.Orientation = UsesVerticalLayout ? Orientation.Horizontal : Orientation.Vertical;
             _lines.Spacing = IsCompact ? 10 : 32;
-            _lines.Margin = new Thickness(IsCompact ? 4 : 12, 0);
+            _lines.Margin = UsesVerticalLayout ? new Thickness(0, 4) : new Thickness(IsCompact ? 4 : 12, 0);
+            _empty.Margin = IsCompact ? default : new Thickness(24);
             _empty.TextWrapping = IsCompact ? TextWrapping.NoWrap : TextWrapping.Wrap;
             _empty.TextTrimming = IsCompact ? TextTrimming.CharacterEllipsis : TextTrimming.None;
             _empty.IsVertical = UsesVerticalLayout;
             RebuildRows();
         }
 
-        if (change.Property == DurationMillisecondsProperty) UpdatePosition(PositionMilliseconds, false);
+        if (change.Property == TimingProperty)
+        {
+            // A manual correction can land partway through the next line. Keep the audio clock running.
+            _transition.Complete();
+            UpdatePosition(LivePosition, false);
+            RequestAnimationFrame();
+        }
+        if (change.Property == DurationMillisecondsProperty) UpdatePosition(LivePosition, false);
         if (change.Property == PositionMillisecondsProperty || change.Property == IsPlayingProperty ||
             change.Property == IsStoppedProperty)
         {
@@ -379,7 +395,7 @@ public sealed class LyricsPresenter : UserControl
                 _follow.IsVisible = false;
             }
 
-            UpdatePosition(PositionMilliseconds, !seeking);
+            UpdatePosition(LivePosition, !seeking);
             if (seeking) CenterCurrentLine(false);
             RequestAnimationFrame();
         }
@@ -420,19 +436,18 @@ public sealed class LyricsPresenter : UserControl
         if (change.Property == IsVisibleProperty) RequestAnimationFrame();
     }
 
-    private double LivePosition => PositionMilliseconds +
-        (IsPlaying && !IsStopped ? _positionClock.Elapsed.TotalMilliseconds * PlaybackSpeed : 0);
+    private double LivePosition => Timing.ToLyricsMilliseconds(PositionMilliseconds +
+        (IsPlaying && !IsStopped ? _positionClock.Elapsed.TotalMilliseconds * PlaybackSpeed : 0));
 
     private void ApplyContent()
     {
         _empty.Text = EmptyText;
         if (!ReferenceEquals(_displayedDocument, Document)) RebuildRows();
-        else UpdatePosition(LivePosition, false, true);
+        else UpdatePosition(LivePosition, false);
     }
 
     private void RebuildRows()
     {
-        _rebuildingRows = true;
         _displayedDocument = Document;
         _scrollClock.Reset();
         _rows.Clear();
@@ -441,7 +456,8 @@ public sealed class LyricsPresenter : UserControl
         IsFollowing = true;
         _follow.IsVisible = false;
         var document = Document is { } lyrics ? LyricsDocument.Create(lyrics) : [];
-        if (!UsesVerticalLayout) _lines.Children.Add(_topSpace);
+        // Zero-height spacers would still add StackPanel spacing above and below desktop lyrics.
+        if (!IsCompact) _lines.Children.Add(_topSpace);
         foreach (var (row, index) in document.Select((row, index) => (row, index)))
         {
             var panel = new StackPanel
@@ -449,9 +465,11 @@ public sealed class LyricsPresenter : UserControl
                 Spacing = 5, HorizontalAlignment = HorizontalAlignment.Stretch, Background = Brushes.Transparent,
                 Orientation = UsesVerticalLayout ? Orientation.Horizontal : Orientation.Vertical
             };
+            var nextStart = document.ElementAtOrDefault(index + 1)?.Main.EffectiveStartTimeMs;
             var main = new LyricText
             {
                 Text = row.Main.Text, Words = row.Main.Words, LineStartTimeMs = row.Main.EffectiveStartTimeMs,
+                LineEndTimeMs = row.Main.EffectiveEndTimeMs ?? nextStart,
                 RomanizedIntervals = row.Romanization.SelectMany(line => line.Words ?? [])
                     .Where(w => !string.IsNullOrWhiteSpace(w.Text))
                     .Select(w => (w.StartTimeMs, w.EndTimeMs)).ToHashSet()
@@ -474,7 +492,7 @@ public sealed class LyricsPresenter : UserControl
             panel.Children.Add(Wrap(main));
             panel.Children.Add(Wrap(UsesVerticalLayout ? romanization : translation));
             var controls = new RowControls(row, panel, main, romanization, translation)
-                { NextStartTimeMs = document.ElementAtOrDefault(index + 1)?.Main.EffectiveStartTimeMs };
+                { NextStartTimeMs = nextStart };
             panel.Tapped += async (_, e) =>
             {
                 if (!CanSeekToRow(controls, out var position)) return;
@@ -495,7 +513,7 @@ public sealed class LyricsPresenter : UserControl
             UpdateAuxiliary(controls, row.Main.EffectiveStartTimeMs ?? 0);
         }
 
-        if (!UsesVerticalLayout) _lines.Children.Add(_bottomSpace);
+        if (!IsCompact) _lines.Children.Add(_bottomSpace);
         _timedRows = _rows.Select((r, i) => (Index: i, Start: r.Source.Main.EffectiveStartTimeMs))
             .Where(r => r.Start is not null).Select(r => (r.Index, r.Start!.Value)).ToArray();
         _empty.IsVisible = _rows.Count == 0;
@@ -504,10 +522,9 @@ public sealed class LyricsPresenter : UserControl
         UpdateAppearance();
         UpdateSeekTargets();
         UpdateSpacers();
-        UpdatePosition(LivePosition, false, true);
+        UpdatePosition(LivePosition, false);
         RequestCenter();
         RequestAnimationFrame();
-        _rebuildingRows = false;
     }
 
     private void UpdateAppearance()
@@ -557,7 +574,7 @@ public sealed class LyricsPresenter : UserControl
         }
     }
 
-    private void UpdatePosition(double position, bool animate, bool applyImmediately = false)
+    private void UpdatePosition(double position, bool animate)
     {
         // The outgoing document stays intact until blur-out completes. The replacement then uses
         // the current playback clock, not the position at which the transition was requested.
@@ -584,11 +601,8 @@ public sealed class LyricsPresenter : UserControl
             : IsCompact && _rows.Count > 0 ? 0 : -1;
         if (index != CurrentIndex)
         {
-            if (IsCompact && !_rebuildingRows && !applyImmediately)
-            {
-                _transition.Change(ApplyContent);
-                return;
-            }
+            // Only document changes wait for blur-out. During playback even a short first
+            // syllable must be visible at its timestamp, including after a timing correction.
             if (CurrentIndex >= 0)
             {
                 var previous = _rows[CurrentIndex];
@@ -785,7 +799,7 @@ public sealed class LyricsPresenter : UserControl
         _animationFramePending = false;
         if (!NeedsAnimationFrame) return;
         if (IsPlaying && !IsStopped)
-            UpdatePosition(PositionMilliseconds + _positionClock.Elapsed.TotalMilliseconds * PlaybackSpeed, true);
+            UpdatePosition(LivePosition, true);
         if (_scrollClock.IsRunning)
         {
             var progress = Math.Clamp(_scrollClock.Elapsed.TotalMilliseconds / 480, 0, 1);
@@ -828,7 +842,7 @@ public sealed class LyricsPresenter : UserControl
         ObserveSeekCommand();
         UpdateSeekTargets();
         _positionClock.Restart();
-        UpdatePosition(PositionMilliseconds, false);
+        UpdatePosition(LivePosition, false);
         RequestCenter();
         RequestAnimationFrame();
     }

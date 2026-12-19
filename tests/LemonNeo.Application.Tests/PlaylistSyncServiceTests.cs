@@ -1,5 +1,11 @@
 using LemonNeo.Abstractions.Providers;
 using LemonNeo.Abstractions.Storage;
+using LemonNeo.Abstractions.Settings;
+using LemonNeo.Application.Lyrics;
+using LemonNeo.Application.Playback;
+using LemonNeo.Application.Providers;
+using LemonNeo.Audio;
+using LemonNeo.Infrastructure.Settings;
 using LemonNeo.Application.Library;
 using LemonNeo.Core.Library;
 using LemonNeo.Core.Music;
@@ -31,11 +37,46 @@ public sealed class PlaylistSyncServiceTests
         Assert.True(second.HasMetadataOverride);
         Assert.False(third.HasMetadataOverride);
         var stale = second.Track;
-        fixture.Playlists.AddExternalId(playlist.Id, second.Id, new("test-id", "new"));
+        fixture.Playlists.UpdateExternalIdentities(playlist.Id, second.Id, [new([new("test-id", "new")])]);
         Assert.False(await fixture.Playlists.SaveMetadataChangesAsync(playlist.Id,
             [(first.Id, original, edited), (second.Id, stale, original)]));
         Assert.Same(original, first.Track);
         Assert.Contains(new ExternalMusicId("test-id", "new"), second.Track.ExternalIds);
+    }
+
+    [Fact]
+    public async Task BatchSaveProtectsLocalDurationEvenIfTheSubmittedDraftChangedIt()
+    {
+        using var fixture = new Fixture();
+        var track = Song("a") with { ExternalIds = [new("file", "song.wav", "path")] };
+        var playlist = fixture.Import(Snapshot(track));
+        var item = Assert.Single(playlist.Items);
+        Assert.True(await fixture.Playlists.SaveMetadataChangesAsync(playlist.Id,
+            [(item.Id, item.Track, item.Track with { Duration = TimeSpan.FromSeconds(1), Title = "New" })]));
+        Assert.Null(item.Track.Duration);
+        Assert.Equal("New", item.Track.Title);
+    }
+
+    [Fact]
+    public async Task BatchReviewSurvivesLyricsSelectionAndClearingButRejectsMetadataChanges()
+    {
+        using var fixture = new Fixture();
+        var playlist = fixture.Import(Snapshot(Song("a")));
+        var item = playlist.Items.Single();
+        var entry = new PlaylistEntryId(playlist.Id, item.Id);
+        var original = item.Track;
+        var lyrics = new ExternalMusicId("kugou", "hash", "audio-hash");
+        Assert.True(await fixture.Playlists.SaveLyricsPreferenceAsync(entry, original, lyrics));
+        Assert.True(await fixture.Playlists.SaveMetadataChangesAsync(playlist.Id,
+            [(item.Id, original, original with { Title = "Updated" })]));
+        Assert.Equal(lyrics, item.Track.PreferredLyricsId);
+        var preview = item.Track;
+        Assert.True(await fixture.Playlists.SaveLyricsPreferenceAsync(entry, preview, null));
+        Assert.True(await fixture.Playlists.SaveMetadataChangesAsync(playlist.Id,
+            [(item.Id, preview, preview with { Title = "Final" })]));
+        Assert.Null(item.Track.PreferredLyricsId);
+        Assert.False(await fixture.Playlists.SaveMetadataChangesAsync(playlist.Id, [(item.Id, preview, original)]));
+        Assert.Equal("Final", item.Track.Title);
     }
 
     [Fact]
@@ -45,11 +86,14 @@ public sealed class PlaylistSyncServiceTests
         var playlist = fixture.Import(Snapshot(Song("a")));
         var item = playlist.Items.Single();
         var original = item.Track;
+        Assert.True(await fixture.Playlists.SaveLyricsPreferenceAsync(new(playlist.Id, item.Id), original,
+            new("kugou", "hash", "audio-hash")));
+        var latest = item.Track;
         var before = playlist.UpdatedAt;
         fixture.Repository.FailSave = true;
         await Assert.ThrowsAsync<IOException>(() => fixture.Playlists.SaveMetadataChangesAsync(playlist.Id,
             [(item.Id, original, original with { Title = "Edited" })]));
-        Assert.Same(original, item.Track);
+        Assert.Same(latest, item.Track);
         Assert.Equal(before, playlist.UpdatedAt);
         Assert.False(item.HasMetadataOverride);
     }
@@ -63,7 +107,7 @@ public sealed class PlaylistSyncServiceTests
         var ids = playlist.Items.Select(item => item.Id).ToArray();
         playlist.DecodeProfile = new() { Speed = 1.1 };
         playlist.Items[0].DecodeProfile = new() { Speed = 1.25 };
-        fixture.Playlists.EnrichExternalIds(playlist.Id, ids[0], [new("isrc", "enriched")]);
+        fixture.Playlists.UpdateExternalIdentities(playlist.Id, ids[0], [new([new("isrc", "enriched")])]);
         fixture.Provider.Remote = Snapshot(a with { Title = "Updated" }, a, Song("c")) with { Name = "Renamed" };
 
         var result = await fixture.Sync.SynchronizeAsync(playlist.Id);
@@ -332,9 +376,7 @@ public sealed class PlaylistSyncServiceTests
         var item = Assert.Single(playlist.Items);
 
         fixture.Playlists.UpdateMetadata(playlist.Id, item.Id, original with { Title = "Matched title" });
-        fixture.Playlists.UpdateExternalId(playlist.Id, item.Id, new("NATIVE", "corrected", "song"));
-        fixture.Playlists.AddExternalId(playlist.Id, item.Id, new("isrc", "local-isrc"));
-        Assert.True(fixture.Playlists.RemoveExternalId(playlist.Id, item.Id, "native", "song"));
+        fixture.Playlists.UpdateExternalIdentities(playlist.Id, item.Id, [new([new("isrc", "local-isrc")])]);
 
         Assert.Equal("Matched title", item.Track.Title);
         Assert.Equal(original.Id, item.Track.Id);
@@ -358,9 +400,8 @@ public sealed class PlaylistSyncServiceTests
         {
             Title = "Matched title", Artists = [new() { Name = "Matched artist" }]
         });
-        fixture.Playlists.UpdateExternalId(playlist.Id, itemId, new("native", "corrected", "song"));
-        fixture.Playlists.RemoveExternalId(playlist.Id, itemId, "isrc", null);
-        fixture.Playlists.AddExternalId(playlist.Id, itemId, new("spotify", "local-spotify"));
+        fixture.Playlists.UpdateExternalIdentities(playlist.Id, itemId,
+            [new([new("native", "corrected", "song")]), new([new("spotify", "local-spotify")])]);
 
         var repository = new JsonLibraryRepository(() => fixture.Root);
         var persisted = new LibraryService(repository);
@@ -387,7 +428,11 @@ public sealed class PlaylistSyncServiceTests
         Assert.Contains(new ExternalMusicId("spotify", "local-spotify"), matched.Track.ExternalIds);
         Assert.Contains(new ExternalMusicId("fresh", "new"), matched.Track.ExternalIds);
         Assert.Contains(new ExternalMusicId("isrc", "source-isrc"), matched.Track.ExternalIds);
-        fixture.Playlists.EnrichExternalIds(playlist.Id, matched.Id, [new("isrc", "rediscovered")]);
+        var stale = matched.Track with { ExternalIds = matched.Track.ExternalIds.Where(id => id.Namespace != "isrc").ToArray() };
+        Assert.False(fixture.Playlists.EnrichExternalIds(stale, stale with
+        {
+            ExternalIds = [.. stale.ExternalIds, new("isrc", "rediscovered")]
+        }));
         Assert.Equal("source-isrc", Assert.Single(matched.Track.ExternalIds, id => id.Namespace == "isrc").Value);
     }
 
@@ -400,7 +445,7 @@ public sealed class PlaylistSyncServiceTests
         var discovered = new ExternalMusicId("alternative", "new", "song-id");
         var existing = new ExternalMusicId("ALTERNATIVE", "new", "SONG-ID");
         var mirror = fixture.Import(Snapshot(original with { ExternalIds = [.. original.ExternalIds, removed] }, original));
-        fixture.Playlists.RemoveExternalId(mirror.Id, mirror.Items[0].Id, removed.Namespace, removed.Kind);
+        fixture.Playlists.UpdateExternalIdentities(mirror.Id, mirror.Items[0].Id, original.ExternalIdentities);
         var local = fixture.Playlists.Create("Local");
         fixture.Playlists.Add(local.Id, original with { ExternalIds = [.. original.ExternalIds, existing] });
         fixture.Playlists.Add(local.Id, original);
@@ -449,14 +494,15 @@ public sealed class PlaylistSyncServiceTests
         {
             ExternalIds = [.. original.ExternalIds, new("qqmusic", "different", "song-mid")]
         });
-        service.RemoveExternalId(playlist.Id, removed.Id, "file", "path");
+        service.UpdateExternalIdentities(playlist.Id, removed.Id, []);
         Assert.False(service.EnrichExternalIds(original, expanded));
         Assert.Empty(removed.Track.ExternalIds);
         Assert.Equal("different", edited.Track.ExternalIds.Last().Value);
         Assert.Equal("curated", other.Track.ExternalIds.Last().Value);
 
         var restored = service.Add(playlist.Id, expanded);
-        service.RemoveExternalId(playlist.Id, restored.Id, "qqmusic", "song-id");
+        service.UpdateExternalIdentities(playlist.Id, restored.Id,
+            [.. original.ExternalIdentities, new([new("qqmusic", "mid", "song-mid")])]);
         Assert.True(service.EnrichExternalIds(restored.Track, expanded));
         Assert.Equal(expanded.ExternalIds, restored.Track.ExternalIds);
     }
@@ -527,7 +573,7 @@ public sealed class PlaylistSyncServiceTests
         fixture.Provider.Read = _ => { started.SetResult(); return response.Task; };
         var pending = fixture.Sync.SynchronizeAsync(playlist.Id);
         await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        fixture.Playlists.UpdateExternalIds(playlist.Id, itemId, [new("native", "corrected")]);
+        fixture.Playlists.UpdateExternalIdentities(playlist.Id, itemId, [new([new("native", "corrected")])]);
         response.SetResult(Snapshot(original with { Title = "New source title" }));
 
         Assert.True((await pending).Succeeded);
@@ -626,6 +672,183 @@ public sealed class PlaylistSyncServiceTests
         var folders = new FolderImportService(new HashSet<string>(), fixture.Playlists,
             () => fixture.Root, NullLogger<FolderImportService>.Instance);
         await Assert.ThrowsAsync<InvalidOperationException>(() => folders.ScanAsync(fixture.Root));
+    }
+
+    [Fact]
+    public async Task PreferredLyricsFollowThePlaylistAndLeaveRecordingGroupsUnchanged()
+    {
+        using var fixture = new Fixture();
+        var storage = new LibraryService(new JsonLibraryRepository(() => fixture.Root));
+        var service = new PlaylistService(storage, new FractionalPlaylistOrderingService());
+        var first = service.Create("A");
+        var second = service.Create("B");
+        var track = Song("same");
+        var original = service.Add(first.Id, track);
+        var unrelated = service.Add(first.Id, Song("different") with { Title = track.Title });
+        var duplicate = service.Add(first.Id, track with { ExternalIds = [new("qqmusic", "alternative", "song-id")] });
+        var other = service.Add(second.Id, track);
+        var id = new ExternalMusicId("qqmusic", "123", "song-id");
+        var entry = new PlaylistEntryId(first.Id, original.Id);
+
+        Assert.True(await service.SaveLyricsPreferenceAsync(entry, original.Track, id));
+        Assert.Equal("alternative", Assert.Single(duplicate.Track.ExternalIds).Value);
+        Assert.Empty(original.Track.ExternalIds);
+        Assert.Equal(id, duplicate.Track.PreferredLyricsId);
+        Assert.Null(unrelated.Track.PreferredLyricsId);
+        Assert.Null(other.Track.PreferredLyricsId);
+        Assert.Empty(other.Track.ExternalIds);
+        Assert.False(await service.SaveLyricsPreferenceAsync(entry, track, null));
+
+        var later = Assert.Single(service.AddRange(first.Id, [track]));
+        Assert.Equal(id, later.Track.PreferredLyricsId);
+        Assert.Empty(later.Track.ExternalIds);
+        Assert.Null(service.Add(second.Id, original.Track).Track.PreferredLyricsId);
+        await storage.SaveAsync();
+        var restarted = new LibraryService(new JsonLibraryRepository(() => fixture.Root));
+        await restarted.LoadAsync();
+        var after = new PlaylistService(restarted, new FractionalPlaylistOrderingService());
+        var saved = after.GetRequired(first.Id).Items.Where(i => i.Track.Id == track.Id).ToArray();
+        Assert.Equal(3, saved.Length);
+        Assert.All(saved, item => Assert.Equal(id, item.Track.PreferredLyricsId));
+        Assert.All(after.GetRequired(second.Id).Items, item => Assert.Null(item.Track.PreferredLyricsId));
+
+        var current = after.GetItemRequired(first.Id, original.Id);
+        Assert.True(await after.SaveLyricsPreferenceAsync(entry, current.Track, null));
+        Assert.All(saved, item =>
+        {
+            Assert.Null(item.Track.PreferredLyricsId);
+            Assert.DoesNotContain(id, item.Track.ExternalIds);
+        });
+        Assert.True(await after.SaveLyricsPreferenceAsync(entry, current.Track, id));
+        after.UpdateExternalIdentities(first.Id, later.Id, []);
+        Assert.All(saved, item => Assert.Equal(id, item.Track.PreferredLyricsId));
+        Assert.Empty(current.Track.ExternalIds);
+    }
+
+    [Fact]
+    public async Task SavingLyricsPreservesConcurrentPlaybackDiscoveryAndRejectsAStalePreference()
+    {
+        using var fixture = new Fixture();
+        var original = Song("same");
+        var list = fixture.Playlists.Create("songs");
+        var item = fixture.Playlists.Add(list.Id, original);
+        var entry = new PlaylistEntryId(list.Id, item.Id);
+        var playback = new ExternalMusicId("qqmusic", "mid", "song-mid");
+        var lyric = new ExternalMusicId("kugou", "hash", "audio-hash");
+        fixture.Playlists.UpdateExternalIdentities(list.Id, item.Id, [new([playback])]);
+        Assert.True(await fixture.Playlists.SaveLyricsPreferenceAsync(entry, original, lyric));
+        Assert.False(await fixture.Playlists.SaveLyricsPreferenceAsync(entry, original, playback));
+        Assert.Equal(lyric, item.Track.PreferredLyricsId);
+        Assert.Equal(playback, Assert.Single(item.Track.ExternalIds));
+    }
+
+    [Fact]
+    public async Task FailedPreferenceSaveRollsBackAllCopiesAndRejectsInvalidSources()
+    {
+        using var fixture = new Fixture();
+        var song = Song("same");
+        var playlist = fixture.Import(Snapshot(song, song));
+        var entry = new PlaylistEntryId(playlist.Id, playlist.Items[0].Id);
+        var id = new ExternalMusicId("netease", "12", "song-id");
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            fixture.Playlists.SaveLyricsPreferenceAsync(entry, song, id with { Value = "" }));
+        fixture.Repository.FailSave = true;
+        await Assert.ThrowsAsync<IOException>(() =>
+            fixture.Playlists.SaveLyricsPreferenceAsync(entry, song, id));
+        Assert.All(playlist.Items, item =>
+        {
+            Assert.Null(item.Track.PreferredLyricsId);
+            Assert.Empty(item.Track.ExternalIds);
+            Assert.False(item.HasMetadataOverride);
+        });
+    }
+
+    [Fact]
+    public async Task MirroredPlaylistKeepsLocalPreferenceAcrossIdentityChanges()
+    {
+        using var fixture = new Fixture();
+        var id = new ExternalMusicId("test", "123", "song-id");
+        var song = Song("same") with { ExternalIds = [id] };
+        var playlist = fixture.Import(Snapshot(song));
+        var entry = new PlaylistEntryId(playlist.Id, playlist.Items[0].Id);
+        Assert.True(await fixture.Playlists.SaveLyricsPreferenceAsync(entry, song, id));
+        fixture.Provider.Remote = Snapshot(song with { Title = "renamed" }, song);
+        Assert.True((await fixture.Sync.SynchronizeAsync(playlist.Id)).Changed);
+        Assert.Equal("renamed", playlist.Items[0].Track.Title);
+        Assert.All(playlist.Items, item =>
+        {
+            Assert.Equal(id, item.Track.PreferredLyricsId);
+            Assert.False(item.HasMetadataOverride);
+        });
+
+        fixture.Provider.Remote = Snapshot(song with { ExternalIds = [id with { Value = "456" }] }, song);
+        Assert.True((await fixture.Sync.SynchronizeAsync(playlist.Id)).Changed);
+        Assert.All(playlist.Items, item => Assert.Equal(id, item.Track.PreferredLyricsId));
+    }
+
+    [Fact]
+    public async Task SavedPreferenceUpdatesLinkedQueueCopiesOnlyAndSurvivesQueueRestore()
+    {
+        using var fixture = new Fixture();
+        var track = Song("same");
+        var playlist = fixture.Import(Snapshot(track, track));
+        var first = new PlaylistEntryId(playlist.Id, playlist.Items[0].Id);
+        var second = new PlaylistEntryId(playlist.Id, playlist.Items[1].Id);
+        var otherList = fixture.Playlists.Create("other");
+        var other = new PlaylistEntryId(otherList.Id, fixture.Playlists.Add(otherList.Id, track).Id);
+        var queue = new PlaybackQueue();
+        var initial = new PlaybackQueueState
+        {
+            Items =
+            [
+                new() { Track = track, PlaylistEntry = first },
+                new() { Track = track, PlaylistEntry = second },
+                new() { Track = track, PlaylistEntry = other },
+                new() { Track = track }
+            ]
+        };
+        var store = new QueueSettings(initial);
+        await using var settings = new AppSettingsService(store, NullLogger<AppSettingsService>.Instance);
+        await using var engine = new AudioEngine(NullLogger<AudioEngine>.Instance, new System.Net.WebProxy());
+        var registry = new Infrastructure.Plugins.ProviderRegistry([]);
+        var metadata = new MetadataService(registry, new TrackLookupService(registry));
+        var audio = new PlaybackAudioCache(() => fixture.Root, NullLogger<PlaybackAudioCache>.Instance);
+        var resolver = new PlaybackResolver(registry, registry, engine, new(registry, metadata, audio), audio);
+        await using var session = new PlaybackSessionService(fixture.Library, fixture.Playlists, resolver,
+            queue, engine, settings, NullLogger<PlaybackSessionService>.Instance);
+        await session.InitializeAsync();
+        await using var lyrics = new PlaybackLyricsService(session, new LyricsService(registry, metadata));
+
+        var id = new ExternalMusicId("qqmusic", "42", "song-id");
+        Assert.True(await fixture.Playlists.SaveLyricsPreferenceAsync(first, track, id));
+        var items = session.Snapshot.QueueItems;
+        Assert.Equal(initial.Items.Select(i => i.Id), items.Select(i => i.Id));
+        Assert.All(items.Take(2), i => Assert.Equal(id, i.Track.PreferredLyricsId));
+        Assert.All(items.Skip(2), i => Assert.Empty(i.Track.ExternalIds));
+        Assert.False(await lyrics.SetSelectionAsync(session.Snapshot.RequestId, null));
+        Assert.False(await lyrics.SetSelectionAsync(session.Snapshot.RequestId + 1, null));
+        await settings.SaveAsync();
+        var restored = new PlaybackQueue();
+        restored.Restore(store.Queue);
+        Assert.Equal(id, restored.CurrentItem?.Track.PreferredLyricsId);
+
+        fixture.Playlists.UpdateExternalIdentities(playlist.Id, second.ItemId, []);
+        await fixture.Library.SaveAsync();
+        Assert.All(session.Snapshot.QueueItems.Take(2), i => Assert.Equal(id, i.Track.PreferredLyricsId));
+        Assert.All(session.Snapshot.QueueItems, i => Assert.Empty(i.Track.ExternalIds));
+    }
+
+    private sealed class QueueSettings(PlaybackQueueState initial) : ISettingsEntityStore
+    {
+        public PlaybackQueueState Queue { get; private set; } = initial;
+        public Task<T?> LoadAsync<T>(string packageId, string entityName, CancellationToken token = default)
+            where T : class => Task.FromResult(Queue as T);
+        public Task SaveAsync<T>(string packageId, string entityName, T value, CancellationToken token = default)
+            where T : class
+        {
+            if (value is PlaybackQueueState queue) Queue = queue;
+            return Task.CompletedTask;
+        }
     }
 
     private static Track Song(string id) => new() { Id = new("test", id), Title = id };

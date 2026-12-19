@@ -1,5 +1,4 @@
 using Avalonia.Controls;
-using Avalonia.Headless;
 using Avalonia.VisualTree;
 using LemonNeo.Abstractions.Providers;
 using LemonNeo.Desktop.Config;
@@ -11,13 +10,12 @@ using Xunit;
 namespace LemonNeo.Desktop.Tests;
 
 [Collection("Avalonia")]
-public sealed class QrCodeLoginTests
+public sealed class QrCodeLoginTests(AvaloniaFixture fixture)
 {
     [Fact]
     public async Task DialogUsesLocalizedInstructionsAndDisposesSupersededAttempts()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(App));
-        await session.Dispatch<bool>(async () =>
+        await fixture.Session.Dispatch<bool>(async () =>
         {
             using var text = new LocalizationService();
             var provider = new Provider();
@@ -65,8 +63,7 @@ public sealed class QrCodeLoginTests
     [Fact]
     public async Task NetworkRetryKeepsTheDisplayedCodeAndCompletesTheSameAttempt()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(App));
-        await session.Dispatch<bool>(async () =>
+        await fixture.Session.Dispatch<bool>(async () =>
         {
             using var text = new LocalizationService();
             var provider = new Provider { LoadFailures = 1 };
@@ -101,8 +98,7 @@ public sealed class QrCodeLoginTests
     [Fact]
     public async Task PermanentFailuresStopPollingAndShowTheCorrectStage()
     {
-        await using var session = HeadlessUnitTestSession.StartNew(typeof(App));
-        await session.Dispatch<bool>(async () =>
+        await fixture.Session.Dispatch<bool>(async () =>
         {
             using var text = new LocalizationService();
             var provider = new Provider { LoadFailures = 2 };
