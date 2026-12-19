@@ -28,7 +28,6 @@ public static class PackageNames
 {
     public const string Application = "LemonNeo.Application";
     public const string Desktop = "LemonNeo.Desktop";
-    public const string Console = "LemonNeo.Console";
 
     public static bool IsValid(string? value)
     {

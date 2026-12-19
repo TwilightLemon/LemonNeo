@@ -64,7 +64,7 @@ public sealed partial class MetadataService
             else if (!curated) search.Add(ns);
         }
 
-        if (added.Count == 0 && search.Count > 0 && track.Artists.Any(a => !string.IsNullOrWhiteSpace(a.Name)))
+        if (added.Count == 0 && search.Count > 0)
         {
             var lookup = await LookupAsync(track, search, limitPerSource: 1, minimumConfidence: AutomaticThreshold,
                 cancellationToken: token);
@@ -88,7 +88,7 @@ public sealed partial class MetadataService
         }
     }
 
-    internal const double AutomaticThreshold = 0.90;
+    internal const double AutomaticThreshold = 0.80;
 
     internal static bool IsCurated(Track track) =>
         track.ExternalIds.Select(i => i.Namespace).Distinct(StringComparer.OrdinalIgnoreCase).Skip(1).Any();

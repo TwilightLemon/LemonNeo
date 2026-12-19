@@ -27,6 +27,60 @@ public sealed class LocalMusicImportServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task UntaggedFilesKeepTheWholeStemWithoutGuessingAnArtist()
+    {
+        var name = "01. G-DRAGON - POWER (Live)";
+        var playlist = (await _import.ImportAsync([Write(name + ".wav")], [], "Default")).Destination!;
+        var track = Assert.Single(playlist.Items).Track;
+        Assert.Equal(name, track.Title);
+        Assert.Empty(track.Artists);
+        Assert.Null(track.Album);
+        Assert.Equal(name, Providers.MetadataService.GetTrackSearchKeyword(track));
+    }
+
+    [Theory]
+    [InlineData("Tagged", "Performer", "Tagged Performer")]
+    [InlineData("Song", null, "Artist - Song")]
+    [InlineData(null, "Artist", "Artist - Song")]
+    [InlineData(null, null, "Artist - Song")]
+    public async Task WaveTagsOverrideFieldsIndividually(string? title, string? performer, string query)
+    {
+        var path = Write("Artist - Song.wav");
+        using (var writer = new BinaryWriter(File.Create(path)))
+        {
+            writer.Write("RIFF"u8);
+            writer.Write(16036);
+            writer.Write("WAVEfmt "u8);
+            writer.Write(16);
+            writer.Write((short)1);
+            writer.Write((short)1);
+            writer.Write(8000);
+            writer.Write(16000);
+            writer.Write((short)2);
+            writer.Write((short)16);
+            writer.Write("data"u8);
+            writer.Write(16000);
+            writer.Write(new byte[16000]);
+        }
+        using (var audio = TagLib.File.Create(path))
+        {
+            if (title is not null) audio.Tag.Title = title;
+            if (performer is not null) audio.Tag.Performers = [performer];
+            audio.Tag.AlbumArtists = ["Various Artists"];
+            audio.Tag.Album = "Record";
+            audio.Save();
+        }
+
+        var result = await _import.ImportAsync([path], [], "Default");
+        var track = Assert.Single(result.Destination!.Items).Track;
+        Assert.Equal(title ?? "Artist - Song", track.Title);
+        Assert.Equal(performer is null ? [] : new[] { performer }, track.Artists.Select(a => a.Name));
+        Assert.Equal("Record", track.Album?.Title);
+        Assert.Equal(TimeSpan.FromSeconds(1), track.Duration);
+        Assert.Equal(query, Providers.MetadataService.GetTrackSearchKeyword(track));
+    }
+
+    [Fact]
     public async Task DefaultSurvivesRenameReloadAndLanguageChangeWithoutClaimingNamesakesOrCopies()
     {
         var namesake = _playlists.Create("我的歌单");

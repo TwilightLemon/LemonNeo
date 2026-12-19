@@ -1,5 +1,4 @@
 using LemonNeo.Abstractions.Providers;
-using LemonNeo.Core.Exceptions;
 using LemonNeo.Core.Music;
 
 namespace LemonNeo.Application.Providers;
@@ -28,17 +27,28 @@ public sealed partial class MetadataService(IProviderRegistry registry, TrackLoo
             : LookupAsync(track, missing, 20, 0, cancellationToken: cancellationToken, keepAll: true);
     }
 
-    public static MetadataMatch[] BestPerSource(MetadataLookupResult result) =>
-        result.Matches.Where(m => m.Confidence >= BatchThreshold).OrderByDescending(m => m.Confidence)
-            .DistinctBy(m => m.SourceNamespace, StringComparer.OrdinalIgnoreCase).ToArray();
-
     public static IReadOnlyCollection<string> GetSourceNamespaces(IMusicProvider provider) =>
         provider is ISearchProvider scoped && provider is ICatalogProvider
             ? scoped.SearchNamespaces
             : [];
 
+    private static string? GetUnstructuredTitle(Track track)
+    {
+        var path = track.ExternalIds.FirstOrDefault(id =>
+            id.Namespace == MusicIdNamespaces.File && id.Kind == "path")?.Value;
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        var stem = Path.GetFileNameWithoutExtension(path);
+        if (string.IsNullOrWhiteSpace(stem)) return null;
+        // A missing title falls back to the whole stem. Avoid appending an artist already in it.
+        if (!track.Artists.Any(a => !string.IsNullOrWhiteSpace(a.Name))) return stem;
+        if (track.Title != stem) return null;
+        return track.Artists.All(a => !string.IsNullOrWhiteSpace(a.Name) &&
+            stem.Contains(a.Name, StringComparison.OrdinalIgnoreCase)) ? stem : null;
+    }
+
     public static string GetTrackSearchKeyword(Track track)
     {
+        if (GetUnstructuredTitle(track) is { } text) return text;
         return string.Join(" ", new[] { track.Title }.Concat(track.Artists.Select(artist => artist.Name))
             .Select(TrackMatchScorer.SearchText).Where(s => s.Length > 0));
     }
@@ -57,6 +67,7 @@ public sealed partial class MetadataService(IProviderRegistry registry, TrackLoo
         var keyword = string.IsNullOrWhiteSpace(searchKeyword) ? GetTrackSearchKeyword(track) : searchKeyword.Trim();
         if (limitPerSource <= 0 || keyword.Length == 0) return new MetadataLookupResult([], errors);
 
+        var unstructured = GetUnstructuredTitle(track);
         var sources = registry.Providers.SelectMany(provider => GetSourceNamespaces(provider)
             .Where(ns => !string.IsNullOrWhiteSpace(ns))
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -73,7 +84,7 @@ public sealed partial class MetadataService(IProviderRegistry registry, TrackLoo
                 var results = await ((ISearchProvider)provider).SearchAsync(request, cancellationToken);
                 foreach (var candidate in keepAll ? results.Tracks : results.Tracks.DistinctBy(candidate => candidate.Id))
                 {
-                    var (confidence, level) = TrackMatchScorer.Compare(track, candidate);
+                    var (confidence, level) = TrackMatchScorer.Compare(track, candidate, unstructured);
                     if (confidence >= minimumConfidence)
                         matches.Add(new MetadataMatch(provider.Id, sourceNamespace, candidate, confidence, level));
                 }
@@ -94,93 +105,56 @@ public sealed partial class MetadataService(IProviderRegistry registry, TrackLoo
             errors);
     }
 
-    public async Task<(Track Track, MetadataLookupResult Lookup)> MatchAndReplaceAsync(
-        Track track,
-        IReadOnlyList<string>? targetNamespaces,
-        CancellationToken cancellationToken = default)
-    {
-        var candidates = await LookupMissingAsync(track, targetNamespaces, cancellationToken);
-        var reliable = BestPerSource(candidates);
-        var lookup = candidates with { Matches = reliable };
-        var enriched = FillMissing(track, reliable);
-        if (reliable.Length == 0) return (track, lookup);
-        if (enriched.Album is { Id: null } album)
-            enriched = enriched with { Album = await ResolveAlbumAsync(track.Album, album, reliable, cancellationToken) };
-        return (enriched, lookup);
-    }
+    public static bool HasLocalFile(Track track) =>
+        track.Id.ProviderId.Equals("local", StringComparison.OrdinalIgnoreCase) ||
+        track.ExternalIds.Any(id => id.Namespace == MusicIdNamespaces.File && id.Kind == "path");
 
-    public static Track FillMissing(Track track, IEnumerable<MetadataMatch> selections)
+    public static Track ApplyMetadata(Track original, Track candidate, bool replace)
     {
-        var selected = selections.OrderByDescending(m => m.Confidence)
-            .ThenBy(m => m.SourceNamespace, StringComparer.OrdinalIgnoreCase).ToArray();
-        if (selected.Length == 0) return track;
-        var best = selected[0].Track;
-        var album = track.Album;
-        if (best.Album is { } matched && !string.IsNullOrWhiteSpace(matched.Title))
+        var album = original.Album;
+        if (candidate.Album is { } matched && !string.IsNullOrWhiteSpace(matched.Title))
         {
-            if (album is null) album = matched;
-            else if (string.IsNullOrWhiteSpace(album.Title))
-                album = matched with { Id = album.Id ?? matched.Id };
-            else if (album.Id is null && matched.Id is not null && SameAlbumTitle(album, matched))
-                album = album with { Id = matched.Id };
+            if (album is not null && SameAlbumTitle(album, matched))
+                album = (replace ? matched : album) with { Id = album.Id ?? matched.Id };
+            else if (replace || string.IsNullOrWhiteSpace(album?.Title))
+                album = matched;
         }
 
-        var groups = track.ExternalIdentities.ToList();
-        foreach (var match in selected)
-        foreach (var group in match.Track.ExternalIdentities)
+        return original with
         {
-            if (!match.SourceNamespace.Equals(group.Namespace, StringComparison.OrdinalIgnoreCase) ||
-                group.Ids.Any(id => string.IsNullOrWhiteSpace(id.Value)) ||
-                track.ExternalIdentities.Any(g => g.Namespace.Equals(group.Namespace, StringComparison.OrdinalIgnoreCase)))
-                continue;
-            if (!groups.Contains(group)) groups.Add(group);
-        }
-
-        return track with
-        {
-            Title = string.IsNullOrWhiteSpace(track.Title) ? best.Title : track.Title,
-            Artists = track.Artists.Any(a => !string.IsNullOrWhiteSpace(a.Name)) ? track.Artists : best.Artists,
+            Title = (replace || string.IsNullOrWhiteSpace(original.Title)) && !string.IsNullOrWhiteSpace(candidate.Title)
+                ? candidate.Title : original.Title,
+            Artists = (replace || !original.Artists.Any(a => !string.IsNullOrWhiteSpace(a.Name))) &&
+                candidate.Artists.Any(a => !string.IsNullOrWhiteSpace(a.Name)) ? candidate.Artists : original.Artists,
             Album = album,
-            Duration = track.Duration is { Ticks: > 0 } ? track.Duration : best.Duration ?? track.Duration,
-            ArtworkUri = track.ArtworkUri ?? best.ArtworkUri,
-            ExternalIdentities = groups
+            Duration = !HasLocalFile(original) && (replace || original.Duration is not { Ticks: > 0 }) &&
+                candidate.Duration is { Ticks: > 0 } ? candidate.Duration : original.Duration,
+            ArtworkUri = replace ? candidate.ArtworkUri ?? original.ArtworkUri : original.ArtworkUri ?? candidate.ArtworkUri
         };
     }
 
-    private async Task<AlbumRef?> ResolveAlbumAsync(AlbumRef? original, AlbumRef? matched,
-        IReadOnlyList<MetadataMatch> reliable, CancellationToken cancellationToken)
+    // Title and artist together supply 75 points. Weaker originals may contain only a filename.
+    public static Track ApplyBatchMetadata(Track original, Track candidate) =>
+        ApplyMetadata(original, candidate, TrackMatchScorer.Completeness(original) < 75);
+
+    private static bool IsSourceIdentity(MetadataMatch match, ExternalMusicIdentity group) =>
+        match.SourceNamespace.Equals(group.Namespace, StringComparison.OrdinalIgnoreCase) &&
+        group.Ids.All(id => !string.IsNullOrWhiteSpace(id.Value));
+
+    public static bool HasSourceIdentity(MetadataMatch match) =>
+        match.Track.ExternalIdentities.Any(group => IsSourceIdentity(match, group));
+
+    // Confidence controls recommendations only. Reviewers may explicitly select any valid group.
+    public static Track AddSelectedIdentities(Track track, IEnumerable<MetadataMatch> selections)
     {
-        if (matched is null || string.IsNullOrWhiteSpace(matched.Title)) return original;
-        if (matched.Id is not null) return matched;
-        if (original is { Id: { } originalId } && SameAlbumTitle(matched, original))
-            return matched with { Id = originalId };
-
-        foreach (var match in reliable)
+        var groups = track.ExternalIdentities.ToList();
+        foreach (var match in selections.DistinctBy(m => m.SourceNamespace, StringComparer.OrdinalIgnoreCase))
         {
-            if (match.Track.Album is not { } candidate || !SameAlbumTitle(matched, candidate)) continue;
-            if (candidate.Id is { } candidateId) return matched with { Id = candidateId };
-            if (registry.Get(match.MetadataProviderId) is not { } provider ||
-                provider is not (ICatalogProvider and ITrackLookupProvider)) continue;
-
-            var songIds = match.Track.ExternalIds.Where(id =>
-                    string.Equals(id.Namespace, match.SourceNamespace, StringComparison.OrdinalIgnoreCase) &&
-                    id.Kind is "song-mid" or "song-id")
-                .OrderBy(id => id.Kind == "song-mid" ? 0 : 1);
-            foreach (var songId in songIds)
-            {
-                try
-                {
-                    var track = await trackLookup.GetTrackAsync(provider.Id, songId.Value, cancellationToken);
-                    if (track?.Album is { Id: { } id } album && SameAlbumTitle(matched, album))
-                        return matched with { Id = id };
-                }
-                catch (ProviderException)
-                {
-                    // Keep the metadata match even when the source cannot resolve the album.
-                }
-            }
+            if (HasPlatformId(track, match.SourceNamespace)) continue;
+            foreach (var group in match.Track.ExternalIdentities)
+                if (IsSourceIdentity(match, group) && !groups.Contains(group)) groups.Add(group);
         }
-        return matched;
+        return track with { ExternalIdentities = groups };
     }
 
     private static bool SameAlbumTitle(AlbumRef left, AlbumRef right) =>

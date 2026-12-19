@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using LemonNeo.Application.Providers;
 using LemonNeo.Core.Music;
 using LemonNeo.Desktop.Services;
 
@@ -35,6 +36,7 @@ public sealed partial class TrackEditorViewModel : ObservableObject
     public Guid? PlaylistId { get; private set; }
     public Guid? ItemId { get; private set; }
     public bool IsNew { get; }
+    public bool IsLocalFile => MetadataService.HasLocalFile(_snapshot);
     public bool CanUpdate => PlaylistId is not null && ItemId is not null;
     public bool HasMatchedMetadata { get; private set; }
     public string ItemIdentity => ItemId?.ToString() ?? "—";
@@ -48,6 +50,7 @@ public sealed partial class TrackEditorViewModel : ObservableObject
     {
         HasMatchedMetadata = false;
         _snapshot = track;
+        OnPropertyChanged(nameof(IsLocalFile));
         OnPropertyChanged(nameof(PreferredLyricsSource));
         Title = track.Title;
         Artists = string.Join("; ", track.Artists.Select(a => a.Name));
@@ -63,11 +66,14 @@ public sealed partial class TrackEditorViewModel : ObservableObject
     public void ApplyMetadata(Track track)
     {
         HasMatchedMetadata = true;
-        _snapshot = _snapshot with { Artists = track.Artists, Album = track.Album };
-        Title = track.Title;
-        Artists = string.Join("; ", track.Artists.Select(artist => artist.Name));
-        Album = track.Album?.Title ?? "";
-        DurationSeconds = track.Duration?.TotalSeconds.ToString("0.#######", _text.Culture) ?? "";
+        var original = SearchTrack() with { Album = CurrentAlbum() };
+        var matched = MetadataService.ApplyMetadata(original, track, replace: true);
+        _snapshot = _snapshot with { Artists = matched.Artists, Album = matched.Album };
+        Title = matched.Title;
+        Artists = string.Join("; ", matched.Artists.Select(artist => artist.Name));
+        Album = matched.Album?.Title ?? "";
+        if (!IsLocalFile && track.Duration is { Ticks: > 0 } duration)
+            DurationSeconds = duration.TotalSeconds.ToString("0.#######", _text.Culture);
         if (track.ArtworkUri is not null) ArtworkUri = track.ArtworkUri.ToString();
     }
 
@@ -92,6 +98,19 @@ public sealed partial class TrackEditorViewModel : ObservableObject
         OnPropertyChanged(nameof(CanUpdate));
     }
 
+    // Search can run while unrelated draft fields (e.g. duration) are still incomplete.
+    internal Track SearchTrack() => _snapshot with
+    {
+        Title = Title.Trim(),
+        Artists = Artists.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Select(name => _snapshot.Artists.FirstOrDefault(a => a.Name == name) ?? new ArtistRef { Name = name })
+            .ToArray(),
+        ExternalIdentities = _identities
+    };
+
+    private AlbumRef? CurrentAlbum() => string.IsNullOrWhiteSpace(Album) ? null :
+        _snapshot.Album?.Title == Album.Trim() ? _snapshot.Album : new AlbumRef { Title = Album.Trim() };
+
     public Track Build()
     {
         if (string.IsNullOrWhiteSpace(Title) || string.IsNullOrWhiteSpace(ProviderId) ||
@@ -111,15 +130,11 @@ public sealed partial class TrackEditorViewModel : ObservableObject
         if (!string.IsNullOrWhiteSpace(ArtworkUri) && !Uri.TryCreate(ArtworkUri.Trim(), UriKind.Absolute, out artwork))
             throw new ArgumentException(_text[LanguageManager.Keys.ArtworkInvalid]);
 
-        return _snapshot with
+        return SearchTrack() with
         {
-            Id = new MusicItemId(ProviderId.Trim(), TrackId.Trim()), Title = Title.Trim(),
-            Artists = Artists.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
-                .Select(name => _snapshot.Artists.FirstOrDefault(a => a.Name == name) ?? new ArtistRef { Name = name })
-                .ToArray(),
-            Album = string.IsNullOrWhiteSpace(Album) ? null :
-            _snapshot.Album?.Title == Album.Trim() ? _snapshot.Album : new AlbumRef { Title = Album.Trim() },
-            Duration = duration, ArtworkUri = artwork, ExternalIdentities = _identities
+            Id = new MusicItemId(ProviderId.Trim(), TrackId.Trim()),
+            Album = CurrentAlbum(),
+            Duration = IsLocalFile ? _snapshot.Duration : duration, ArtworkUri = artwork
         };
     }
 }

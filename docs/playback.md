@@ -1,6 +1,6 @@
 # Playback requests and notifications
 
-Desktop and Console share the [built-in BASS engine](builtin-audio-engine.md) (in Chinese).
+Desktop uses the [built-in BASS engine](builtin-audio-engine.md) (in Chinese).
 Playback sources and system media controls remain plugin capabilities.
 
 `PlaybackSessionService` owns selection, request cancellation, activation and the current
@@ -28,7 +28,6 @@ current request too. User selections fail on the selected track rather than skip
 
 The desktop permits concurrent command submission; the session replaces old requests.
 System media commands acknowledge submission without waiting for lookup or decoder startup.
-Console commands can still await the request's actual completion.
 
 ## Source resolution and recording IDs
 
@@ -44,8 +43,8 @@ Inspecting and then playing a source pins its group as well as its primary ID.
 
 The resolver checks known IDs across the requested quality order before expanding. Cache
 preference checks all eligible cached qualities first. Otherwise each ID checks its cache at
-the current quality before asking providers. Desktop and Console source inspection use the
-same preferences and first choice, then list remaining known alternatives without committing
+the current quality before asking providers. Desktop source inspection uses the
+same preferences and first choice, then lists remaining known alternatives without committing
 any changes. Playing an inspected source pins the selection.
 
 Playback and lyrics share exact identity lookup. A known song ID or MID can be
@@ -53,11 +52,19 @@ looked up directly to complete another scheme for that recording. The response m
 the original ID. Two or more external namespaces block playback keyword expansion to new platforms.
 A pinned playback ID disables expansion for that playback request.
 
-Automatic search strips bracket annotations from the title and artists. Scoring uses the
-original metadata, checks version labels and duration, and favors the exact album over
-a reissue. Album and duration are omitted from scoring only when the original lacks them.
-A candidate missing either known field receives partial credit for that field.
-For playback, each namespace contributes its highest-scoring candidate at or above 0.90.
+Local import reads the title, performers and album from tags. A missing title falls back
+to the complete filename stem, and missing performers stay empty. With incomplete tags,
+search can use the whole stem. Structured searches use title and artists with bracket
+annotations removed. Explicit user queries are preserved.
+
+Recording comparison awards up to 35 points for title, 40 for artists, 20 for duration
+and 5 for album. A combined label can establish both title and artist in either order.
+Each field counts once. A missing candidate field earns zero points for known evidence.
+Confidence blends the fraction of available points earned (65%) with the fraction of
+all 100 points earned (35%). A title alone scores at most 0.7725. A matching duration
+raises that to 0.8425. Artist conflicts, different editions and conflicting IDs remain
+below the automatic threshold.
+For playback, each namespace contributes its highest-scoring candidate at or above 0.80.
 Ties follow the provider's result order. Explicit keyword searches keep
 the user's query and allow manual selection.
 
@@ -121,7 +128,7 @@ neither an error nor a reason to skip. A user selection replaces the whole autom
 `PlaybackLyricsService` owns automatic lyrics independently of view lifetime. It clears and
 cancels on a new request, starts once when that request reaches successful playback, and
 guards results with the request identity. Pause, resume and seek do not restart lookup.
-Desktop and Console read the same lyrics snapshot. Explicit inspection remains a separate
+Desktop reads the session lyrics snapshot. Explicit inspection remains a separate
 query through `LyricsService`.
 
 `LyricsService` tries `Track.PreferredLyricsId` first, even if the ID is absent from the
@@ -144,14 +151,9 @@ If known IDs fail, lyrics try precise ID completion first, then keyword discover
 multi-platform tracks. Searchable catalogues with supported lyric schemes run concurrently
 in a batch. NetEase runs only if the other catalogues supply no usable lyrics. This ordering
 does not apply to known IDs, manual queries, recording confidence or document quality.
-Automatic searches require artist information and confidence of at least 0.90. A simplified
+Automatic searches require confidence of at least 0.80. A simplified
 query can retry an empty match. Up to three rounds per batch try the highest remaining
 confidence, one candidate per namespace per round.
-
-When a local file's metadata exactly follows the importer's filename split and the usual
-search finds no confident match, lyrics can also match the artist-first filename order.
-This requires a single artist, a file-only identity and durations within two seconds.
-The alternate interpretation is only used for lyrics and preserves the original metadata.
 
 The desktop dialog starts with **Matched sources**. Opening it does not issue a keyword
 search. The current and preferred sources can differ during fallback. **Search more** calls

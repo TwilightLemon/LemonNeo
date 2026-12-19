@@ -20,7 +20,7 @@ public sealed partial class PlaylistService
         if (preferred is not null) ValidateExternalId(preferred);
         var changes = playlist.Items.Where(i => i.Track.Id == original.Id && i.Track.PreferredLyricsId != preferred)
             .Select(i => (i.Id, i.Track, i.Track with { PreferredLyricsId = preferred })).ToArray();
-        return SaveMetadataChangesAsync(playlist.Id, changes, token);
+        return CommitChangesAsync(playlist.Id, changes, lyricsOnly: true, token);
     }
 
     private static Dictionary<MusicItemId, Track> PreferredTracks(Playlist playlist) =>

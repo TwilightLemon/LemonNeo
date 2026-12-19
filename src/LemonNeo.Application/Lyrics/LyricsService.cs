@@ -68,7 +68,7 @@ public sealed partial class LyricsService(IProviderRegistry registry, MetadataSe
             limitPerSource: 15, minimumConfidence: 0, searchKeyword: query, cancellationToken: cancellationToken);
         var matches = result.Matches.SelectMany(match => Sources(match.Track, schemes, match.Confidence)
             .Where(m => m.Id.Namespace.Equals(match.SourceNamespace, StringComparison.OrdinalIgnoreCase))).ToArray();
-        return new(Ranked(ScoreFileOrder(track, matches)).ToArray(), result.SourceErrors);
+        return new(Ranked(matches).ToArray(), result.SourceErrors);
     }
 
     public IReadOnlyList<LyricsMatch> GetSources(Track track, ExternalMusicId? current = null)
@@ -86,36 +86,6 @@ public sealed partial class LyricsService(IProviderRegistry registry, MetadataSe
             if (string.IsNullOrWhiteSpace(id.Value) || !schemes.Any(s => s.Accepts(id))) continue;
             yield return new LyricsMatch(track, id, confidence);
         }
-    }
-
-    private static IEnumerable<LyricsMatch> ScoreFileOrder(Track track, IReadOnlyList<LyricsMatch> matches)
-    {
-        if (matches.Any(m => m.Confidence >= MetadataService.AutomaticThreshold) ||
-            ReversedFileMetadata(track) is not { Duration: { } length } reversed) return matches;
-
-        // Require a measured length on both sides. These results are for lyrics only and cannot
-        // write the reversed fields or a speculative catalogue identity back to the library.
-        return matches.Select(match =>
-        {
-            if (match.Track.Duration is not { Ticks: > 0 } duration ||
-                Math.Abs((duration - length).TotalSeconds) > 2) return match;
-            var score = TrackMatchScorer.Compare(reversed, match.Track).Confidence;
-            return score > match.Confidence ? match with { Confidence = score } : match;
-        });
-    }
-
-    private static Track? ReversedFileMetadata(Track track)
-    {
-        // FolderImportService falls back to "title - artist". Only try "artist - title"
-        // when both fields still agree with that exact filename split.
-        if (track.Id.ProviderId != "local" || track.Duration is not { Ticks: > 0 } ||
-            track.Artists is not [var artist] || string.IsNullOrWhiteSpace(artist.Name) ||
-            track.ExternalIds is not [{ Namespace: MusicIdNamespaces.File, Kind: "path" } file]) return null;
-        var stem = Path.GetFileNameWithoutExtension(file.Value);
-        var separator = stem.LastIndexOf(" -", StringComparison.Ordinal);
-        if (separator <= 0 || stem[..separator].Trim() != track.Title ||
-            stem[(separator + 2)..].Trim() != artist.Name) return null;
-        return track with { Title = artist.Name, Artists = [new() { Name = track.Title }] };
     }
 
     private static IEnumerable<LyricsMatch> Ranked(IEnumerable<LyricsMatch> matches) =>

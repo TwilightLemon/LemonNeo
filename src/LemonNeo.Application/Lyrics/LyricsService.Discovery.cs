@@ -19,7 +19,6 @@ public sealed partial class LyricsService
             .Select(id => new LyricsMatch(track, id, 1)).ToArray();
         if (await ResolveAsync(exact, errors, token, track.Duration) is { } completed) return completed;
 
-        if (!track.Artists.Any(a => !string.IsNullOrWhiteSpace(a.Name))) return null;
         var sources = registry.Providers.SelectMany(MetadataService.GetSourceNamespaces)
             .Intersect(schemes.Select(s => s.Namespace), StringComparer.OrdinalIgnoreCase)
             .Except(track.ExternalIds.Where(id => schemes.Any(s => s.Accepts(id)))
@@ -32,8 +31,7 @@ public sealed partial class LyricsService
             var matches = await SearchBatchAsync(platforms, null);
             if (matches.Count == 0 && !string.IsNullOrWhiteSpace(track.Title))
             {
-                var retry = ReversedFileMetadata(track) is { } reversed
-                    ? MetadataService.GetTrackSearchKeyword(reversed) : TrackMatchScorer.SearchText(track.Title);
+                var retry = TrackMatchScorer.SearchText(track.Title);
                 if (retry != MetadataService.GetTrackSearchKeyword(track))
                     matches = await SearchBatchAsync(platforms, retry);
             }
@@ -56,7 +54,7 @@ public sealed partial class LyricsService
         {
             var results = await Task.WhenAll(platforms.Select(ns => metadata.LookupAsync(track, [ns],
                 limitPerSource: keyword is null ? AutomaticAttempts : 15,
-                minimumConfidence: keyword is null ? MetadataService.AutomaticThreshold : 0,
+                minimumConfidence: MetadataService.AutomaticThreshold,
                 searchKeyword: keyword, cancellationToken: token)));
             foreach (var error in results.SelectMany(r => r.SourceErrors))
                 errors[$"metadata/{error.Key}"] = error.Value;
@@ -64,8 +62,7 @@ public sealed partial class LyricsService
                 .SelectMany(m => Sources(m.Track, schemes, m.Confidence)
                     .Where(hit => hit.Id.Namespace.Equals(m.SourceNamespace, StringComparison.OrdinalIgnoreCase)))
                 .Where(m => !attempted.Contains(MusicCacheIdentity.Normalize(m.Id))).ToArray();
-            return Ranked(keyword is null ? matches : ScoreFileOrder(track, matches))
-                .Where(m => m.Confidence >= MetadataService.AutomaticThreshold).ToList();
+            return Ranked(matches).ToList();
         }
     }
 }

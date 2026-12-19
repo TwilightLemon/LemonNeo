@@ -6,55 +6,97 @@ namespace LemonNeo.Application.Providers;
 
 internal static partial class TrackMatchScorer
 {
-    public static (double Confidence, string Level) Compare(Track original, Track candidate)
+    private const int TitleWeight = 35, ArtistWeight = 40, DurationWeight = 20, AlbumWeight = 5;
+
+    // Only populated fields count here. A candidate can explain a filename during scoring,
+    // but that does not make the original artist tag complete.
+    public static int Completeness(Track track) =>
+        (string.IsNullOrWhiteSpace(track.Title) ? 0 : TitleWeight) +
+        (NormalizeArtists(track).Count > 0 ? ArtistWeight : 0) +
+        (track.Duration is { Ticks: > 0 } ? DurationWeight : 0) +
+        (string.IsNullOrWhiteSpace(track.Album?.Title) ? 0 : AlbumWeight);
+
+    public static (double Confidence, string Level) Compare(Track original, Track candidate, string? unstructured = null)
     {
         // A partial identity collision (e.g. matching MID but a different numeric ID) is unsafe.
         var (shared, conflict) = CompareIdentities(original, candidate);
         if (!conflict && (original.Id == candidate.Id || shared)) return (1, "Same ID");
 
-        // The original determines which evidence is available. Dropping a missing candidate
-        // field from the denominator would let a sparse result tie a confirmed release.
-        var title = CompareTitle(original.Title, candidate.Title);
         var artists = NormalizeArtists(original);
         var candidateArtists = NormalizeArtists(candidate);
-        var artist = artists.Count > 0 && candidateArtists.Count > 0
-            ? (double)artists.Count(candidateArtists.Contains) / Math.Max(artists.Count, candidateArtists.Count)
-            : (double?)null;
+        var artistOverlap = artists.Count(candidateArtists.Contains);
+        var artist = artists.Count == 0 ? 0d : (double)artistOverlap / Math.Max(artists.Count, candidateArtists.Count);
+        var title = CompareTitle(original.Title, candidate.Title);
+        // A combined label can verify both fields, in either order. Never override a conflicting tag.
+        var combined = (artists.Count == 0 || artist == 1) &&
+            (MatchesLabel(original.Title, candidate) ||
+             title == 1 && unstructured is not null && MatchesLabel(unstructured, candidate));
+        if (combined) title = artist = 1;
+
         var album = CompareAlbum(original.Album?.Title, candidate.Album?.Title);
         var duration = CompareDuration(original.Duration, candidate.Duration);
-        var confidence = title * 0.48;
-        var weight = 0.48;
-        Add(artist, 0.42);
-        Add(duration, 0.25);
-        Add(album, 0.08);
-        confidence /= weight;
+        // Score each field once. Missing candidate data earns no credit for known evidence.
+        var available = TitleWeight + (artists.Count > 0 || combined ? ArtistWeight : 0) +
+            (duration.HasValue ? DurationWeight : 0) + (album.HasValue ? AlbumWeight : 0);
+        var earned = title * TitleWeight + artist * ArtistWeight +
+            duration.GetValueOrDefault() * DurationWeight + album.GetValueOrDefault() * AlbumWeight;
+        var confidence = 0.65 * earned / available + 0.35 * earned / 100;
 
         if (title < 0.82) confidence = Math.Min(confidence, 0.69);
-        if (artist is null or < 1) confidence = Math.Min(confidence, 0.79);
+        if (artists.Count > 0 && artist < 1) confidence = Math.Min(confidence, 0.79);
         if (conflict) return (Math.Min(confidence, 0.74), "Different song ID");
 
         var editions = Editions(original);
         if (!editions.SetEquals(Editions(candidate)) ||
-            editions.Count > 0 && EditionTitle(original.Title) != EditionTitle(candidate.Title))
+            editions.Count > 0 && !combined && EditionTitle(original.Title) != EditionTitle(candidate.Title))
             return (Math.Min(confidence, 0.74), "Different edition");
-        if (duration is 0) return (Math.Min(confidence, 0.74), "Different duration");
-        if (duration is 0.5) confidence = Math.Min(confidence, 0.84);
+        if (duration is 0 && candidate.Duration is { Ticks: > 0 }) return (Math.Min(confidence, 0.74), "Different duration");
+        if (duration is 0.5) confidence = Math.Min(confidence, 0.79);
 
         return (Math.Min(confidence, 0.99), confidence switch
         {
             >= 0.90 => "High",
-            >= 0.85 => "Likely",
+            >= MetadataService.AutomaticThreshold => "Likely",
             > 0 => "Possible",
             _ => "No match"
         });
+    }
 
-        void Add(double? value, double fieldWeight)
+    private static bool MatchesLabel(string label, Track candidate)
+    {
+        var title = Normalize(candidate.Title);
+        var artist = string.Concat(candidate.Artists.Select(a => Normalize(SearchText(a.Name))));
+        if (title.Length == 0 || artist.Length == 0) return false;
+
+        // Require a real separator at the field boundary, even after punctuation normalization.
+        var text = label.Normalize(NormalizationForm.FormKC);
+        if (MatchesPair(text)) return true;
+        var simplified = LabelDecoration().Replace(text, "");
+        return simplified != text && MatchesPair(simplified);
+
+        bool MatchesPair(string value)
         {
-            if (value is not { } score) return;
-            confidence += score * fieldWeight;
-            weight += fieldWeight;
+            var parts = LabelSeparator().Split(value).Select(Normalize).ToArray();
+            var full = string.Concat(parts);
+            var artistFirst = full == artist + title;
+            var titleFirst = full == title + artist;
+            if (!artistFirst && !titleFirst) return false;
+            var offset = 0;
+            foreach (var part in parts)
+            {
+                offset += part.Length;
+                if (artistFirst && offset == artist.Length || titleFirst && offset == title.Length) return true;
+            }
+            return false;
         }
     }
+
+    // Ignore explicit track numbers and format labels only when testing a complete artist/title pair.
+    [GeneratedRegex(@"^\s*\d{1,3}\s*[.、-]\s*|\s*\[(?:flac|mp3|wav|ape|aac)\]\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex LabelDecoration();
+
+    [GeneratedRegex(@"[^\p{L}\p{N}]+")]
+    private static partial Regex LabelSeparator();
 
     internal static string SearchText(string text)
     {
@@ -91,7 +133,7 @@ internal static partial class TrackMatchScorer
     {
         if (string.IsNullOrWhiteSpace(left)) return null;
         const double unconfirmedRelease = 0.4;
-        if (string.IsNullOrWhiteSpace(right)) return unconfirmedRelease;
+        if (string.IsNullOrWhiteSpace(right)) return 0;
         // A deluxe/radio reissue can share title, artist and millisecond duration with the
         // original. Reserve enough of the album weight to distinguish an exact release.
         var similarity = CompareTitle(left, right);
@@ -101,7 +143,7 @@ internal static partial class TrackMatchScorer
     private static double? CompareDuration(TimeSpan? left, TimeSpan? right)
     {
         if (left is not { TotalSeconds: > 0 } actual) return null;
-        if (right is not { TotalSeconds: > 0 } candidate) return 0.8;
+        if (right is not { TotalSeconds: > 0 } candidate) return 0;
         var difference = Math.Abs((actual - candidate).TotalSeconds);
         return difference switch
         {

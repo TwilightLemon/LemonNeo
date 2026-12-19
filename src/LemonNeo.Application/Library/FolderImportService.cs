@@ -30,17 +30,6 @@ public sealed class FolderImportService(
     Func<string> getCacheDirectory,
     ILogger<FolderImportService> logger)
 {
-    public async Task<FolderImportResult> ImportAsync(
-        string directoryPath,
-        string? playlistName = null,
-        bool recursive = true,
-        CancellationToken cancellationToken = default)
-    {
-        var scan = await ScanAsync(directoryPath, recursive, cancellationToken);
-        cancellationToken.ThrowIfCancellationRequested();
-        return ImportScan(scan, playlistName);
-    }
-
     /// <summary>Reads local files without changing the shared library.</summary>
     public async Task<FolderScanResult> ScanAsync(
         string directoryPath,
@@ -115,16 +104,12 @@ public sealed class FolderImportService(
     {
         var fullPath = Path.GetFullPath(path);
         var fileName = Path.GetFileNameWithoutExtension(fullPath);
-        var separator = fileName.LastIndexOf(" -", StringComparison.Ordinal);
-        var title = separator > 0 ? fileName[..separator].Trim() : fileName.Trim();
-        var artist = separator > 0 ? fileName[(separator + 2)..].Trim() : null;
         var normalizedPath = OperatingSystem.IsWindows() ? fullPath.ToUpperInvariant() : fullPath;
         var id = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(normalizedPath)));
         var fallback = new Track
         {
             Id = new MusicItemId("local", id),
-            Title = string.IsNullOrWhiteSpace(title) ? Path.GetFileName(fullPath) : title,
-            Artists = string.IsNullOrWhiteSpace(artist) ? [] : [new ArtistRef { Name = artist }],
+            Title = string.IsNullOrWhiteSpace(fileName) ? Path.GetFileName(fullPath) : fileName,
             ExternalIds = [new ExternalMusicId(MusicIdNamespaces.File, fullPath, "path")]
         };
 
@@ -133,13 +118,10 @@ public sealed class FolderImportService(
             using var file = File.Create(fullPath, ReadStyle.Average);
             var tag = file.Tag;
             var artists = CleanNames(tag.Performers);
-            if (artists.Length == 0) artists = CleanNames(tag.AlbumArtists);
             return fallback with
             {
                 Title = CleanText(tag.Title) ?? fallback.Title,
-                Artists = artists.Length > 0
-                    ? artists.Select(name => new ArtistRef { Name = name }).ToArray()
-                    : fallback.Artists,
+                Artists = artists.Select(name => new ArtistRef { Name = name }).ToArray(),
                 Album = CleanText(tag.Album) is { } album ? new AlbumRef { Title = album } : null,
                 Duration = file.Properties.Duration > TimeSpan.Zero ? file.Properties.Duration : null,
                 ArtworkUri = ReadArtwork(tag.Pictures)

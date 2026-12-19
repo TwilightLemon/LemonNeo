@@ -7,17 +7,21 @@ using LemonNeo.Desktop.ViewModels.Shared;
 
 namespace LemonNeo.Desktop.ViewModels.Metadata;
 
-public sealed class MatchChoice(MetadataMatch? match, LocalizationService text, ArtworkService? loader)
+public sealed class MatchChoice(MetadataMatch? match, LocalizationService text, ArtworkService? loader, bool showSource = false)
 {
     public MetadataMatch? Match => match;
     public ArtworkService? Loader => loader;
     public Uri? Cover => match?.Track.ArtworkUri;
     public bool HasTrack => match is not null;
-    public string Score => match?.Confidence.ToString("P0", text.Culture) ?? "";
+    public string Score => match is null ? "" :
+        match.Confidence > MetadataService.BatchThreshold && Math.Round(match.Confidence, 2) == MetadataService.BatchThreshold
+            ? ">" + MetadataService.BatchThreshold.ToString("P0", text.Culture)
+            : match.Confidence.ToString("P0", text.Culture);
     public string Title => match is null ? text["MatchIgnore"] :
         $"{match.Track.Title}  ·  {string.Join(" / ", match.Track.Artists.Select(a => a.Name))}";
     public string Details => match is null ? "" : string.Join("  ·  ", new[]
     {
+        showSource ? match.SourceNamespace : null,
         match.Track.Album?.Title,
         match.Track.Duration is { } length ? TrackRow.FormatTime(length) : null,
         match.Track.Id.RemoteId
@@ -26,23 +30,24 @@ public sealed class MatchChoice(MetadataMatch? match, LocalizationService text, 
         string.Join("\n", match.Track.ExternalIds.Select(id => $"{id.Namespace} / {id.Kind}   {id.Value}"));
 }
 
-public sealed class MatchPlatform : ObservableObject
+public sealed class MatchSelector : ObservableObject
 {
     private readonly Action _changed;
     private MatchChoice _selection;
 
-    public MatchPlatform(string ns, MetadataMatch[] matches, bool existing, LocalizationService text,
-        ArtworkService? loader, Action changed)
+    public MatchSelector(string label, MetadataMatch[] matches, bool existing, LocalizationService text,
+        ArtworkService? loader, Action changed, bool metadata = false)
     {
-        Namespace = ns;
+        Label = label;
         _changed = changed;
-        Choices = [new MatchChoice(null, text, loader), .. matches.Select(m => new MatchChoice(m, text, loader))];
-        _selection = Choices.FirstOrDefault(c => c.Match?.Confidence >= MetadataService.BatchThreshold) ?? Choices[0];
+        Choices = [new MatchChoice(null, text, loader), .. matches.Select(m => new MatchChoice(m, text, loader, showSource: metadata))];
+        _selection = HasChoices && (metadata || matches[0].Confidence > MetadataService.BatchThreshold)
+            ? Choices[1] : Choices[0];
         Status = existing ? text["MatchHasId"] : matches.Length == 0 ? text["NoMatchesYet"] :
             text.Format("MatchCandidates", matches.Length);
     }
 
-    public string Namespace { get; }
+    public string Label { get; }
     public string Status { get; }
     public bool HasChoices => Choices.Length > 1;
     public MatchChoice[] Choices { get; }
@@ -53,10 +58,11 @@ public sealed class MatchPlatform : ObservableObject
     }
 }
 
-public sealed class MatchField(string label, string original, string suggestion, Action changed, bool identifier = false) : ObservableObject
+public sealed class MatchField(string label, string original, string suggestion, Action changed, bool identifier = false, bool readOnly = false) : ObservableObject
 {
     private readonly string _suggestion = suggestion;
     private string _value = suggestion;
+    public bool IsReadOnly => readOnly;
     public string Label => label;
     public int LabelSpan => identifier ? 2 : 1;
     public bool ShowBefore => !identifier;
@@ -68,7 +74,7 @@ public sealed class MatchField(string label, string original, string suggestion,
         get => _value;
         set
         {
-            if (!SetProperty(ref _value, value ?? "")) return;
+            if (IsReadOnly || !SetProperty(ref _value, value ?? "")) return;
             OnPropertyChanged(nameof(Changed));
             changed();
         }
@@ -82,7 +88,8 @@ public sealed class MatchTrackDraft : ObservableObject
     private readonly Action _changed;
     private readonly Track _original;
     private Track _suggestion;
-    private bool _included = true;
+    private bool _included;
+    private Track _identityDraft;
     private MetadataLookupResult? _result;
     private string[] _targets = [];
     private MatchField[] _fields = [];
@@ -91,7 +98,7 @@ public sealed class MatchTrackDraft : ObservableObject
     public MatchTrackDraft(Guid itemId, Track track, LocalizationService text, ArtworkService? loader, Action changed)
     {
         ItemId = itemId;
-        _original = _suggestion = track;
+        _original = _suggestion = _identityDraft = track;
         _text = text;
         _changed = changed;
         Loader = loader;
@@ -103,13 +110,13 @@ public sealed class MatchTrackDraft : ObservableObject
     public ArtworkService? Loader { get; }
     public Uri? Cover => _suggestion.ArtworkUri;
     public string Artists => string.Join(" / ", Original.Artists.Select(a => a.Name));
-    public IReadOnlyList<MatchPlatform> Platforms { get; private set; } = [];
+    public MatchSelector? Metadata { get; private set; }
+    public IReadOnlyList<MatchSelector> Platforms { get; private set; } = [];
     public IReadOnlyList<MatchField> Fields => _fields;
     public IReadOnlyList<MatchField> AddedIds => _ids;
     private static string IdLabel(ExternalMusicId id) => string.IsNullOrWhiteSpace(id.Kind) ? id.Namespace : $"{id.Namespace} / {id.Kind}";
     public bool HasExistingIds => Original.ExternalIds.Count > 0;
     public string ExistingIds => string.Join("\n", Original.ExternalIds.Select(id => $"{IdLabel(id)}    {id.Value}"));
-    public bool HasIds => _ids.Length > 0 || Original.ExternalIds.Count > 0;
     public string Errors => _result is null ? "" :
         string.Join("\n", _result.SourceErrors.Select(e => $"{e.Key} · {e.Value}"));
     public bool HasErrors => _result?.SourceErrors.Count > 0;
@@ -122,16 +129,16 @@ public sealed class MatchTrackDraft : ObservableObject
     public bool Included
     {
         get => _included && HasChanges;
-        set { if (HasChanges && SetProperty(ref _included, value)) _changed(); }
+        set
+        {
+            if (!HasChanges || !SetProperty(ref _included, value)) return;
+            _changed();
+        }
     }
     public string Status => !Ready ? "" : HasChanges ? _text["MatchPending"] :
         _targets.All(ns => MetadataService.HasPlatformId(Original, ns)) ? _text["MatchHasId"] :
-        HasErrors ? _text["MatchError"] : Platforms.Any(p => p.Selection.HasTrack) ?
+        HasErrors ? _text["MatchError"] : Metadata?.HasChoices == true ?
             _text["MatchUnchanged"] : _text["MatchFailed"];
-    public string BestSource => Platforms.Select(p => p.Selection.Match).OfType<MetadataMatch>()
-        .OrderByDescending(m => m.Confidence).ThenBy(m => m.SourceNamespace, StringComparer.OrdinalIgnoreCase)
-        .FirstOrDefault()?.SourceNamespace ?? "";
-    public string SourceLabel => BestSource.Length > 0 ? _text.Format("MatchSuggestedBy", BestSource) : _text["MatchResults"];
     public IRelayCommand ResetCommand { get; }
 
     public void SetResults(string[] targets, MetadataLookupResult result)
@@ -147,12 +154,21 @@ public sealed class MatchTrackDraft : ObservableObject
     private void Reset()
     {
         if (_result is null) return;
-        Platforms = _targets.Select(ns => new MatchPlatform(ns,
-            _result.Matches.Where(m => ns.Equals(m.SourceNamespace, StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(m => m.Confidence).ToArray(),
-            MetadataService.HasPlatformId(Original, ns), _text, Loader, () => Rebuild(true))).ToArray();
+        var matches = _result.Matches.Where(m => _targets.Contains(m.SourceNamespace, StringComparer.OrdinalIgnoreCase)
+                && !MetadataService.HasPlatformId(Original, m.SourceNamespace))
+            .OrderByDescending(m => m.Confidence).ThenBy(m => m.SourceNamespace, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        Metadata = new MatchSelector(_text["MetadataSources"], matches, false, _text, Loader,
+            () => RebuildMetadata(true), metadata: true);
+        Platforms = _targets.Select(ns => new MatchSelector(ns,
+            matches.Where(m => ns.Equals(m.SourceNamespace, StringComparison.OrdinalIgnoreCase) &&
+                MetadataService.HasSourceIdentity(m)).ToArray(),
+            MetadataService.HasPlatformId(Original, ns), _text, Loader, () => RebuildIds(true))).ToArray();
+        _included = true;
+        OnPropertyChanged(nameof(Metadata));
         OnPropertyChanged(nameof(Platforms));
-        Rebuild(false);
+        RebuildMetadata(false);
+        RebuildIds(false);
     }
 
     private string[] Values(Track t) =>
@@ -161,29 +177,34 @@ public sealed class MatchTrackDraft : ObservableObject
         t.Duration?.TotalSeconds.ToString("0.#######", _text.Culture) ?? "", t.ArtworkUri?.ToString() ?? ""
     ];
 
-    private void Rebuild(bool preserveEdits)
+    private void RebuildMetadata(bool preserveEdits)
     {
-        var chosen = Platforms.Select(p => p.Selection.Match).OfType<MetadataMatch>();
-        var previous = _suggestion;
-        _suggestion = MetadataService.FillMissing(Original, chosen);
+        _suggestion = Metadata?.Selection.Match is { } match
+            ? MetadataService.ApplyBatchMetadata(Original, match.Track) : Original;
         var before = Values(Original);
         var after = Values(_suggestion);
         string[] labels = ["TrackTitle", "ArtistsLabel", "AlbumLabel", "DurationSecondsLabel", "ArtworkUriLabel"];
         _fields = labels.Select((key, i) =>
         {
-            var field = new MatchField(_text[key], before[i], after[i], NotifyDraft);
+            var field = new MatchField(_text[key], before[i], after[i], NotifyDraft,
+                readOnly: key == "DurationSecondsLabel" && MetadataService.HasLocalFile(Original));
             if (preserveEdits && _fields[i].Edited) field.Value = _fields[i].Value;
             return field;
         }).ToArray();
-        var oldIds = previous.ExternalIds.Skip(Original.ExternalIds.Count).Zip(_ids).ToArray();
-        _ids = _suggestion.ExternalIds.Skip(Original.ExternalIds.Count).Select(id =>
+        OnPropertyChanged(nameof(Fields));
+        OnPropertyChanged(nameof(Cover));
+        NotifyDraft();
+    }
+
+    private void RebuildIds(bool preserveEdits)
+    {
+        var oldIds = _identityDraft.ExternalIds.Skip(Original.ExternalIds.Count).Zip(_ids).ToArray();
+        var chosen = Platforms.Select(p => p.Selection.Match).OfType<MetadataMatch>();
+        _identityDraft = MetadataService.AddSelectedIdentities(Original, chosen);
+        _ids = _identityDraft.ExternalIds.Skip(Original.ExternalIds.Count).Select(id =>
             preserveEdits && oldIds.FirstOrDefault(pair => pair.First == id).Second is { } retained
                 ? retained : new MatchField(IdLabel(id), "", id.Value, NotifyDraft, identifier: true)).ToArray();
-        OnPropertyChanged(nameof(Fields));
         OnPropertyChanged(nameof(AddedIds));
-        OnPropertyChanged(nameof(HasIds));
-        OnPropertyChanged(nameof(Cover));
-        OnPropertyChanged(nameof(SourceLabel));
         NotifyDraft();
     }
 
@@ -222,7 +243,7 @@ public sealed class MatchTrackDraft : ObservableObject
         }
         var groups = Original.ExternalIdentities.ToList();
         var index = 0;
-        foreach (var group in track.ExternalIdentities.Skip(Original.ExternalIdentities.Count))
+        foreach (var group in _identityDraft.ExternalIdentities.Skip(Original.ExternalIdentities.Count))
         {
             var ids = group.Ids.Select(id => id with { Value = _ids[index++].Value.Trim() })
                 .Where(id => id.Value.Length != 0).ToArray();

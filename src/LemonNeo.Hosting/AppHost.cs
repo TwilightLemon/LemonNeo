@@ -12,7 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace LemonNeo.Hosting;
 
-/// <summary>The shared Desktop/Console owner of configuration, plugins, playback and shutdown.</summary>
+/// <summary>The desktop owner of configuration, plugins, playback and shutdown.</summary>
 public class AppHost : IAsyncDisposable
 {
     private readonly SemaphoreSlim _initializeGate = new(1, 1);
