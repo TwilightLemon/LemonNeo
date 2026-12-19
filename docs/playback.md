@@ -48,9 +48,9 @@ the current quality before asking providers. Desktop and Console source inspecti
 same preferences and first choice, then list remaining known alternatives without committing
 any changes. Playing an inspected source pins the selection.
 
-Playback and lyrics share `MetadataService.ExpandAsync`. A known song ID or MID can be
+Playback and lyrics share exact identity lookup. A known song ID or MID can be
 looked up directly to complete another scheme for that recording. The response must contain
-the original ID. Two or more external namespaces block keyword expansion to new platforms.
+the original ID. Two or more external namespaces block playback keyword expansion to new platforms.
 A pinned playback ID disables expansion for that playback request.
 
 Automatic search strips bracket annotations from the title and artists. Scoring uses the
@@ -62,8 +62,7 @@ Ties follow the provider's result order. Explicit keyword searches keep
 the user's query and allow manual selection.
 
 Only the winning platform's compatible IDs are eligible for writeback, including both QQ
-song ID and MID. Playback commits after activation. Lyrics commit after a valid result for
-the current request and track snapshot, scoped to the active playlist entry and queue.
+song ID and MID. Playback commits after activation. Lyrics never write external identities.
 A temporary queue item only updates itself. Failed, cancelled and preview-only lookups cannot
 commit. Existing conflicting values and concurrent edits are protected. A later lookup can
 restore a deleted ID. The track's native identity and descriptive metadata stay intact.
@@ -125,12 +124,11 @@ guards results with the request identity. Pause, resume and seek do not restart 
 Desktop and Console read the same lyrics snapshot. Explicit inspection remains a separate
 query through `LyricsService`.
 
-`LyricsService` tries `Track.PreferredLyricsId` first when it belongs to the recording.
-If unavailable, it keeps the preference and tries the remaining IDs without repeating the
-failed request. Automatic matching uses the track's known IDs and the schemes advertised
-by each `ILyricsProvider.AcceptedIdSchemes` collection.
-Each provider receives a single matching `ExternalMusicId` and the recording duration
-through `GetLyricsAsync`. Playback uses the live duration when available.
+`LyricsService` tries `Track.PreferredLyricsId` first, even if the ID is absent from the
+playback identities. Automatic matches and explicit selections use this same field.
+A failed request or unavailable provider allows temporary fallback while preserving the
+saved ID. A definite miss allows a successful replacement. Each provider receives one
+matching ID. The host uses the live duration when available for matching and validation.
 Native track IDs have the explicit `track-id` kind;
 other kinds must be declared in the track's external IDs rather than inferred from a platform name.
 
@@ -142,31 +140,30 @@ Empty auxiliary data is ignored. Provider ID and remote ID give a stable final t
 A cached result with word timing, translation and romanization can return without network requests.
 Automatic lookup rejects nonempty lines starting over eight seconds past the end of the recording.
 
-If known sources fail or return no usable document, the host tries metadata expansion for
-supported schemes via the same metadata service used by the track editor. The restrictions on curated identities still apply.
-With artist information, the host scores keyword results against the original title, artists,
-album, version and duration. For tracks without supported IDs, a search with no reliable result
-can retry with the title alone, even when one source failed. Both queries require confidence of at least 0.90 for automatic
-selection. Up to three rounds try the highest remaining score, one candidate per namespace in
-each round. Tied documents use the usual synchronization and auxiliary preferences.
+If known IDs fail, lyrics try precise ID completion first, then keyword discovery even for
+multi-platform tracks. Searchable catalogues with supported lyric schemes run concurrently
+in a batch. NetEase runs only if the other catalogues supply no usable lyrics. This ordering
+does not apply to known IDs, manual queries, recording confidence or document quality.
+Automatic searches require artist information and confidence of at least 0.90. A simplified
+query can retry an empty match. Up to three rounds per batch try the highest remaining
+confidence, one candidate per namespace per round.
 
 When a local file's metadata exactly follows the importer's filename split and the usual
 search finds no confident match, lyrics can also match the artist-first filename order.
 This requires a single artist, a file-only identity and durations within two seconds.
-The alternate interpretation is only used for lyrics and leaves the library unchanged.
+The alternate interpretation is only used for lyrics and preserves the original metadata.
 
 The desktop dialog starts with **Matched sources**. Opening it does not issue a keyword
 search. The current and preferred sources can differ during fallback. **Search more** calls
 `MetadataService.LookupAsync` and filters out known IDs. Lower-confidence matches are
-available for manual preview. Only applying a valid result adds the selected identity group,
-including sibling IDs that may enable another playback source. Previewing does not change
-the library or the current audio stream.
+available for manual preview. Preview can populate the document cache. Applying a result
+changes only the lyric preference. **Match automatically** bypasses the saved ID once
+and remembers a successful match.
 
 The preference is a nullable external music ID on each track snapshot. All occurrences
 of the same native `MusicItemId` within one playlist share the choice, including newly
 added copies. Other playlists are independent. Temporary choices stay with the queue item.
-Resetting the preference keeps external IDs. Removing the selected identity resets the
-preference. Older libraries default to automatic selection. Clearing cached documents
+Editing external identities preserves the lyric preference. Older libraries default to automatic selection. Clearing cached documents
 preserves preferences. Legacy preview builds stored entire documents in `Lyrics/Selections/`.
 These files lack playlist ownership and are ignored. Select a source again after upgrading.
 
@@ -179,7 +176,7 @@ is treated as a miss.
 
 Lyricify accepts lyric ID schemes from eight platforms.
 QQ lyrics use `qqmusic:song-id`. Kugou resolves download credentials by audio hash and
-ranks editions by recording duration and provider score. Download credentials, decryption
+tries up to three candidates in server order. Download credentials, decryption
 and parsing stay inside the plugin.
 
 ## Build

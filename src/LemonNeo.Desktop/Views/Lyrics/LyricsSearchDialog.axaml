@@ -97,7 +97,7 @@
         </Grid>
         <Grid Grid.Row="3" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
             <Button Name="AutomaticButton" Classes="ghost compact" Click="OnAutomatic" IsVisible="False"
-                    Content="{Translate {x:Static i18n:LanguageManager+Keys.MatchReset}}" />
+                    Content="{Translate {x:Static i18n:LanguageManager+Keys.LyricsAutomaticSource}}" />
             <TextBlock Name="SaveHint" Grid.Column="1" Classes="caption" VerticalAlignment="Center" TextWrapping="Wrap" />
             <Button Grid.Column="2" Click="OnCancel" IsCancel="True" Content="{Translate {x:Static i18n:LanguageManager+Keys.Cancel}}" />
             <Button Grid.Column="3" Name="ApplyButton" Classes="primary" Click="OnApply" IsEnabled="False"

@@ -53,10 +53,7 @@ public sealed class LyricifyLyricsPlugin : ILemonPlugin, IMusicProvider, ILyrics
         new(MusicIdNamespaces.LrcLib, "lyrics-id")
     ];
 
-    public Task<LemonLyrics?> GetLyricsAsync(ExternalMusicId musicId, CancellationToken cancellationToken = default) =>
-        GetLyricsAsync(musicId, null, cancellationToken);
-
-    public Task<LemonLyrics?> GetLyricsAsync(ExternalMusicId musicId, TimeSpan? duration, CancellationToken cancellationToken)
+    public Task<LemonLyrics?> GetLyricsAsync(ExternalMusicId musicId, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var scheme = AcceptedIdSchemes.FirstOrDefault(candidate => candidate.Accepts(musicId));
@@ -67,7 +64,7 @@ public sealed class LyricifyLyricsPlugin : ILemonPlugin, IMusicProvider, ILyrics
         {
             MusicIdNamespaces.QQMusic => FetchQqAsync(id, cancellationToken),
             MusicIdNamespaces.NeteaseMusic => FetchNeteaseAsync(id, cancellationToken),
-            MusicIdNamespaces.KugouMusic => FetchKugouAsync(id, duration, cancellationToken),
+            MusicIdNamespaces.KugouMusic => FetchKugouAsync(id, cancellationToken),
             MusicIdNamespaces.AppleMusic => FetchAppleAsync(id, cancellationToken),
             MusicIdNamespaces.Spotify => FetchSpotifyAsync(id, cancellationToken),
             MusicIdNamespaces.Musixmatch => FetchMusixmatchAsync(id, cancellationToken),
@@ -99,28 +96,14 @@ public sealed class LyricifyLyricsPlugin : ILemonPlugin, IMusicProvider, ILyrics
         return Parse(raw, type, id, translation, romanization);
     }
 
-    private static async Task<KugouCandidate[]> FindKugouAsync(string hash, TimeSpan? duration,
-        CancellationToken token)
+    private static async Task<LemonLyrics?> FetchKugouAsync(ExternalMusicId id, CancellationToken token)
     {
-        token.ThrowIfCancellationRequested();
-        int? milliseconds = duration?.TotalMilliseconds is > 0 and <= int.MaxValue
-            ? (int)duration.Value.TotalMilliseconds : null;
-        var response = await new KugouApi().GetSearchLyrics(
-            null, milliseconds, hash)
-            .WaitAsync(RequestTimeout, token);
-        return (response?.Candidates ?? []).Where(c => !string.IsNullOrWhiteSpace(c.Id) &&
-                !string.IsNullOrWhiteSpace(c.AccessKey))
-            .OrderBy(c => milliseconds.HasValue && c.Duration > 0
-                ? Math.Abs(milliseconds.Value - c.Duration) : int.MaxValue)
-            .ThenByDescending(c => c.Score).DistinctBy(c => c.Id).ToArray();
-    }
-
-    private static async Task<LemonLyrics?> FetchKugouAsync(ExternalMusicId id, TimeSpan? duration, CancellationToken token)
-    {
-        var candidates = await FindKugouAsync(id.Value, duration, token);
+        var response = await new KugouApi().GetSearchLyrics(hash: id.Value).WaitAsync(RequestTimeout, token);
+        // Preserve the server's recommendation. Catalogue durations may be rounded to seconds.
+        var candidates = (response?.Candidates ?? []).Where(c => !string.IsNullOrWhiteSpace(c.Id) &&
+            !string.IsNullOrWhiteSpace(c.AccessKey)).DistinctBy(c => c.Id).Take(3);
         Exception? failure = null;
-        foreach (var candidate in candidates.Where(c => duration is not { Ticks: > 0 } length ||
-                     c.Duration <= 0 || Math.Abs(c.Duration - length.TotalMilliseconds) <= 8000).Take(3))
+        foreach (var candidate in candidates)
         {
             try
             {

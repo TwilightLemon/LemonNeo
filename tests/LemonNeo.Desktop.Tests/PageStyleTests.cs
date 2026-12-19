@@ -169,7 +169,7 @@ public sealed class PageStyleTests(AvaloniaFixture fixture)
             foreach (var button in remaining) button.Command!.Execute(button.CommandParameter);
             page.UpdateLayout();
             Assert.Empty(editor.Build().ExternalIdentities);
-            Assert.Equal(text[LanguageManager.Keys.LyricsAutomaticSource], editor.PreferredLyricsSource);
+            Assert.Contains("256080893", editor.PreferredLyricsSource);
             Assert.Empty(section.GetVisualDescendants().OfType<Button>());
             Assert.Contains(section.GetVisualDescendants().OfType<TextBlock>(),
                 block => block.IsVisible && block.Text == text[LanguageManager.Keys.NoExternalIdentities]);

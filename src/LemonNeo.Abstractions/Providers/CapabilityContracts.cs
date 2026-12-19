@@ -129,10 +129,6 @@ public interface ILyricsProvider
     Task<Lyrics?> GetLyricsAsync(
         ExternalMusicId musicId,
         CancellationToken cancellationToken = default);
-
-    /// <summary>Allows providers with multiple versions for one ID to use the recording length.</summary>
-    Task<Lyrics?> GetLyricsAsync(ExternalMusicId musicId, TimeSpan? duration, CancellationToken cancellationToken) =>
-        GetLyricsAsync(musicId, cancellationToken);
 }
 
 public sealed record PlaybackSourceProviderRegistration(

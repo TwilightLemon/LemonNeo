@@ -37,10 +37,8 @@ public sealed class LyricsSearchTests
         var result = await service.GetLyricsAsync(Song);
         Assert.Equal("studio", result.Lyrics?.Text);
         Assert.Equal("青花瓷 周杰伦", provider.Query);
-        Assert.Equal(Song.Duration, provider.Duration);
         Assert.Equal(["missing", "studio"], provider.Downloads);
         Assert.Single(result.ProviderErrors);
-        Assert.False(result.IsManual);
     }
 
     [Fact]
@@ -98,20 +96,17 @@ public sealed class LyricsSearchTests
             Assert.Equal("original", (await service.GetLyricsAsync(Song)).Lyrics?.Text);
             var chosen = Song with
             {
-                ExternalIdentities = [.. Song.ExternalIdentities, match.Identity!],
                 PreferredLyricsId = match.Id
             };
 
             var restarted = Service(new Provider { FailKnown = true }, cache);
             var selected = await restarted.GetLyricsAsync(chosen);
-            Assert.True(selected.IsManual);
             Assert.Equal("short", selected.Lyrics?.Text);
             Assert.Equal("short", selected.Lyrics?.SourceId?.Value);
             var other = Song with { Id = new("local", "another") };
             Assert.Equal("original", (await restarted.GetLyricsAsync(other)).Lyrics?.Text);
 
             var automatic = await restarted.GetLyricsAsync(Song);
-            Assert.False(automatic.IsManual);
             Assert.Equal("original", automatic.Lyrics?.Text);
         }
         finally { folder.Delete(true); }
@@ -141,12 +136,10 @@ public sealed class LyricsSearchTests
         };
         var provider = new Provider { FailKnown = true };
         var fallback = await Service(provider).GetLyricsAsync(song);
-        Assert.False(fallback.IsManual);
         Assert.Equal("backup", fallback.ResolvedId?.Value);
         Assert.Equal(1, provider.KnownRequests);
         Assert.Null(provider.Query);
         var recovered = await Service(new Provider()).GetLyricsAsync(song);
-        Assert.True(recovered.IsManual);
         Assert.Equal("original", recovered.Lyrics?.Text);
     }
 
@@ -162,14 +155,14 @@ public sealed class LyricsSearchTests
             var id = new ExternalMusicId("kugou", "chosen", "audio-hash");
             var song = Song with
             {
-                ExternalIds = [Song.ExternalIds[0], id, new("kugou", "unrelated", "song-id")],
+                ExternalIds = [Song.ExternalIds[0], new("kugou", "unrelated", "song-id")],
                 PreferredLyricsId = id
             };
             Assert.Equal(["123", "chosen"], service.GetSources(song).Select(s => s.Id.Value));
             Assert.Null(provider.Query);
             Assert.Empty(provider.Downloads);
-            Assert.True((await service.GetLyricsAsync(song)).IsManual);
-            Assert.True((await service.GetLyricsAsync(song)).IsManual);
+            Assert.Equal("chosen", (await service.GetLyricsAsync(song)).ResolvedId?.Value);
+            Assert.Equal("chosen", (await service.GetLyricsAsync(song)).ResolvedId?.Value);
             Assert.Single(provider.Downloads);
             Assert.False(Directory.Exists(Path.Combine(cache.DirectoryPath, "Selections")));
             Directory.Delete(cache.DirectoryPath, recursive: true);
@@ -225,15 +218,10 @@ public sealed class LyricsSearchTests
         public bool TitleOnly { get; init; }
         public bool LongerCut { get; init; }
         public string? Query { get; private set; }
-        public TimeSpan? Duration { get; private set; }
         public List<string> Downloads { get; } = [];
 
-        public Task<LyricsModel?> GetLyricsAsync(ExternalMusicId id, CancellationToken token = default) =>
-            GetLyricsAsync(id, null, token);
-
-        public Task<LyricsModel?> GetLyricsAsync(ExternalMusicId id, TimeSpan? duration, CancellationToken token)
+        public Task<LyricsModel?> GetLyricsAsync(ExternalMusicId id, CancellationToken token = default)
         {
-            Duration = duration;
             if (id.Value == "123")
             {
                 KnownRequests++;

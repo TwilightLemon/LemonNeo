@@ -403,16 +403,69 @@ public sealed class MetadataServiceTests
     }
 
     [Fact]
-    public async Task CuratedListsDoNotSearchNewPlatforms()
+    public async Task CuratedListsAllowIndependentLyricsSearch()
     {
         var provider = new Provider("");
         var registry = new Registry(provider);
         var lyrics = new LyricsService(registry, new MetadataService(registry, new TrackLookupService(registry)));
         var track = Song("local", "hash", "Song", "Artist", 180);
-        Assert.Null((await lyrics.GetLyricsAsync(track with { ExternalIds =
-            [new("file", "song.flac", "path"), new("custom", "key", "other")] })).Lyrics);
-        Assert.Equal(0, provider.SearchCount);
-        Assert.Equal(0, provider.LyricCount);
+        var curated = track with { ExternalIds =
+            [new("file", "song.flac", "path"), new("custom", "key", "other")] };
+        var before = curated.ExternalIdentities;
+        Assert.Equal("song-123", (await lyrics.GetLyricsAsync(curated)).Lyrics?.Text);
+        Assert.Equal(1, provider.SearchCount);
+        Assert.Equal(1, provider.LyricCount);
+        Assert.Same(before, curated.ExternalIdentities);
+    }
+
+    [Theory]
+    [InlineData(false, 0, "qqmusic")]
+    [InlineData(true, 1, "netease")]
+    public async Task DeferredCatalogueOnlyRunsAfterPrimaryLyricsFail(bool empty, int deferredCalls, string winner)
+    {
+        var deferred = new Provider("");
+        var primary = new Provider("", "qqmusic") { NoLyrics = empty };
+        var registry = new Registry(deferred, primary);
+        var service = new LyricsService(registry, new MetadataService(registry, new TrackLookupService(registry)));
+        var local = Song("file", "path", "Song", "Artist", 180);
+        var result = await service.GetLyricsAsync(local);
+        Assert.Equal(winner, result.ResolvedId?.Namespace, ignoreCase: true);
+        Assert.Equal(1, primary.LyricCount);
+        Assert.Equal(deferredCalls, deferred.SearchCount);
+
+        // Explicit search always includes both catalogues, regardless of the automatic winner.
+        Assert.Equal(2, (await service.SearchAsync(local)).Matches.Count);
+        Assert.Equal(deferredCalls + 1, deferred.SearchCount);
+    }
+
+    [Fact]
+    public async Task KnownNeteaseIdIsResolvedWithoutSearchingOtherCatalogues()
+    {
+        var deferred = new Provider("");
+        var primary = new Provider("", "qqmusic");
+        var registry = new Registry(deferred, primary);
+        var service = new LyricsService(registry, new MetadataService(registry, new TrackLookupService(registry)));
+        var track = Song("netease", "existing", "Song", "Artist", 180);
+        Assert.Equal("existing", (await service.GetLyricsAsync(track)).Lyrics?.Text);
+        Assert.Equal(0, primary.SearchCount + deferred.SearchCount);
+    }
+
+    [Fact]
+    public async Task ExactIdCompletionWithoutLyricsFallsThroughToOtherCatalogues()
+    {
+        var known = new Provider("") { NoLyrics = true };
+        var other = new Provider("", "qqmusic");
+        var registry = new Registry(known, other);
+        var service = new LyricsService(registry, new MetadataService(registry, new TrackLookupService(registry)));
+        var track = Song("file", "path", "Song", "Artist", 180) with
+        {
+            ExternalIds = [new("file", "song.flac", "path"), new("netease", "song-123", "song-mid")]
+        };
+        var result = await service.GetLyricsAsync(track);
+        Assert.Equal("qqmusic", result.ResolvedId?.Namespace, ignoreCase: true);
+        Assert.Equal(1, known.LookupCount);
+        Assert.Equal(1, known.LyricCount);
+        Assert.Equal(1, other.SearchCount);
     }
 
     [Fact]
@@ -520,24 +573,24 @@ public sealed class MetadataServiceTests
         ExternalIds = [new ExternalMusicId(provider, id, "song-id")]
     };
 
-    private sealed class Registry(Provider provider) : IProviderRegistry
+    private sealed class Registry(params Provider[] providers) : IProviderRegistry
     {
-        public IReadOnlyCollection<IMusicProvider> Providers { get; } = [provider];
-        public IMusicProvider? Get(string providerId) => provider.Id == providerId ? provider : null;
+        public IReadOnlyCollection<IMusicProvider> Providers { get; } = providers;
+        public IMusicProvider? Get(string providerId) => Providers.FirstOrDefault(p => p.Id == providerId);
     }
 
-    private sealed class Provider(string lookupAlbumTitle)
+    private sealed class Provider(string lookupAlbumTitle, string ns = "netease")
         : IMusicProvider, ISearchProvider, ITrackLookupProvider, ICatalogProvider, ILyricsProvider
     {
-        public string Id => "netease";
+        public string Id => ns;
         public ProviderDescriptor Descriptor { get; } = new("Test source", "");
-        public IReadOnlyCollection<string> SearchNamespaces { get; } = ["netease"];
+        public IReadOnlyCollection<string> SearchNamespaces => [Id];
         public int SearchCount { get; private set; }
         public int LyricCount { get; private set; }
         public bool NoLyrics { get; set; }
         public string? EmptyLyricsId { get; init; }
         public string? Keyword { get; private set; }
-        public IReadOnlyCollection<MusicIdScheme> AcceptedIdSchemes => [new("netease", "song-id")];
+        public IReadOnlyCollection<MusicIdScheme> AcceptedIdSchemes => [new(Id, "song-id")];
         public Task<Core.Lyrics.Lyrics?> GetLyricsAsync(ExternalMusicId id, CancellationToken cancellationToken = default)
         {
             LyricCount++;

@@ -273,20 +273,6 @@ public sealed partial class PlaylistService(
                 foreach (var id in updated.ExternalIds) ValidateExternalId(id);
                 pending.Add((item, original, updated, item.HasMetadataOverride));
             }
-            // A reviewed batch may also remove a selected source on one duplicate.
-            var reset = pending.Where(c => c.Updated.PreferredLyricsId is { } id && !HasId(c.Updated, id))
-                .Select(c => c.Updated.Id).ToHashSet();
-            if (reset.Count > 0)
-            {
-                foreach (var item in entries.Values.Where(i => reset.Contains(i.Track.Id)))
-                    pending.Add((item, item.Track, item.Track, item.HasMetadataOverride));
-                for (var i = 0; i < pending.Count; i++)
-                {
-                    var change = pending[i];
-                    if (reset.Contains(change.Updated.Id))
-                        pending[i] = change with { Updated = change.Updated with { PreferredLyricsId = null } };
-                }
-            }
             var mirrored = IsReadOnly(playlistId);
             foreach (var (item, original, updated, _) in pending)
             {

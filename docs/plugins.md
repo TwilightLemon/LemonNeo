@@ -43,7 +43,7 @@ so source bindings cannot silently follow another account. See [playlist sync](p
   number of external IDs (ISRC, and per-service namespaces such as `netease`, `qqmusic`, `spotify`).
   Playback tries all eligible qualities of the track's known identities before asking the host
   to expand IDs. An explicit local file binding takes priority, including a missing-file error.
-  [Recording ID expansion](playback.md#source-resolution-and-recording-ids) is shared with lyrics.
+  Playback and lyrics share [recording matching](playback.md#source-resolution-and-recording-ids).
   Resolution is retried independently per provider, and failures are reported per provider rather
   than aborting the whole attempt.
 - **Metadata matching** (`MetadataService`). The host uses namespaced song search from catalog
@@ -204,11 +204,9 @@ Notes for plugin authors:
   fallback are outside this capability. A single provider can support multiple platforms and
   ID kinds. Lyricify supports eight lyric ID schemes. Plugins
   implementing the previous Track-based or provider-scoped contract must be rebuilt and adapted.
-- A lyrics provider can also implement the duration-aware overload to choose between editions
-  for the same ID. The default implementation calls the original method. The host uses
-  catalogue search and metadata matching to find recordings across platforms. A choice
-  refers to a supported external music ID. For Kugou this is the audio hash. The lyrics
-  provider selects a matching edition and handles temporary download credentials internally.
+- Return one document per request. For Kugou the ID is the audio hash. Lyricify tries
+  up to three distinct candidates in server order and keeps download credentials internal.
+  The host stores the successful lookup ID separately from the track's playback identities.
 - Supply a local file or a direct HTTP audio source with any required headers. The host opens
   the stream and manages decoding, caching, effects, volume and output devices.
 - Interactive plugins subscribe to `MetadataChanged`, `StateChanged`, `TimelineChanged`,

@@ -10,26 +10,18 @@ public sealed record LyricsLookupResult(
     string? ProviderId,
     IReadOnlyDictionary<string, string> ProviderErrors)
 {
-    public bool IsManual { get; init; }
+    internal bool TemporaryFallback { get; init; }
     // Providers need not include SourceId in their documents. Keep the actual lookup key.
     public ExternalMusicId? ResolvedId { get; init; }
-    internal ExternalMusicIdentity? SelectedIdentity { get; init; }
-
-    // Set only when a newly discovered identity actually supplied valid lyrics.
-    internal Track? ExpandedTrack { get; init; }
 }
 
 /// <summary>A search result is only a suggestion until a provider supplies a valid document.</summary>
-public sealed record LyricsMatch(Track Track, ExternalMusicId Id, double Confidence)
-{
-    // A search hit can carry sibling IDs, such as QQ's song-mid and numeric song-id.
-    public ExternalMusicIdentity? Identity { get; init; }
-}
+public sealed record LyricsMatch(Track Track, ExternalMusicId Id, double Confidence);
 
 public sealed record LyricsSearchResult(IReadOnlyList<LyricsMatch> Matches,
     IReadOnlyDictionary<string, string> ProviderErrors);
 
-public sealed class LyricsService(IProviderRegistry registry, MetadataService metadata, LyricsCache? cache = null)
+public sealed partial class LyricsService(IProviderRegistry registry, MetadataService metadata, LyricsCache? cache = null)
 {
     private const int AutomaticAttempts = 3;
 
@@ -44,55 +36,22 @@ public sealed class LyricsService(IProviderRegistry registry, MetadataService me
         var knownIds = MusicCacheIdentity.GetIdentifiers(MusicCacheIdentity.KnownIds(track));
         var known = knownIds.Select(id => new LyricsMatch(track, id, 1)).ToList();
         var schemes = Schemes;
-        var hasSupportedId = known.Any(m => schemes.Any(s => s.Accepts(m.Id)));
-        if (track.PreferredLyricsId is { } preference &&
-            known.Find(m => m.Id == MusicCacheIdentity.Normalize(preference)) is { } preferred)
+        var temporary = false;
+        var attempted = knownIds.ToHashSet();
+        if (track.PreferredLyricsId is { } preference)
         {
-            // Manual choices may deliberately refer to a longer recording, just like a preview.
-            if (await ResolveAsync([preferred], errors, cancellationToken) is { } chosen)
-                return Result(chosen, errors) with { IsManual = true };
-            known.Remove(preferred);
+            var id = MusicCacheIdentity.Normalize(preference);
+            attempted.Add(id);
+            known.RemoveAll(m => m.Id == id);
+            if (await ResolveAsync([new(track, id, 1)], errors, cancellationToken) is { } chosen)
+                return Result(chosen, errors);
+            // A missing plugin or request failure should not permanently change a saved choice.
+            temporary = errors.Count > 0 || !schemes.Any(s => s.Accepts(id));
         }
 
-        if (await ResolveAsync(known, errors, cancellationToken, track.Duration) is { } exact)
-            return Result(exact, errors);
-
-        var expansion = await metadata.ExpandAsync(track, schemes, cancellationToken, AutomaticAttempts);
-        foreach (var error in expansion.Errors) errors[$"metadata/{error.Key}"] = error.Value;
-        var matches = expansion.Candidates.SelectMany(c => c.Group.Ids
-            .Where(id => schemes.Any(s => s.Accepts(id)))
-            .Select(id => new LyricsMatch(c.Track, id, c.Confidence))).ToList();
-
-        if (matches.Count == 0 && !MetadataService.IsCurated(track) &&
-            !hasSupportedId &&
-            track.Artists.Any(a => !string.IsNullOrWhiteSpace(a.Name)) && !string.IsNullOrWhiteSpace(track.Title))
-        {
-            // Retry a simpler catalogue query, preserving the original recording checks.
-            var query = ReversedFileMetadata(track) is { } reversed
-                ? MetadataService.GetTrackSearchKeyword(reversed) : TrackMatchScorer.SearchText(track.Title);
-            var retry = await SearchAsync(track, query, cancellationToken);
-            foreach (var error in retry.ProviderErrors) errors[$"metadata/{error.Key}"] = error.Value;
-            matches.AddRange(retry.Matches.Where(m => m.Confidence >= MetadataService.AutomaticThreshold));
-        }
-
-        // Compare recording confidence before lyric features. Try one edition per source at a time.
-        var remaining = Ranked(matches)
-            .Where(m => !knownIds.Contains(MusicCacheIdentity.Normalize(m.Id))).ToList();
-        for (var attempt = 0; attempt < AutomaticAttempts && remaining.Count > 0; attempt++)
-        {
-            var batch = remaining.Where(m => m.Confidence == remaining[0].Confidence)
-                .DistinctBy(m => m.Id.Namespace, StringComparer.OrdinalIgnoreCase).ToArray();
-            var selected = await ResolveAsync(batch, errors, cancellationToken, track.Duration);
-            if (selected is not null) return Finish(selected);
-            foreach (var match in batch) remaining.Remove(match);
-        }
-        return Result(null, errors);
-
-        LyricsLookupResult Finish(Candidate selected)
-        {
-            var updated = expansion.ForSource(track, selected.Id);
-            return Result(selected, errors) with { ExpandedTrack = ReferenceEquals(track, updated) ? null : updated };
-        }
+        var selected = await ResolveAsync(known, errors, cancellationToken, track.Duration)
+            ?? await DiscoverAsync(track, schemes, attempted, errors, cancellationToken);
+        return Result(selected, errors) with { TemporaryFallback = temporary };
     }
 
     public async Task<LyricsSearchResult> SearchAsync(Track track, string? keyword = null,
@@ -112,15 +71,20 @@ public sealed class LyricsService(IProviderRegistry registry, MetadataService me
         return new(Ranked(ScoreFileOrder(track, matches)).ToArray(), result.SourceErrors);
     }
 
-    public IReadOnlyList<LyricsMatch> GetSources(Track track) => Sources(track, Schemes, 1).ToArray();
+    public IReadOnlyList<LyricsMatch> GetSources(Track track, ExternalMusicId? current = null)
+    {
+        var sources = Sources(track, Schemes, 1).ToList();
+        if (track.PreferredLyricsId is { } preferred) sources.Add(new(track, preferred, 1));
+        if (current is not null) sources.Add(new(track, current, 1));
+        return Ranked(sources).ToArray();
+    }
 
     private static IEnumerable<LyricsMatch> Sources(Track track, MusicIdScheme[] schemes, double confidence)
     {
         foreach (var id in MusicCacheIdentity.KnownIds(track))
         {
             if (string.IsNullOrWhiteSpace(id.Value) || !schemes.Any(s => s.Accepts(id))) continue;
-            var group = track.ExternalIdentities.FirstOrDefault(g => g.Ids.Contains(id));
-            yield return new LyricsMatch(track, id, confidence) { Identity = group };
+            yield return new LyricsMatch(track, id, confidence);
         }
     }
 
@@ -163,8 +127,7 @@ public sealed class LyricsService(IProviderRegistry registry, MetadataService me
         var choice = await ResolveAsync([match], errors, cancellationToken);
         return Result(choice, errors) with
         {
-            ResolvedId = choice is null ? null : match.Id,
-            SelectedIdentity = match.Identity ?? new ExternalMusicIdentity([match.Id])
+            ResolvedId = choice is null ? null : match.Id
         };
     }
 
@@ -186,7 +149,7 @@ public sealed class LyricsService(IProviderRegistry registry, MetadataService me
             foreach (var provider in registry.Providers)
                 if (provider is ILyricsProvider lyrics && lyrics.AcceptedIdSchemes.Any(s => s.Accepts(id)))
                     missing.Add(new Candidate(id, provider.Id, token =>
-                        lyrics.GetLyricsAsync(id, playbackDuration ?? match.Track.Duration, token)));
+                        lyrics.GetLyricsAsync(id, token)));
         }
 
         var best = Best(results);
