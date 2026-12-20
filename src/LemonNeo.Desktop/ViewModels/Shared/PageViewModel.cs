@@ -61,6 +61,8 @@ public abstract class PageViewModel : ObservableObject, IAsyncDisposable
     }
     internal bool HasActiveOperation => _operationCancellation is not null;
     internal event EventHandler? OperationCompleted;
+    // Use a lightweight identity when the same page can display unrelated sets of data.
+    internal virtual object? ScrollScope => null;
     internal virtual object? CaptureNavigationState() => null;
     internal virtual void RestoreNavigationState(object? state) { }
     public RelayCommand CancelOperationCommand { get; }

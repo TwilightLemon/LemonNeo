@@ -57,7 +57,7 @@
                     MaxHeight="80"
                     Text="{Binding InspectionMessages}"
                     TextWrapping="Wrap" />
-                <TabControl Grid.Row="2">
+                <TabControl Name="PageTabs" Grid.Row="2">
                     <TabItem Header="{Translate {x:Static i18n:LanguageManager+Keys.TrackDetails}}">
                         <ScrollViewer Classes="pageScroll">
                             <StackPanel

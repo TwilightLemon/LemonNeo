@@ -116,7 +116,7 @@
             </sharedControls:PageHeader.Actions>
         </sharedControls:PageHeader>
         <Grid Grid.Row="1">
-            <TabControl>
+            <TabControl Name="PageTabs">
                 <TabItem Header="{Translate {x:Static i18n:LanguageManager+Keys.Plugins}}">
                     <ScrollViewer Classes="pageScroll">
                         <StackPanel Classes="pageSections">

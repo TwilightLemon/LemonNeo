@@ -84,7 +84,7 @@ public partial class MainWindow
         args.DragEffects = DragDropEffects.Copy;
         args.Handled = true;
         var view = drop.HasAudio && vm.Navigation.Current is LibraryViewModel { CanEditPlaylist: true } &&
-                   vm.Navigation.Host.NavigationStack.LastOrDefault() is ContentPage { Content: LibraryView library }
+                   vm.Navigation.Host.Child is LibraryView library
             ? library : null;
         if (_dropView != view) _dropView?.EndFileDrop();
         _dropView = view;

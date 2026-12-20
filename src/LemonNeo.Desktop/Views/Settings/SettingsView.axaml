@@ -9,7 +9,7 @@
     <Grid RowDefinitions="Auto,*">
         <sharedControls:PageHeader Summary="{Binding PageSummary}" Title="{Binding PageTitle}" />
         <Grid Grid.Row="1">
-            <TabControl>
+            <TabControl Name="PageTabs">
                 <TabItem Header="{Translate {x:Static i18n:LanguageManager+Keys.General}}">
                     <ScrollViewer Classes="pageScroll">
                         <StackPanel Classes="pageSections">

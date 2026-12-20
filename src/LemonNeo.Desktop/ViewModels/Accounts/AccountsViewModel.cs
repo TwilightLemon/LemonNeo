@@ -58,6 +58,7 @@ public sealed partial class AccountsViewModel : PageViewModel
     }
 
     public ObservableCollection<ProviderOption> Services { get; } = [];
+    internal override object? ScrollScope => SelectedService?.Id;
     public bool HasServices => Services.Count > 0;
 
     private IAuthenticationProvider? Provider => SelectedService?.Id is { } id

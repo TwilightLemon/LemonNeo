@@ -173,7 +173,7 @@
             BassPulseScale="{Binding VisualEffects.AppleMusicMeshBassPulseScale}"
             BlurScale="{Binding VisualEffects.AppleMusicMeshBlurScale}"
             Classes.disabled="{Binding !VisualEffects.AppleMusicMeshEnabled}"
-            Classes.lyrics="{Binding Navigation.IsLyricsPageTarget}"
+            Classes.lyrics="{Binding Navigation.IsLyrics}"
             Classes.lyricsExpanded="{Binding IsLyricsExpanded}"
             Classes.lyricsOnly="{Binding VisualEffects.AppleMusicMeshLyricsOnly}"
             FrameRateLimit="{Binding VisualEffects.AppleMusicMeshFrameRateLimit}"

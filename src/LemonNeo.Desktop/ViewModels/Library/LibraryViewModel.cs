@@ -170,6 +170,17 @@ public sealed class LibraryViewModel : TrackListViewModel
         });
     }
 
+    private sealed record LibraryState(TrackSort Sort, object Tracks);
+
+    internal override object CaptureNavigationState() => new LibraryState(Sort, base.CaptureNavigationState());
+
+    internal override void RestoreNavigationState(object? state)
+    {
+        if (state is not LibraryState saved) return;
+        if (Sort != saved.Sort) SortBy(saved.Sort);
+        base.RestoreNavigationState(saved.Tracks);
+    }
+
     internal void SortBy(TrackSort sort)
     {
         Sort = sort;

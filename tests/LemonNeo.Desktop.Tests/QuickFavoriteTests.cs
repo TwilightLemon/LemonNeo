@@ -1,6 +1,5 @@
 using Avalonia.Headless;
 using LemonNeo.Abstractions.Settings;
-using LemonNeo.Abstractions.Storage;
 using LemonNeo.Application.Library;
 using LemonNeo.Application.Playback;
 using LemonNeo.Core.Music;
@@ -82,23 +81,5 @@ public sealed class QuickFavoriteTests
         {
             HttpClient.DefaultProxy = proxy;
         }
-    }
-
-    private sealed class TestPaths : IAppPathProvider, IDesktopStorageService, IDisposable
-    {
-        private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("LemonNeo-favorite-");
-        public string ConfigurationDirectory => Path.Combine(_root.FullName, "config");
-        public string DataDirectory => _root.FullName;
-        public string CacheDirectory => Path.Combine(_root.FullName, "cache");
-        public string MusicLibraryDirectory => Path.Combine(_root.FullName, "library");
-        public string PluginDirectory => Path.Combine(_root.FullName, "plugins");
-        public string DataProtectionKeysDirectory => Path.Combine(_root.FullName, "keys");
-        public string GetPackageConfigurationDirectory(string packageId) => Path.Combine(ConfigurationDirectory, packageId);
-        public string GetEntityConfigurationFile(string packageId, string entityName) =>
-            Path.Combine(GetPackageConfigurationDirectory(packageId), entityName + ".json");
-        public string GetPluginCredentialDirectory(string pluginId) => Path.Combine(DataDirectory, "credentials", pluginId);
-        public Task ChangeLibraryAsync(string directory, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task ChangeCacheAsync(string directory, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public void Dispose() => _root.Delete(true);
     }
 }

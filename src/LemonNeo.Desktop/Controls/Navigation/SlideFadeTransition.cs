@@ -6,46 +6,30 @@ using Avalonia.Styling;
 
 namespace LemonNeo.Desktop.Controls.Navigation;
 
-/// <summary>Hides the old page immediately and animates the new page, reversing travel for pop.</summary>
-public sealed class SlideFadeTransition : IPageTransition
+internal static class SlideFadeTransition
 {
-    public TimeSpan Duration { get; set; } = TimeSpan.FromMilliseconds(220);
-    public double Distance { get; set; } = 32;
-    public Easing EntranceEasing { get; } = new CubicEaseOut();
-    internal Action? OnStarting { get; init; }
-
-    public async Task Start(Visual? from, Visual? to, bool forward, CancellationToken cancellationToken)
+    public static async Task RunAsync(Visual view, bool back)
     {
-        if (cancellationToken.IsCancellationRequested) return;
-        OnStarting?.Invoke();
-        if (from is not null) from.IsVisible = false;
-        if (to is null) return;
-        var toTransform = to.RenderTransform;
-        var toOpacity = to.Opacity;
+        var transform = view.RenderTransform;
+        var opacity = view.Opacity;
         try
         {
-            to.IsVisible = true;
-            if (Duration > TimeSpan.Zero)
-            {
-                to.RenderTransform = new TranslateTransform();
-                await CreateAnimation(forward ? Distance : -Distance, toOpacity).RunAsync(to, cancellationToken);
-            }
+            view.RenderTransform = new TranslateTransform();
+            await CreateAnimation(back ? -32 : 32, opacity).RunAsync(view);
         }
         finally
         {
-            // Cached pages must be reusable after cancellation and repeated back/forward navigation.
-            to.IsVisible = true;
-            to.RenderTransform = toTransform;
-            to.Opacity = toOpacity;
+            view.RenderTransform = transform;
+            view.Opacity = opacity;
         }
     }
 
-    private Animation CreateAnimation(double startY, double opacity)
+    private static Animation CreateAnimation(double startY, double opacity)
     {
         return new Animation
         {
-            Duration = Duration,
-            Easing = EntranceEasing,
+            Duration = TimeSpan.FromMilliseconds(220),
+            Easing = new CubicEaseOut(),
             FillMode = FillMode.None,
             Children =
             {

@@ -85,6 +85,7 @@ public sealed partial class OnlineViewModel : PageViewModel
         }
     }
 
+    internal override object ScrollScope => (SelectedService?.Id, SelectedCategory?.Id);
     public bool HasServices => Services.Count > 0;
     private IMusicProvider? Service => SelectedService?.Id is { } id ? _host.Get<IProviderRegistry>().Get(id) : null;
     public bool SupportsPlaylists => Service is IPlaylistProvider;

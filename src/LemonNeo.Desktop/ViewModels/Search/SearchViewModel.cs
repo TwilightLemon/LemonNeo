@@ -24,6 +24,8 @@ public sealed partial class SearchViewModel : TrackListViewModel
     [ObservableProperty] private IReadOnlyList<SearchKindOption> _kinds = [];
     [ObservableProperty] private IReadOnlyList<SearchSourceOption> _sources = [];
     private bool _restoring;
+    private int _resultsVersion;
+    internal override object ScrollScope => _resultsVersion;
 
     public SearchViewModel(DesktopContext context, DesktopNavigation navigation, PlaybackViewModel playback) : base(
         context, navigation, playback, DesktopRoutes.Search)
@@ -93,6 +95,7 @@ public sealed partial class SearchViewModel : TrackListViewModel
             var results = await _host.Get<SearchService>()
                 .SearchOnlineAsync(SearchQuery.Trim(), kind, scope.ProviderId, scope.Namespace, ct);
             ct.ThrowIfCancellationRequested();
+            _resultsVersion++;
             _searchTracks = results.Tracks;
             var artwork = _host.Get<ArtworkService>();
             var registry = _host.Get<IProviderRegistry>();
@@ -151,6 +154,7 @@ public sealed partial class SearchViewModel : TrackListViewModel
 
     private void ClearResults()
     {
+        _resultsVersion++;
         _searchTracks = [];
         CatalogResults = [];
         IsSelectionMode = false;
