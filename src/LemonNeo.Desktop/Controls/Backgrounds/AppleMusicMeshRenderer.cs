@@ -15,12 +15,6 @@ internal sealed class AppleMusicMeshRenderer : IDisposable
     private const float OrdinaryBlurSigma = 80f;
     private const float ImagePulseIntensity = .33f;
     private const int MaximumArtworkDimension = 768;
-    private const int LuminanceHistogramSize = 64;
-    private const float DarkThemeMaximumAverageLuminance = .36f;
-    private const float DarkThemeMaximumHighlightLuminance = .64f;
-    private const float LightThemeMinimumAverageLuminance = .54f;
-    private const float LightThemeMinimumShadowLuminance = .24f;
-    private const float ThemeAdjustmentContrast = .9f;
 
     private static readonly SKSamplingOptions Sampling =
         new(SKCubicResampler.Mitchell);
@@ -178,7 +172,7 @@ internal sealed class AppleMusicMeshRenderer : IDisposable
     private void RenderRotationPass(SKCanvas canvas, int width, int height, float transitionMix,
         bool isDarkTheme)
     {
-        canvas.Clear(SKColors.Black);
+        canvas.Clear(isDarkTheme ? SKColors.Black : SKColors.White);
         if (_previousArtwork is not null && transitionMix < 1f)
             DrawArtworkLayers(canvas, _previousArtwork, width, height, 1f - transitionMix,
                 isDarkTheme);
@@ -193,10 +187,9 @@ internal sealed class AppleMusicMeshRenderer : IDisposable
         using var paint = new SKPaint
         {
             IsAntialias = true,
-            Color = SKColors.White.WithAlpha((byte)Math.Clamp(opacity * 255f, 0f, 255f)),
-            ColorFilter = isDarkTheme ? artwork.DarkThemeFilter : artwork.LightThemeFilter
+            Color = SKColors.White.WithAlpha((byte)Math.Clamp(opacity * 255f, 0f, 255f))
         };
-        var image = artwork.Image;
+        var image = isDarkTheme ? artwork.DarkImage : artwork.LightImage;
         var source = GetAspectFillSource(image.Width, image.Height, width, height);
         canvas.DrawImage(image, source, new SKRect(0, 0, width, height), Sampling, paint);
 
@@ -362,100 +355,18 @@ internal sealed class AppleMusicMeshRenderer : IDisposable
 
     private static DecodedArtwork CreateDecodedArtwork(SKBitmap bitmap)
     {
-        var statistics = AnalyzeLuminance(bitmap);
-        return new DecodedArtwork(SKImage.FromBitmap(bitmap), statistics);
-    }
-
-    private static LuminanceStatistics AnalyzeLuminance(SKBitmap bitmap)
-    {
-        var histogram = new double[LuminanceHistogramSize];
-        var sampleStepX = Math.Max(1, bitmap.Width / 128);
-        var sampleStepY = Math.Max(1, bitmap.Height / 128);
-        double luminanceTotal = 0;
-        double weightTotal = 0;
-        for (var y = sampleStepY / 2; y < bitmap.Height; y += sampleStepY)
+        bitmap.SetImmutable();
+        var palette = MeshArtworkPalette.Analyze(bitmap);
+        var dark = palette.CreateImage(bitmap, true);
+        try
         {
-            for (var x = sampleStepX / 2; x < bitmap.Width; x += sampleStepX)
-            {
-                var color = bitmap.GetPixel(x, y);
-                var weight = color.Alpha / 255d;
-                if (weight <= 0) continue;
-                // The color matrix operates on encoded RGB values, so measure in the
-                // same space instead of converting the samples to linear light.
-                var luminance = (.2126d * color.Red + .7152d * color.Green + .0722d * color.Blue) / 255d;
-                luminanceTotal += luminance * weight;
-                weightTotal += weight;
-                var bin = Math.Min(LuminanceHistogramSize - 1,
-                    (int)(luminance * LuminanceHistogramSize));
-                histogram[bin] += weight;
-            }
+            return new DecodedArtwork(dark, palette.CreateImage(bitmap, false));
         }
-
-        if (weightTotal <= 0) return new LuminanceStatistics(.5f, .5f, .5f);
-        return new LuminanceStatistics(
-            (float)(luminanceTotal / weightTotal),
-            FindPercentile(histogram, weightTotal, .1d),
-            FindPercentile(histogram, weightTotal, .9d));
-    }
-
-    private static float FindPercentile(double[] histogram, double total, double percentile)
-    {
-        var target = total * percentile;
-        double cumulative = 0;
-        for (var index = 0; index < histogram.Length; index++)
+        catch
         {
-            cumulative += histogram[index];
-            if (cumulative >= target) return (index + .5f) / histogram.Length;
+            dark.Dispose();
+            throw;
         }
-
-        return 1f;
-    }
-
-    private static SKColorFilter? CreateThemeFilter(LuminanceStatistics statistics, bool isDarkTheme)
-    {
-        float scale;
-        float offset;
-        if (isDarkTheme)
-        {
-            var averageScale = statistics.Average > 0
-                ? DarkThemeMaximumAverageLuminance / statistics.Average
-                : 1f;
-            var highlightScale = statistics.Highlight > 0
-                ? DarkThemeMaximumHighlightLuminance / statistics.Highlight
-                : 1f;
-            var brightnessScale = Math.Min(1f, Math.Min(averageScale, highlightScale));
-            if (brightnessScale >= .999f) return null;
-
-            var adjustedAverage = statistics.Average * brightnessScale;
-            scale = brightnessScale * ThemeAdjustmentContrast;
-            offset = adjustedAverage * (1f - ThemeAdjustmentContrast);
-        }
-        else
-        {
-            var averageLift = statistics.Average < LightThemeMinimumAverageLuminance
-                ? (LightThemeMinimumAverageLuminance - statistics.Average) / (1f - statistics.Average)
-                : 0f;
-            var shadowLift = statistics.Shadow < LightThemeMinimumShadowLuminance
-                ? (LightThemeMinimumShadowLuminance - statistics.Shadow) / (1f - statistics.Shadow)
-                : 0f;
-            var whiteBlend = Math.Clamp(Math.Max(averageLift, shadowLift), 0f, 1f);
-            if (whiteBlend <= .001f) return null;
-
-            var brightnessScale = 1f - whiteBlend;
-            var adjustedAverage = statistics.Average * brightnessScale + whiteBlend;
-            scale = brightnessScale * ThemeAdjustmentContrast;
-            offset = whiteBlend * ThemeAdjustmentContrast +
-                     adjustedAverage * (1f - ThemeAdjustmentContrast);
-        }
-
-        // SkiaSharp 3.x interprets the translation column in normalized [0, 1] units.
-        return SKColorFilter.CreateColorMatrix(
-        [
-            scale, 0, 0, 0, offset,
-            0, scale, 0, 0, offset,
-            0, 0, scale, 0, offset,
-            0, 0, 0, 1, 0
-        ]);
     }
 
     private static SKRect GetAspectFillSource(int imageWidth, int imageHeight, int destinationWidth,
@@ -517,32 +428,20 @@ internal sealed class AppleMusicMeshRenderer : IDisposable
         bool IsArtworkTransitionEnabled,
         bool IsDarkTheme);
 
-    internal readonly record struct LuminanceStatistics(float Average, float Shadow, float Highlight);
-
-    internal sealed class DecodedArtwork : IDisposable
+    internal sealed class DecodedArtwork(SKImage darkImage, SKImage lightImage) : IDisposable
     {
-        internal DecodedArtwork(SKImage image, LuminanceStatistics statistics)
-        {
-            Image = image;
-            TextureCoordinates =
-            [
-                new(0, 0), new(image.Width, 0),
-                new(image.Width, image.Height), new(0, image.Height)
-            ];
-            DarkThemeFilter = CreateThemeFilter(statistics, true);
-            LightThemeFilter = CreateThemeFilter(statistics, false);
-        }
-
-        public SKColorFilter? DarkThemeFilter { get; }
-        public SKImage Image { get; }
-        public SKColorFilter? LightThemeFilter { get; }
-        public SKPoint[] TextureCoordinates { get; }
+        public SKImage DarkImage { get; } = darkImage;
+        public SKImage LightImage { get; } = lightImage;
+        public SKPoint[] TextureCoordinates { get; } =
+        [
+            new(0, 0), new(darkImage.Width, 0),
+            new(darkImage.Width, darkImage.Height), new(0, darkImage.Height)
+        ];
 
         public void Dispose()
         {
-            DarkThemeFilter?.Dispose();
-            LightThemeFilter?.Dispose();
-            Image.Dispose();
+            DarkImage.Dispose();
+            LightImage.Dispose();
         }
     }
 
