@@ -11,13 +11,47 @@ internal readonly record struct LyricAnimationTiming(
     double SweepStartMs, double SweepEndMs, int WordStart)
 {
     public const double DefaultDurationMultiplier = 2;
+    private const double MinimumHoldMs = 1500;
+    private const double LocalDurationRatio = 1.6;
+    private const int NeighboursPerSide = 3;
 
     public static LyricAnimationTiming[] Create(IReadOnlyList<LyricsWord> words, double multiplier,
         IReadOnlyDictionary<int, double> advances, IReadOnlySet<(int Start, int End)>? romanizedIntervals = null)
     {
         var atoms = SplitWords(words, advances, romanizedIntervals);
         var result = new List<LyricAnimationTiming>();
-        var threshold = 500 * multiplier;
+        var groups = GroupWords(atoms);
+        var minimum = Math.Max(MinimumHoldMs, 500 * multiplier);
+        for (var index = 0; index < groups.Count; index++)
+        {
+            var group = groups[index];
+            var first = atoms[group.First];
+            var threshold = group.Duration >= minimum
+                ? Math.Max(minimum, LocalMedian(groups, index) * LocalDurationRatio)
+                : minimum;
+            var held = group.Duration >= threshold &&
+                       (first.Kind == AtomKind.Cjk || group.ElementCount is >= 2 and <= 7);
+            for (var i = group.First; i <= group.Last; i++)
+            {
+                var atom = atoms[i];
+                // In a long word or one-letter vocal, require a sustained syllable
+                // of its own. It must still stand out at the local singing speed.
+                var sustained = atom.ElementCount > 0 && atom.To - atom.From >= Math.Max(1.5 * minimum, threshold);
+                AddTiming(result, atom, held || sustained, held ? first.Start : atom.Start,
+                    held ? group.From : atom.From, held ? group.To : atom.To, advances);
+            }
+        }
+        return result.ToArray();
+    }
+
+    private readonly record struct WordGroup(int First, int Last, double From, double To,
+        int ElementCount, double Duration);
+
+    // Compare like units even when the provider splits a western word into syllables.
+    // CJK characters with independent timestamps remain separate groups.
+    private static List<WordGroup> GroupWords(List<Atom> atoms)
+    {
+        var groups = new List<WordGroup>(atoms.Count);
         for (var first = 0; first < atoms.Count;)
         {
             var last = first;
@@ -32,21 +66,31 @@ internal readonly record struct LyricAnimationTiming(
                 count += next.ElementCount;
             }
 
-            var held = count > 0 && end - start >= threshold &&
-                       (atoms[first].Kind == AtomKind.Cjk || count is >= 2 and <= 7) &&
-                       (first == last || SungDuration(atoms, first, last) >= threshold);
-            for (var i = first; i <= last; i++)
-            {
-                var atom = atoms[i];
-                // A single sustained syllable is strong evidence even in a long word
-                // or a one-letter vocal. Do not extend it over the surrounding syllables.
-                var sustained = atom.ElementCount > 0 && atom.To - atom.From >= 1.5 * threshold;
-                AddTiming(result, atom, held || sustained, held ? atoms[first].Start : atom.Start,
-                    held ? start : atom.From, held ? end : atom.To, advances);
-            }
+            var duration = first == last ? end - start : SungDuration(atoms, first, last);
+            groups.Add(new(first, last, start, end, count, count > 0 ? Math.Max(0, duration) : 0));
             first = last + 1;
         }
-        return result.ToArray();
+        return groups;
+    }
+
+    private static double LocalMedian(List<WordGroup> groups, int index)
+    {
+        Span<double> samples = stackalloc double[2 * NeighboursPerSide];
+        var count = 0;
+        for (var direction = -1; direction <= 1; direction += 2)
+        {
+            var limit = count + NeighboursPerSide;
+            for (var i = index + direction; i >= 0 && i < groups.Count && count < limit; i += direction)
+            {
+                if (groups[i].Duration > 0)
+                    samples[count++] = groups[i].Duration;
+            }
+        }
+
+        // A single neighbour is too little evidence to raise the minimum.
+        if (count < 2) return 0;
+        samples[..count].Sort();
+        return (samples[(count - 1) / 2] + samples[count / 2]) / 2;
     }
 
     private enum AtomKind { Word, Cjk, Space }

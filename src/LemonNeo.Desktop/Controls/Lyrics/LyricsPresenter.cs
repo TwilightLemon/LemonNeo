@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Windows.Input;
 using Avalonia;
 using Avalonia.Animation;
+using Avalonia.Animation.Easings;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -126,6 +127,8 @@ public sealed class LyricsPresenter : UserControl
     private readonly List<RowControls> _rows = [];
     private readonly ScrollViewer _scroll;
     private readonly BlurTransitionHost _transition;
+    private ImmutableBlurEffect _inactiveBlur = new(0);
+    private int _focusedIndex = -1;
     private CoreLyrics? _displayedDocument;
     private readonly Stopwatch _scrollClock = new();
     private readonly Cursor _seekCursor = new(StandardCursorType.Hand);
@@ -448,6 +451,7 @@ public sealed class LyricsPresenter : UserControl
 
     private void RebuildRows()
     {
+        _focusedIndex = -1;
         _displayedDocument = Document;
         _scrollClock.Reset();
         _rows.Clear();
@@ -529,6 +533,7 @@ public sealed class LyricsPresenter : UserControl
 
     private void UpdateAppearance()
     {
+        _inactiveBlur = new ImmutableBlurEffect(Math.Clamp(FontSize * .11, 1.5, 4.5));
         var lyricFont = ResolveLyricFont();
         _empty.FontFamily = lyricFont;
         _empty.FontSize = FontSize * .8;
@@ -549,15 +554,22 @@ public sealed class LyricsPresenter : UserControl
             row.Main.ReachedBrush = row.Romanization.ReachedBrush = ReachedBrush;
             row.Main.ReduceMotion = row.Romanization.ReduceMotion = ReduceMotion;
             row.Main.LongWordDurationMultiplier = LongWordDurationMultiplier;
-            row.Panel.Transitions = ReduceMotion
-                ? null
-                : new Transitions
-                    { new DoubleTransition { Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(240) } };
+            // Desktop lyrics fade as a single block, including the preview and auxiliary text.
+            row.Panel.Transitions = ReduceMotion || IsCompact ? null : new Transitions
+            {
+                new DoubleTransition { Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(240) },
+                new EffectTransition
+                {
+                    Property = EffectProperty, Duration = TimeSpan.FromMilliseconds(300), Easing = new CubicEaseOut()
+                }
+            };
+            if (!IsCompact) row.Panel.Effect = _focusedIndex >= 0 && index != _focusedIndex ? _inactiveBlur : null;
             UpdateVisibility(row);
             row.Panel.Opacity = _timedRows.Length == 0 || index == CurrentIndex ? 1 : .62;
         }
 
         UpdateCompactRows();
+        UpdateDesktopFade(LivePosition);
     }
 
     private FontFamily ResolveLyricFont()
@@ -599,10 +611,9 @@ public sealed class LyricsPresenter : UserControl
         var index = IsStopped ? -1
             : _timedRows.Length > 0 ? _timedRows[Math.Max(0, selected)].Index
             : IsCompact && _rows.Count > 0 ? 0 : -1;
+        SetFocus(IsFollowing && selected >= 0 ? index : -1);
         if (index != CurrentIndex)
         {
-            // Only document changes wait for blur-out. During playback even a short first
-            // syllable must be visible at its timestamp, including after a timing correction.
             if (CurrentIndex >= 0)
             {
                 var previous = _rows[CurrentIndex];
@@ -621,13 +632,33 @@ public sealed class LyricsPresenter : UserControl
             UpdateCompactRows();
         }
 
+        if (IsCompact) UpdateDesktopFade(position);
         if (index < 0) return;
         var row = _rows[index];
         row.Main.PositionMilliseconds = row.Romanization.PositionMilliseconds = position;
-        // Keep the completed line highlighted through any gap until the next main line begins.
+        // Preserve the final highlight while the completed line fades out.
         row.Main.IsHighlighted = selected >= 0;
         UpdateAuxiliary(row, position);
         UpdateLinePosition(row.Main, row.Source.Main, row, position);
+    }
+
+    private void UpdateDesktopFade(double position)
+    {
+        var opacity = 1d;
+        if (IsCompact && !ReduceMotion && CurrentIndex >= 0 &&
+            _rows[CurrentIndex].Main.LineStartTimeMs is { } start)
+        {
+            var row = _rows[CurrentIndex];
+            var boundary = row.NextStartTimeMs ?? (DurationMilliseconds > 0
+                ? Timing.ToLyricsMilliseconds(DurationMilliseconds) : double.PositiveInfinity);
+            opacity = LyricLineTransition.Opacity(position, start, row.Main.LineEndTimeMs, boundary);
+        }
+
+        // Fade the complete block without changing the desktop window's measured size.
+        _scroll.Opacity = opacity;
+        _scroll.Effect = opacity is > 0 and < 1
+            ? new ImmutableBlurEffect(Math.Clamp(FontSize * .30, 5, 14) * (1 - opacity))
+            : null;
     }
 
     private void UpdateCompactRows()
@@ -738,10 +769,38 @@ public sealed class LyricsPresenter : UserControl
         RequestAnimationFrame();
     }
 
+    private void SetFocus(int index)
+    {
+        if (IsCompact || index == _focusedIndex) return;
+        var previous = _focusedIndex;
+        _focusedIndex = index;
+        if (previous >= 0 && index >= 0)
+        {
+            _rows[previous].Panel.Effect = _inactiveBlur;
+            _rows[index].Panel.Effect = null;
+            return;
+        }
+
+        // Entering or leaving browsing mode changes every row. Only animate the viewport
+        // and its immediate neighbours, even in a document with hundreds of lines.
+        var top = _scroll.Offset.Y - _scroll.Viewport.Height * .25;
+        var bottom = _scroll.Offset.Y + _scroll.Viewport.Height * 1.25;
+        for (var i = 0; i < _rows.Count; i++)
+        {
+            var panel = _rows[i].Panel;
+            var transitions = panel.Transitions;
+            var animate = panel.IsArrangeValid && panel.Bounds.Bottom > top && panel.Bounds.Y < bottom;
+            if (!animate) panel.Transitions = null;
+            panel.Effect = index >= 0 && index != i ? _inactiveBlur : null;
+            if (!animate) panel.Transitions = transitions;
+        }
+    }
+
     private void SuspendFollowing()
     {
         if (IsCompact || _timedRows.Length == 0 || IsStopped) return;
         IsFollowing = false;
+        SetFocus(-1);
         _centerPending = false;
         _scrollClock.Reset();
         _follow.IsVisible = true;
@@ -751,6 +810,7 @@ public sealed class LyricsPresenter : UserControl
     {
         IsFollowing = true;
         _follow.IsVisible = false;
+        UpdatePosition(LivePosition, true);
         CenterCurrentLine(true);
     }
 
