@@ -33,10 +33,26 @@ internal sealed class LyricWordAnimation : Control, IDisposable
         var rowHeight = 0;
         var atlasWidth = 1;
         var padding = Math.Ceiling(fontSize * .36 * renderScaling) / renderScaling;
+        // Scale all letters around the same point, with a separate pivot on each
+        // wrapped line. The atlas includes padding, so its center is not a text pivot.
+        var pivots = new Dictionary<(int WordStart, double Line), Rect>();
+        for (var i = 0; i < timing.Length; i++)
+        {
+            if (!timing[i].IsEmphasized) continue;
+            foreach (var fragment in fragments[i])
+            {
+                var key = PivotKey(timing[i], fragment.Bounds);
+                pivots[key] = pivots.TryGetValue(key, out var bounds) ? bounds.Union(fragment.Bounds) : fragment.Bounds;
+            }
+        }
+
+        (int, double) PivotKey(LyricAnimationTiming item, Rect bounds) =>
+            (item.WordStart, vertical ? bounds.X : bounds.Y);
+
         _words = new Word[timing.Length];
         for (var i = 0; i < timing.Length; i++)
         {
-            var transform = new TranslateTransform();
+            var transform = new MatrixTransform();
             var pieces = new List<Piece>();
             foreach (var fragment in fragments[i])
             foreach (var bound in TileBounds(fragment.RasterBounds, AtlasSize / renderScaling - padding * 2))
@@ -46,6 +62,12 @@ internal sealed class LyricWordAnimation : Control, IDisposable
                 var height = (int)Math.Ceiling((bound.Height + padding * 2) * renderScaling);
                 var destination = new Rect(bound.X - padding, bound.Y - padding,
                     width / renderScaling, height / renderScaling);
+                var pivot = RelativePoint.TopLeft;
+                if (timing[i].IsEmphasized)
+                {
+                    var center = pivots[PivotKey(timing[i], fragment.Bounds)].Center;
+                    pivot = new RelativePoint(center.X - destination.X, center.Y - destination.Y, RelativeUnit.Absolute);
+                }
                 Allocate(false, false);
                 var reached = reachedBrush is null ? null : Allocate(true, false);
                 var glow = timing[i].IsEmphasized && reachedBrush is not null ? Allocate(true, true) : null;
@@ -68,7 +90,10 @@ internal sealed class LyricWordAnimation : Control, IDisposable
                     }
                     var source = new Rect(x, y, width, height);
                     var glyph = new CachedGlyph(source, destination)
-                        { RenderTransform = transform, UseLayoutRounding = false, IsHitTestVisible = false };
+                        {
+                            RenderTransform = transform, RenderTransformOrigin = pivot,
+                            UseLayoutRounding = false, IsHitTestVisible = false
+                        };
                     cells.Add(new Cell(glyph, bound, fragment, highlighted, blurred));
                     x += width;
                     rowHeight = Math.Max(rowHeight, height);
@@ -83,7 +108,7 @@ internal sealed class LyricWordAnimation : Control, IDisposable
         pages.Add((cells, new PixelSize(atlasWidth, Math.Max(1, y + rowHeight))));
         try
         {
-            var blur = new BlurEffect { Radius = fontSize * .22 };
+            var blur = new BlurEffect { Radius = fontSize * .30 };
             foreach (var page in pages)
             {
                 // Atlas coordinates are pixels. Keep its public image size in the same units for
@@ -148,39 +173,50 @@ internal sealed class LyricWordAnimation : Control, IDisposable
     {
         foreach (var word in _words)
         {
-            word.Transform.Y = -_fontSize * word.Timing.Lift(position);
-            var progress = word.Timing.HighlightProgress(position);
-            var glow = word.Timing.GlowProgress(position) * .85;
-            var consumed = 0d;
+            var timing = word.Timing;
+            var (progress, lift, glow, scale) = timing.Sample(position);
+            word.Transform.Matrix = new Matrix(scale, 0, 0, scale, 0, -_fontSize * lift);
+            var edge = word.Extent * progress;
+            // One feather crosses neighbouring glyphs without restarting at every
+            // glyph edge. Taper it only at the ends of the sung interval.
+            var feather = 0d;
+            if (timing.IsEmphasized)
+            {
+                var speed = word.Extent / (timing.EndTimeMs - timing.StartTimeMs);
+                var remaining = Math.Min(position - timing.SweepStartMs, timing.SweepEndMs - position);
+                feather = Math.Clamp(speed * remaining, 0, .16 * _fontSize);
+            }
+
             foreach (var piece in word.Pieces)
             {
-                if (piece.Glow is { } halo) halo.Opacity = glow;
+                if (piece.Glow is { } halo) halo.Opacity = glow * .68;
                 var extent = _vertical ? piece.Bounds.Height : piece.Bounds.Width;
-                var local = Math.Clamp((word.Extent * progress - consumed) / extent, 0, 1);
-                consumed += extent;
+                var local = edge;
+                edge -= extent;
                 if (piece.Reached is not { } reached) continue;
-                reached.Opacity = local > 0 ? 1 : 0;
-                if (local is <= 0 or >= 1)
+                reached.Opacity = local + feather > 0 ? 1 : 0;
+                if (local + feather <= 0 || local - feather >= extent)
                 {
                     reached.OpacityMask = null;
                     continue;
                 }
 
-                var edge = local * 1.3 - .15;
+                var opaque = timing.IsEmphasized ? local - feather : Math.Max(0, local * 1.3 - .30 * extent);
+                var transparent = timing.IsEmphasized ? local + feather : Math.Min(extent, local * 1.3);
                 var start = _vertical ? piece.Bounds.Y - piece.Destination.Y : piece.Bounds.X - piece.Destination.X;
                 var size = _vertical ? piece.Destination.Height : piece.Destination.Width;
                 if (piece.Reverse) start = size - start - extent;
                 var endPoint = _vertical ? new RelativePoint(0, 1, RelativeUnit.Relative)
                     : new RelativePoint(1, 0, RelativeUnit.Relative);
-                // Only the currently sweeping fragment needs a new mask; its cached glyph never redraws.
+                // Only fragments intersecting the gradient need a mask.
                 reached.OpacityMask = new LinearGradientBrush
                 {
                     StartPoint = piece.Reverse ? endPoint : RelativePoint.TopLeft,
                     EndPoint = piece.Reverse ? RelativePoint.TopLeft : endPoint,
                     GradientStops =
                     [
-                        new GradientStop(Colors.White, (start + Math.Clamp(edge - .15, 0, 1) * extent) / size),
-                        new GradientStop(Colors.Transparent, (start + Math.Clamp(edge + .15, 0, 1) * extent) / size)
+                        new GradientStop(Colors.White, (start + opaque) / size),
+                        new GradientStop(Colors.Transparent, (start + transparent) / size)
                     ]
                 };
             }
@@ -206,7 +242,7 @@ internal sealed class LyricWordAnimation : Control, IDisposable
         _atlases.Clear();
     }
 
-    private sealed record Word(LyricAnimationTiming Timing, TranslateTransform Transform, Piece[] Pieces, double Extent);
+    private sealed record Word(LyricAnimationTiming Timing, MatrixTransform Transform, Piece[] Pieces, double Extent);
     private sealed record Piece(Rect Bounds, Rect Destination, bool Reverse, CachedGlyph? Reached, CachedGlyph? Glow);
     private sealed record Cell(CachedGlyph Glyph, Rect Bounds, LyricGlyphFragment Fragment, bool Highlighted, bool Blurred);
 

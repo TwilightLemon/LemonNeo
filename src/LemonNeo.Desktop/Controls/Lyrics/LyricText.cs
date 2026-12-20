@@ -216,8 +216,14 @@ public sealed class LyricText : TextBlock
             {
                 var runs = (IsVertical ? VerticalLayout.GetGlyphRuns()
                     : LyricGlyphRun.Read(TextLayout, 0, Matrix.Identity)).ToArray();
-                var clusterStarts = runs.SelectMany(run => run.Source.GlyphInfos.Select(run.SourceIndex)).ToHashSet();
-                var timing = LyricAnimationTiming.Create(Words!, LongWordDurationMultiplier, clusterStarts, RomanizedIntervals);
+                var advances = new Dictionary<int, double>();
+                foreach (var run in runs)
+                foreach (var glyph in run.Source.GlyphInfos)
+                {
+                    var index = run.SourceIndex(glyph);
+                    advances[index] = advances.GetValueOrDefault(index) + glyph.GlyphAdvance;
+                }
+                var timing = LyricAnimationTiming.Create(Words!, LongWordDurationMultiplier, advances, RomanizedIntervals);
                 var fragments = LyricGlyphRun.Group(runs, timing);
                 try
                 {

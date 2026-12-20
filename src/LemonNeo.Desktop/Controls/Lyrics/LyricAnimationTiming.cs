@@ -7,38 +7,43 @@ namespace LemonNeo.Desktop.Controls.Lyrics;
 /// <summary>Presentation timing in UTF-16 source coordinates and absolute playback milliseconds.</summary>
 internal readonly record struct LyricAnimationTiming(
     int Start, int Length, double StartTimeMs, double EndTimeMs,
-    double LiftStartMs, double LiftDurationMs, bool IsEmphasized)
+    double LiftStartMs, double LiftEndMs, bool IsEmphasized,
+    double SweepStartMs, double SweepEndMs, int WordStart)
 {
-    public const double DefaultDurationMultiplier = 4;
+    public const double DefaultDurationMultiplier = 2;
 
     public static LyricAnimationTiming[] Create(IReadOnlyList<LyricsWord> words, double multiplier,
-        IReadOnlySet<int> clusterStarts, IReadOnlySet<(int Start, int End)>? romanizedIntervals = null)
+        IReadOnlyDictionary<int, double> advances, IReadOnlySet<(int Start, int End)>? romanizedIntervals = null)
     {
-        var atoms = SplitWords(words, clusterStarts, romanizedIntervals);
+        var atoms = SplitWords(words, advances, romanizedIntervals);
         var result = new List<LyricAnimationTiming>();
+        var threshold = 500 * multiplier;
         for (var first = 0; first < atoms.Count;)
         {
             var last = first;
             var start = atoms[first].From;
             var end = atoms[first].To;
             var count = atoms[first].ElementCount;
-            var hasLetter = atoms[first].HasLetter;
             while (atoms[last].CanGroup && last + 1 < atoms.Count && atoms[last + 1].CanGroup)
             {
                 var next = atoms[++last];
                 start = Math.Min(start, next.From);
                 end = Math.Max(end, next.To);
                 count += next.ElementCount;
-                hasLetter |= next.HasLetter;
             }
 
-            var threshold = 500 * multiplier;
-            var held = hasLetter && end - start >= threshold &&
+            var held = count > 0 && end - start >= threshold &&
                        (atoms[first].Kind == AtomKind.Cjk || count is >= 2 and <= 7) &&
                        (first == last || SungDuration(atoms, first, last) >= threshold);
             for (var i = first; i <= last; i++)
-                AddTiming(result, atoms[i], held && atoms[i].To > atoms[i].From,
-                    start, end, last > first, clusterStarts);
+            {
+                var atom = atoms[i];
+                // A single sustained syllable is strong evidence even in a long word
+                // or a one-letter vocal. Do not extend it over the surrounding syllables.
+                var sustained = atom.ElementCount > 0 && atom.To - atom.From >= 1.5 * threshold;
+                AddTiming(result, atom, held || sustained, held ? atoms[first].Start : atom.Start,
+                    held ? start : atom.From, held ? end : atom.To, advances);
+            }
             first = last + 1;
         }
         return result.ToArray();
@@ -46,10 +51,9 @@ internal readonly record struct LyricAnimationTiming(
 
     private enum AtomKind { Word, Cjk, Space }
 
-    private sealed record Atom(string Text, int Start, double From, double To, int ElementCount,
-        AtomKind Kind, bool HasLetter)
+    private sealed record Atom(string Text, int Start, double From, double To, int ElementCount, AtomKind Kind)
     {
-        public bool CanGroup => Kind == AtomKind.Word && To > From;
+        public bool CanGroup => Kind == AtomKind.Word && ElementCount > 0 && To > From;
     }
 
     // Providers may leave a rest between syllables or give two syllables overlapping
@@ -66,7 +70,7 @@ internal readonly record struct LyricAnimationTiming(
         return duration;
     }
 
-    private static List<Atom> SplitWords(IReadOnlyList<LyricsWord> words, IReadOnlySet<int> clusterStarts,
+    private static List<Atom> SplitWords(IReadOnlyList<LyricsWord> words, IReadOnlyDictionary<int, double> advances,
         IReadOnlySet<(int Start, int End)>? romanizedIntervals)
     {
         var atoms = new List<Atom>();
@@ -74,7 +78,9 @@ internal readonly record struct LyricAnimationTiming(
         foreach (var word in words)
         {
             var elements = StringInfo.ParseCombiningCharacters(word.Text);
-            var voicedLength = elements.Count(i => !char.IsWhiteSpace(word.Text, i));
+            // Attached punctuation has no singing time (e.g. a final CJK vowel plus a comma).
+            bool IsVoiced(int i) => Rune.TryGetRuneAt(word.Text, i, out var rune) && Rune.IsLetterOrDigit(rune);
+            var voicedLength = elements.Count(IsVoiced);
             var consumed = 0;
             var duration = (double)word.EndTimeMs - word.StartTimeMs;
             var keepReading = romanizedIntervals?.Contains((word.StartTimeMs, word.EndTimeMs)) == true;
@@ -84,18 +90,20 @@ internal readonly record struct LyricAnimationTiming(
                 var kind = Classify(word.Text, index);
                 var next = first + 1;
                 while (next < elements.Length && Classify(word.Text, elements[next]) == kind &&
-                       (kind != AtomKind.Cjk || keepReading || !clusterStarts.Contains(offset + elements[next])))
+                       (kind != AtomKind.Cjk || keepReading || !advances.ContainsKey(offset + elements[next])))
                     next++;
 
                 var limit = next < elements.Length ? elements[next] : word.Text.Length;
                 var text = word.Text[index..limit];
                 var from = voicedLength == 0 ? word.StartTimeMs
                     : word.StartTimeMs + duration * consumed / voicedLength;
-                if (kind != AtomKind.Space) consumed += next - first;
+                var count = 0;
+                for (var i = first; i < next; i++)
+                    if (IsVoiced(elements[i])) count++;
+                consumed += count;
                 var to = voicedLength == 0 ? word.EndTimeMs
                     : word.StartTimeMs + duration * consumed / voicedLength;
-                atoms.Add(new(text, offset + index, from, to, next - first, kind,
-                    text.EnumerateRunes().Any(Rune.IsLetterOrDigit)));
+                atoms.Add(new(text, offset + index, from, to, count, kind));
                 first = next;
             }
             offset += word.Text.Length;
@@ -110,24 +118,47 @@ internal readonly record struct LyricAnimationTiming(
             ? AtomKind.Cjk : AtomKind.Word;
     }
 
-    private static void AddTiming(List<LyricAnimationTiming> result, Atom atom, bool held,
-        double groupStart, double groupEnd, bool multiAtom, IReadOnlySet<int> clusterStarts)
+    private static void AddTiming(List<LyricAnimationTiming> result, Atom atom, bool held, int wordStart,
+        double groupStart, double groupEnd, IReadOnlyDictionary<int, double> advances)
     {
-        // A reading keeps its source interval for classification. For the visual wave,
-        // split only where both the grapheme and the shaped glyph cluster start.
-        int[] starts = held ? StringInfo.ParseCombiningCharacters(atom.Text)
-            .Where(i => i == 0 || clusterStarts.Contains(atom.Start + i)).ToArray() : [0];
         var duration = atom.To - atom.From;
-        var staggered = held && (starts.Length > 1 || multiAtom);
+        if (!held || duration <= 0)
+        {
+            result.Add(new(atom.Start, atom.Text.Length, atom.From, atom.To, atom.From,
+                atom.From + Math.Max(1000, duration), false, atom.From, atom.To, atom.Start));
+            return;
+        }
+
+        // Use advances from the shaped line. A wide ligature and a narrow letter
+        // see the same sweep speed, including in sideways vertical runs.
+        var starts = StringInfo.ParseCombiningCharacters(atom.Text)
+            .Where(i => i == 0 || advances.GetValueOrDefault(atom.Start + i) > 0).ToArray();
+        var widths = new double[starts.Length];
+        var cluster = 0;
+        for (var i = 0; i < atom.Text.Length; i++)
+        {
+            if (cluster + 1 < starts.Length && i == starts[cluster + 1]) cluster++;
+            widths[cluster] += Math.Max(0, advances.GetValueOrDefault(atom.Start + i));
+        }
+        var total = widths.Sum();
+        var consumed = 0d;
+        var from = atom.From;
         for (var i = 0; i < starts.Length; i++)
         {
             var end = i + 1 < starts.Length ? starts[i + 1] : atom.Text.Length;
-            var from = atom.From + duration * i / starts.Length;
-            var to = atom.From + duration * (i + 1) / starts.Length;
-            var liftStart = staggered ? groupStart + .42 * (from - groupStart) : from;
-            var liftDuration = staggered ? .58 * (groupEnd - groupStart)
-                : held ? to - from : Math.Max(1000, to - from);
-            result.Add(new(atom.Start + starts[i], end - starts[i], from, to, liftStart, liftDuration, held));
+            consumed += widths[i];
+            var fraction = total > 0 ? consumed / total : (i + 1d) / starts.Length;
+            var to = i + 1 == starts.Length ? atom.To : atom.From + duration * fraction;
+            if (to <= from)
+            {
+                // A ligature spanning provider tokens may already belong to the previous token.
+                result.Add(new(atom.Start + starts[i], end - starts[i], from, to,
+                    from, from + 1000, false, atom.From, atom.To, atom.Start));
+                continue;
+            }
+            result.Add(new(atom.Start + starts[i], end - starts[i], from, to,
+                groupStart, groupEnd, true, atom.From, atom.To, wordStart));
+            from = to;
         }
     }
 
@@ -137,21 +168,56 @@ internal readonly record struct LyricAnimationTiming(
         >= 0xA960 and <= 0xA97F or >= 0xAC00 and <= 0xD7FF or >= 0xF900 and <= 0xFAFF or
         >= 0xFF66 and <= 0xFFDC or >= 0x1B000 and <= 0x1B16F or >= 0x20000 and <= 0x323AF;
 
-    public double HighlightProgress(double position) => position < StartTimeMs ? 0
-        : EndTimeMs <= StartTimeMs ? 1 : Math.Clamp((position - StartTimeMs) / (EndTimeMs - StartTimeMs), 0, 1);
-
-    // All sung units settle at the same small offset. A held note crests and relaxes
-    // over its own staggered window, so later letters never snap down with the first.
-    public double Lift(double position)
+    public (double Highlight, double Lift, double Glow, double Scale) Sample(double position)
     {
-        var t = Math.Clamp((position - LiftStartMs) / LiftDurationMs, 0, 1);
-        return .05 * SmoothStep(t) + (IsEmphasized ? .10 * Envelope(t) : 0);
+        var duration = LiftEndMs - LiftStartMs;
+        var phase = Math.Clamp((position - LiftStartMs) / duration, 0, 1);
+        if (!IsEmphasized)
+        {
+            var progress = EndTimeMs > StartTimeMs
+                ? Math.Clamp((position - StartTimeMs) / (EndTimeMs - StartTimeMs), 0, 1)
+                : position >= StartTimeMs ? 1d : 0d;
+            return (progress, .05 * SmoothStep(phase), 0, 1);
+        }
+
+        // The colour edge follows the source syllable. Allow the feather to
+        // cross glyph boundaries, but keep the start and end of the syllable fixed.
+        var edge = position;
+        if (position > SweepStartMs && position < SweepEndMs)
+        {
+            var sweep = (position - SweepStartMs) / (SweepEndMs - SweepStartMs);
+            edge += .32 * sweep * (SweepEndMs - position);
+        }
+        var highlight = position <= SweepStartMs ? 0 : position >= SweepEndMs ? 1
+            : (edge - StartTimeMs) / (EndTimeMs - StartTimeMs);
+
+        // A short lead-in keeps neighbouring glyphs moving together. Delay the
+        // far end more, using the shaped sweep position so ligatures stay intact.
+        var offset = (StartTimeMs - LiftStartMs) / duration;
+        var delay = .36 * offset * offset;
+        var localPhase = Math.Clamp((phase - delay) / (1 - delay), 0, 1);
+        var center = (StartTimeMs + EndTimeMs) / 2;
+        var along = (center - LiftStartMs) / duration;
+        var strength = SmoothStep((duration - 900) / 1600);
+        var arcPhase = localPhase + (.65 - .78 * along) * localPhase * (1 - localPhase);
+        var height = .04 + (.025 + .045 * strength) * (1 - along);
+        var distance = (edge - center) / duration;
+        var ripple = SmoothStep(1 - Math.Abs(distance) / .62);
+        var lift = .05 * SmoothStep(localPhase / .55) + Arch(arcPhase) * (height + .012 * ripple);
+
+        // Keep a shared scale for kerning, but let the light travel with the lift.
+        var swell = Arch(phase + .32 * phase * (1 - phase));
+        var light = SmoothStep(1 - Math.Abs(distance) / (distance > 0 ? .95 : .45));
+        var glow = swell * (.16 + .84 * light) * SmoothStep(localPhase / .18);
+        return (highlight, lift, glow, 1 + (.035 + .012 * strength) * swell);
     }
 
-    public double GlowProgress(double position) => IsEmphasized
-        ? Envelope(Math.Clamp((position - LiftStartMs) / LiftDurationMs, 0, 1)) : 0;
+    private static double Arch(double phase)
+    {
+        var arc = 4 * phase * (1 - phase);
+        return arc * arc;
+    }
 
-    private static double Envelope(double t) => SmoothStep(t / .42) * SmoothStep((1 - t) / .58);
     private static double SmoothStep(double t)
     {
         t = Math.Clamp(t, 0, 1);
