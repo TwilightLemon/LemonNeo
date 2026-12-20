@@ -15,5 +15,6 @@
     <sys:Double x:Key="Opacity.DynamicArtworkBackground">0.16</sys:Double>
     <sys:TimeSpan x:Key="Motion.Fast">0:0:0.140</sys:TimeSpan>
     <sys:TimeSpan x:Key="Motion.Normal">0:0:0.220</sys:TimeSpan>
+	<CornerRadius x:Key="OverlayCornerRadius">8</CornerRadius>
     <x:Boolean x:Key="Motion.SmoothMouseWheel">True</x:Boolean>
 </ResourceDictionary>

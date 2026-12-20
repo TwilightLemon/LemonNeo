@@ -33,7 +33,12 @@ public partial class DesktopLyricsWindow : Window
     // Five center buttons, room for two actions at each end, the readout and spacing.
     private double MinimumToolbarLength => 9 * _toolbarSize + 180;
 
-    internal event EventHandler? Locked;
+    private readonly DispatcherTimer _hoverTimer = new() { Interval = TimeSpan.FromMilliseconds(60) };
+    private DesktopLyricsLockBar? _lockBar;
+    private bool _waitForExit;
+    private int _outsideTicks;
+    internal bool IsLocked => !CanResize;
+    internal event EventHandler? LockChanged;
 
     public DesktopLyricsWindow()
     {
@@ -46,6 +51,10 @@ public partial class DesktopLyricsWindow : Window
         };
         ApplyToolbarSize(DesktopLyricsPreferences.DefaultToolbarSize);
         DesktopLyricsPlatform.Configure(this);
+        _hoverTimer.Tick += (_, _) => UpdateLockBarHover();
+        PositionChanged += (_, _) => _lockBar?.PlaceAbove(this);
+        SizeChanged += (_, _) => _lockBar?.PlaceAbove(this);
+        ScalingChanged += (_, _) => _lockBar?.PlaceAbove(this);
         AddHandler(PointerPressedEvent, OnResizePressed, RoutingStrategies.Tunnel);
         AddHandler(PointerMovedEvent, OnResizeMoved, RoutingStrategies.Tunnel);
         AddHandler(PointerReleasedEvent, OnResizeReleased, RoutingStrategies.Tunnel);
@@ -69,6 +78,9 @@ public partial class DesktopLyricsWindow : Window
         };
         Closed += (_, _) =>
         {
+            _hoverTimer.Stop();
+            _lockBar?.Close();
+            _lockBar = null;
             Screens.Changed -= OnScreensChanged;
             if (_viewModel is { } viewModel)
             {
@@ -196,6 +208,7 @@ public partial class DesktopLyricsWindow : Window
     private void OnScreensChanged(object? sender, EventArgs args)
     {
         KeepOnScreen();
+        _lockBar?.PlaceAbove(this);
     }
 
     private void SetFontSize(double size)
@@ -388,11 +401,45 @@ public partial class DesktopLyricsWindow : Window
 
     internal void SetLocked(bool locked)
     {
+        if (locked == IsLocked) return;
         DesktopLyricsPlatform.SetLocked(this, locked);
         HoverCard.IsHitTestVisible = !locked;
         HoverCard.Classes.Set("locked", locked);
         Cursor = null;
-        if (locked) Locked?.Invoke(this, EventArgs.Empty);
+        if (locked)
+        {
+            // Clicking the lock already places the pointer inside the window.
+            // Wait for a fresh entry before revealing the controls.
+            _waitForExit = DesktopLyricsPlatform.IsPointerInside(this);
+            _hoverTimer.Start();
+        }
+        else
+        {
+            _hoverTimer.Stop();
+            _lockBar?.Close();
+            _lockBar = null;
+        }
+        LockChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    internal void UpdateLockBarHover()
+    {
+        if (!_hoverTimer.IsEnabled) return;
+        var inside = DesktopLyricsPlatform.IsPointerInside(this);
+        if (!inside) _waitForExit = false;
+        if (_waitForExit) return;
+
+        if (inside || _lockBar is { IsVisible: true } && DesktopLyricsPlatform.IsPointerInside(_lockBar))
+        {
+            _outsideTicks = 0;
+            if (_lockBar is { IsVisible: true }) return;
+            _lockBar ??= new DesktopLyricsLockBar();
+            _lockBar.PlaceAbove(this);
+            _lockBar.Show(this);
+        }
+        // Allow the pointer to cross the small gap between the two windows.
+        else if (_lockBar is { IsVisible: true } && ++_outsideTicks >= 3)
+            _lockBar.Hide();
     }
 
     private void OnCloseWindow(object? sender, RoutedEventArgs args)

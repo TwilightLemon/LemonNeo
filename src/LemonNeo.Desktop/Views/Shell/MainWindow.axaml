@@ -553,15 +553,6 @@
                             <Path Classes="icon" Data="{StaticResource Icon.DesktopLyrics}" />
                         </Button>
                         <Button
-                            AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.UnlockDesktopLyrics}}"
-                            Classes="ghost icon compact active"
-                            Click="OnUnlockDesktopLyrics"
-                            IsVisible="False"
-                            Name="DesktopLyricsUnlockButton"
-                            ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.UnlockDesktopLyrics}}">
-                            <Path Classes="icon" Data="{StaticResource Icon.Unlock}" />
-                        </Button>
-                        <Button
                             AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.Previous}}"
                             Classes="ghost icon transport"
                             Command="{Binding Playback.PreviousCommand}"

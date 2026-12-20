@@ -16,6 +16,73 @@ namespace LemonNeo.Desktop.Tests;
 [Collection("Avalonia")]
 public sealed class DesktopLyricsWindowTests(AvaloniaFixture fixture)
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task LockBarCanUnlockOrCloseWithoutEnablingTheLyricsSurface(bool vertical) =>
+        WithWindow(vertical, (window, _) =>
+        {
+            window.Position = new PixelPoint(300, 250);
+            var card = window.FindControl<Border>("HoverCard")!;
+            var changes = 0;
+            void Hover(bool inside)
+            {
+                window.MouseMove(inside ? new Point(35, 35) : new Point(-15, -15));
+                window.UpdateLockBarHover();
+            }
+
+            Hover(true);
+            Assert.Empty(window.OwnedWindows);
+            window.LockChanged += (_, _) => changes++;
+            window.SetLocked(true);
+            Layout(window);
+            Hover(true);
+            Assert.Empty(window.OwnedWindows);
+            Hover(false);
+            Hover(true);
+            var bar = Assert.IsType<DesktopLyricsLockBar>(Assert.Single(window.OwnedWindows));
+            Assert.True(bar.IsVisible);
+            Assert.False(card.IsHitTestVisible);
+            Assert.False(window.CanResize);
+            Assert.False(bar.ShowActivated);
+            Assert.False(bar.ShowInTaskbar);
+            Assert.True(bar.Position.Y + bar.Bounds.Height <= window.Position.Y);
+
+            Hover(false);
+            Assert.True(bar.IsVisible);
+            Hover(false);
+            Hover(false);
+            Assert.False(bar.IsVisible);
+            Hover(true);
+            Assert.True(bar.IsVisible);
+
+            void Click(DesktopLyricsLockBar target, string name)
+            {
+                Layout(target);
+                var button = target.FindControl<Button>(name)!;
+                var center = button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), target)!.Value;
+                Assert.IsType<Avalonia.Controls.Shapes.Path>(button.Content);
+                Hover(false);
+                target.MouseMove(center);
+                for (var i = 0; i < 4; i++) window.UpdateLockBarHover();
+                Assert.True(target.IsVisible);
+                target.MouseDown(center, MouseButton.Left);
+                target.MouseUp(center, MouseButton.Left);
+            }
+
+            Click(bar, "UnlockButton");
+            Assert.Empty(window.OwnedWindows);
+            Assert.True(card.IsHitTestVisible);
+            Assert.True(window.CanResize);
+            Assert.Equal(2, changes);
+            window.SetLocked(true);
+            Hover(false);
+            Hover(true);
+            Click(Assert.IsType<DesktopLyricsLockBar>(Assert.Single(window.OwnedWindows)), "CloseButton");
+            Assert.False(window.IsVisible);
+            Assert.Empty(window.OwnedWindows);
+        });
+
     [Fact]
     public void MissingToolbarSizeDefaultsToTwentyAndSavedValuesAreBounded()
     {

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Platform;
 
@@ -13,14 +14,14 @@ internal static class DesktopLyricsPlatform
 
     private const string ObjectiveC = "/usr/lib/libobjc.A.dylib";
 
-    public static void Configure(Window window)
+    public static void Configure(Window window, bool clickThroughWhenFixed = true)
     {
         if (OperatingSystem.IsWindows())
             // Keep style flags through Avalonia updates; do not activate the other app's input focus on click.
             Win32Properties.AddWindowStylesCallback(window, (style, extended) =>
             {
                 extended = (extended | NoActivate | ToolWindow) & ~AppWindow;
-                return (style, window.CanResize ? extended : extended | Layered | Transparent);
+                return (style, clickThroughWhenFixed && !window.CanResize ? extended | Layered | Transparent : extended);
             });
     }
 
@@ -33,6 +34,30 @@ internal static class DesktopLyricsPlatform
             handle != IntPtr.Zero)
             SendSet(handle, Selector("setIgnoresMouseEvents:"), locked ? 1u : 0u);
     }
+
+    // Click-through windows do not receive Avalonia pointer-enter/leave events.
+    public static bool IsPointerInside(Window window)
+    {
+        if (!window.IsVisible) return false;
+        if (OperatingSystem.IsWindows() && window.TryGetPlatformHandle()?.HandleDescriptor == "HWND")
+            return GetCursorPos(out var point) && new Rect(window.Bounds.Size).Contains(window.PointToClient(point));
+        if (OperatingSystem.IsMacOS() &&
+            window.TryGetPlatformHandle() is IMacOSTopLevelPlatformHandle { NSWindow: var handle } &&
+            handle != IntPtr.Zero)
+        {
+            // AppKit returns window-local points. Both axes span the borderless content rectangle.
+            var location = SendPoint(handle, Selector("mouseLocationOutsideOfEventStream"));
+            return new Rect(window.Bounds.Size).Contains(location);
+        }
+        return window.IsPointerOver;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetCursorPos(out PixelPoint point);
+
+    [DllImport(ObjectiveC, EntryPoint = "objc_msgSend")]
+    private static extern Point SendPoint(IntPtr receiver, IntPtr selector);
 
     public static void OnOpened(Window window)
     {

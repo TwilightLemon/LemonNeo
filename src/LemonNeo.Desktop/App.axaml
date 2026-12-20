@@ -14,7 +14,6 @@
                 <ResourceInclude Source="/Resources/Themes/Controls.axaml" />
                 <ResourceInclude Source="/Resources/Themes/Templates.axaml" />
             </ResourceDictionary.MergedDictionaries>
-            <CornerRadius x:Key="OverlayCornerRadius">12</CornerRadius>
             <!-- Account for the transparent shadow margin when attaching a submenu to its parent. -->
             <x:Double x:Key="MenuFlyoutSubItemPopupHorizontalOffset">-14</x:Double>
         </ResourceDictionary>

@@ -52,7 +52,7 @@ public sealed class LyricFocusTests(AvaloniaFixture fixture)
     [InlineData(false, 2)]
     [InlineData(true, 1)]
     [InlineData(true, 2)]
-    public Task DesktopLinesFadeOnTheirOwnTimestamps(bool vertical, int count) =>
+    public Task DesktopLinesPreviewInGapsAndHighlightOnlyAtTheirTimestamps(bool vertical, int count) =>
         fixture.Session.Dispatch(() =>
         {
             var lyrics = new LyricsPresenter
@@ -83,24 +83,33 @@ public sealed class LyricFocusTests(AvaloniaFixture fixture)
                 var size = live.Bounds.Size;
                 var fading = At(2680);
                 Assert.InRange(fading, .01, .99);
-                Assert.Equal(0, At(3200));
+                Assert.Equal(0, At(2900));
                 Assert.Equal(0, lyrics.CurrentIndex);
                 Assert.Equal(size, live.Bounds.Size);
-                Assert.Equal(0, At(3999));
-                Assert.Equal(0, At(4000));
-                Assert.Equal(1, lyrics.CurrentIndex);
-                var incoming = At(4100);
+                var incoming = At(3060);
                 Assert.InRange(incoming, .01, .99);
+                Assert.Equal(1, lyrics.CurrentIndex);
+                var preview = live.GetVisualDescendants().OfType<LyricText>().Single(t => t.Text == "Two");
+                Assert.True(preview.IsEffectivelyVisible);
+                Assert.False(preview.IsHighlighted);
+                Assert.False(Assert.IsType<LyricLineViewport>(preview.Parent).IsActive);
+                Assert.Equal(1, At(3400));
+                Assert.Equal(1, At(3999));
+                Assert.Equal(1, At(4000));
+                Assert.True(preview.IsHighlighted);
+                Assert.True(Assert.IsType<LyricLineViewport>(preview.Parent).IsActive);
+                Assert.Equal(1, At(4100));
                 var active = Assert.Single(live.GetVisualDescendants().OfType<LyricText>(), t => t.IsHighlighted);
                 Assert.Equal(4100, active.PositionMilliseconds);
                 Assert.Equal("Two", active.Text);
                 Assert.Equal(1, At(4600));
                 Assert.InRange(At(6180), .01, .99);
-                Assert.Equal(0, At(6700));
+                Assert.Equal(1, At(7040));
+                Assert.Equal(2, lyrics.CurrentIndex);
 
                 // Seeking back samples the same point in the fade, without replaying a transition.
                 Assert.Equal(fading, At(2680));
-                lyrics.Timing = new LyricTiming(-1420);
+                lyrics.Timing = new LyricTiming(-380);
                 Assert.Equal(incoming, live.Opacity);
                 lyrics.ReduceMotion = true;
                 Assert.Equal(1, live.Opacity);
@@ -113,6 +122,31 @@ public sealed class LyricFocusTests(AvaloniaFixture fixture)
             }
             finally { window.Close(); }
         }, CancellationToken.None);
+
+    [Fact]
+    public Task EmptyEndCuesProvideTimingWithoutReplacingThePreview() => fixture.Session.Dispatch(() =>
+    {
+        var lyrics = new LyricsPresenter
+        {
+            IsStopped = false, VisibleLineCount = 1, PositionMilliseconds = 2180,
+            Document = new("", Lines: [new("One", 0), new("", 2000), new(" ", 2500), new("Two", 9000)])
+        };
+        var window = new Window { Content = lyrics };
+        window.Show();
+        try
+        {
+            var live = Assert.Single(lyrics.GetVisualDescendants().OfType<ScrollViewer>());
+            Assert.InRange(live.Opacity, .49, .51);
+            lyrics.PositionMilliseconds = 3000;
+            Assert.Equal(1, live.Opacity);
+            var next = live.GetVisualDescendants().OfType<LyricText>().Single(t => t.Text == "Two");
+            Assert.True(next.IsEffectivelyVisible);
+            Assert.False(next.IsHighlighted);
+            lyrics.PositionMilliseconds = 9000;
+            Assert.True(next.IsHighlighted);
+        }
+        finally { window.Close(); }
+    }, CancellationToken.None);
 
     [Theory]
     [InlineData(null)]
@@ -127,6 +161,19 @@ public sealed class LyricFocusTests(AvaloniaFixture fixture)
         Assert.True(At(1800) > At(1900));
         Assert.InRange(At(1999), 0, .001);
         Assert.Equal(0, At(2000));
+    }
+
+    [Theory]
+    [InlineData(2100, 2100)]
+    [InlineData(2500, 2360)]
+    [InlineData(2800, 2460)]
+    [InlineData(14000, 2460)]
+    public void ShortRestsSkipThePauseAndLongRestsKeepItFixed(int nextStart, int expected)
+    {
+        var preview = LyricLineTransition.PreviewStart(0, 2000, nextStart);
+        Assert.Equal(expected, preview);
+        Assert.Equal(0, LyricLineTransition.Opacity(preview, 0, 2000, nextStart));
+        Assert.True(LyricLineTransition.Opacity(preview + 1, nextStart, null, nextStart + 2000, preview) > 0);
     }
 
     [Fact]

@@ -1,0 +1,59 @@
+<Window
+    Background="Transparent"
+    CanMaximize="False"
+    CanMinimize="False"
+    CanResize="False"
+    Height="34"
+    ShowActivated="False"
+    ShowInTaskbar="False"
+    Title="{Translate {x:Static i18n:LanguageManager+Keys.DesktopLyrics}}"
+    Topmost="True"
+    TransparencyBackgroundFallback="#202328"
+    TransparencyLevelHint="Transparent"
+    Width="96"
+    WindowDecorations="None"
+    WindowStartupLocation="Manual"
+    x:Class="LemonNeo.Desktop.Views.Lyrics.DesktopLyricsLockBar"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:i18n="using:LemonNeo.Desktop.Services"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Window.Styles>
+        <Style Selector="Button.icon">
+            <Setter Property="Width" Value="35" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="Padding" Value="4" />
+            <Setter Property="CornerRadius" Value="8" />
+			<Setter Property="Margin" Value="2" />
+        </Style>
+        <Style Selector="Path.icon">
+            <Setter Property="Stroke" Value="White" />
+            <Setter Property="MaxWidth" Value="14" />
+            <Setter Property="MaxHeight" Value="14" />
+        </Style>
+        <Style Selector="Button.ghost:pointerover">
+            <Setter Property="Background" Value="#33FFFFFF" />
+        </Style>
+    </Window.Styles>
+    <Border Background="#CD202328" CornerRadius="17" Padding="3">
+        <Grid ColumnDefinitions="*,1,*">
+            <Button
+                AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.UnlockDesktopLyrics}}"
+                Classes="ghost icon"
+                Name="UnlockButton"
+                ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.UnlockDesktopLyrics}}">
+                <Path Classes="icon small" Data="{StaticResource Icon.Unlock}" />
+            </Button>
+            <Border Background="#55FFFFFF" Grid.Column="1" Margin="0,7" />
+            <Button
+                AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.CloseDesktopLyrics}}"
+                Classes="ghost icon"
+                Grid.Column="2"
+                Name="CloseButton"
+                ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.CloseDesktopLyrics}}">
+                <Path Classes="icon small" Data="{StaticResource Icon.Close}"  Width="12" Height="12"/>
+            </Button>
+        </Grid>
+    </Border>
+</Window>
