@@ -261,6 +261,29 @@ spectrum synchronously. Publish hit rectangles in presenter coordinates using do
 indices. Release cached layouts in `Dispose` on effect changes, browsing, track changes and
 view detachment. Playback, seeking, spectrum subscription and window state stay with Desktop.
 
+The bundled `LemonNeo.Plugin.LyricEffects` is a clean rebuild of folia-major's playback lyric
+animations. It keeps the former stable IDs for the scenes it ships, so an existing saved
+selection still resolves:
+
+| ID | Chinese | English | Scene |
+| --- | --- | --- | --- |
+| 2 | 流光 | Luminous | loose word-by-word glow typography with a progress line |
+| 3 | 心象 | Mindscape | scattered words and characters with halos and echo lines |
+| 4 | 云阶 | Partita | staggered stepped rows with guide rules |
+| 5 | 倾诉 | Tilt | split lines, italic/staggered second voice, rising steam |
+| 8 | 回环 | Claddagh | circular/ring lyric lines around a focal ring |
+| 14 | 绘光 | Lumiere | luminous stage typography with volumetric beams, smoke and dust |
+| 17 | 调谐 | Tune | pixel-art world, walking character and pixel-font lyric banners |
+| 9 | 时计 | Pendolo | clockwork gear dial with circular/rotating lyrics and beat shockwaves |
+| 1 | 静止 | Still | static, low-distraction presentation |
+
+Of the previous 19 effect entries, these nine were rebuilt from scratch; the other ten weak static
+approximations were removed rather than kept as aliases. The rebuilt scenes follow the visual language of
+[folia-major](https://github.com/chthollyphile/folia-major) (AGPL-3.0) but are an original
+Avalonia/Skia implementation and do not copy or link its source. `Assets/fusion-pixel-10px.fpx`
+(Tune's pixel font) is Fusion Pixel Font 10px under the SIL OFL 1.1; its licence ships next to the
+plugin in `licenses/` and credits are listed in the plugin's `THIRD-PARTY.md`.
+
 ### Kugou Music
 
 `kugou` owns account state, playlist import and catalogue search. Numeric `song-id` values
