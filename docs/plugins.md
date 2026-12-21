@@ -1,7 +1,7 @@
 # Plugins
 
 Lemon Neo owns the library, playback session, built-in BASS audio engine, caches and user interface.
-Plugins provide music services, playback sources, lyrics, metadata, accounts and system media integration.
+Plugins provide music services, playback sources, lyrics, desktop lyric effects, metadata, accounts and system media integration.
 
 A plugin is a directory containing a `plugin.json` manifest and an entry assembly. It is loaded into
 its own `AssemblyLoadContext`, so it can ship whatever it depends on without conflicting with the
@@ -23,6 +23,7 @@ authentication together.
 | Playlist export | `IPlaylistExportProvider` | Pushes a local playlist back to the service |
 | Playback source | `IPlaybackProvider` | Resolves a track to a playable stream at a requested quality |
 | Lyrics | `ILyricsProvider` | Timed lyrics, translations, romanization |
+| Desktop lyric effects | `ILyricEffectPlugin` | Optional native renderers in the lyrics page |
 | Catalog | `ICatalogProvider` | Album and artist search and detail lookup |
 | Authentication | `IAuthenticationProvider` | Cookie, browser, QR code, device code, or password sign-in |
 | System integration | `IInteractivePlugin` | Publishes playback to the OS and routes its controls back |
@@ -125,7 +126,8 @@ the host. Failures never stop other plugins from loading; they are collected int
 
 ## Writing a plugin
 
-Reference `LemonNeo.Core` and `LemonNeo.Abstractions` only — never a host project. The host provides
+Use `LemonNeo.Core` and `LemonNeo.Abstractions` for service plugins. Desktop lyric effects also use
+`LemonNeo.Desktop.Abstractions`. Keep host executables out of plugin references. The host provides
 a logger factory, an HTTP client factory, per-package settings, a credential vault, and a private
 cache directory through `IPluginContext`.
 
@@ -234,11 +236,53 @@ Notes for plugin authors:
 | `LemonNeo.Plugin.Kugou` | Kugou Music library, catalogue and authorized playback | all |
 | `LemonNeo.Plugin.GdStudioNetease` | Alternative Netease playback source | all |
 | `LemonNeo.Plugin.Lyricify` | Lyrics | all |
+| `LemonNeo.Plugin.LyricEffects` | Optional desktop lyric animations | all desktop platforms |
 | `LemonNeo.Plugin.MockMusic` | Reference implementation for plugin authors | all |
 
 The first-party plugins are built and deployed into the host's `plugins/` directory automatically by
 `build/LemonNeo.Plugins.props` and `build/LemonNeo.Plugins.targets`. Pass
 `-p:SkipHostPlugins=true` to build a host without them.
+
+### Desktop lyric effects
+
+Desktop ships `plugins/LemonNeo.Plugin.LyricEffects/` by default. To remove the effects,
+quit the application completely and move this directory **outside** the entire `plugins/` tree.
+The loader searches subdirectories recursively. Restore the folder and restart to recover the
+previous selection. Classic lyrics, readability adjustments and system fullscreen are built in.
+For a build without the effects package, pass `-p:SkipLyricEffects=true` when building Desktop.
+
+The plugin implements `ILyricEffectPlugin` and supplies localized `LyricEffect` descriptors.
+Use stable positive IDs within the package. Desktop associates the package ID with the selected
+effect and reserves zero for Classic. The desktop host supplies Avalonia, SkiaSharp and the
+contract assemblies. Exclude those shared assemblies from the deployed plugin directory.
+
+The presenter creates one renderer on first draw. Use the borrowed `LyricEffectFrame` and
+spectrum synchronously. Publish hit rectangles in presenter coordinates using document row
+indices. Release cached layouts in `Dispose` on effect changes, browsing, track changes and
+view detachment. Playback, seeking, spectrum subscription and window state stay with Desktop.
+
+The bundled `LemonNeo.Plugin.LyricEffects` is a clean rebuild of folia-major's playback lyric
+animations. It keeps the former stable IDs for the scenes it ships, so an existing saved
+selection still resolves:
+
+| ID | Chinese | English | Scene |
+| --- | --- | --- | --- |
+| 2 | 流光 | Luminous | loose word-by-word glow typography with a progress line |
+| 3 | 心象 | Mindscape | scattered words and characters with halos and echo lines |
+| 4 | 云阶 | Partita | staggered stepped rows with guide rules |
+| 5 | 倾诉 | Tilt | split lines, italic/staggered second voice, rising steam |
+| 8 | 回环 | Claddagh | circular/ring lyric lines around a focal ring |
+| 14 | 绘光 | Lumiere | luminous stage typography with volumetric beams, smoke and dust |
+| 17 | 调谐 | Tune | pixel-art world, walking character and pixel-font lyric banners |
+| 9 | 时计 | Pendolo | clockwork gear dial with circular/rotating lyrics and beat shockwaves |
+| 1 | 静止 | Still | static, low-distraction presentation |
+
+Of the previous 19 effect entries, these nine were rebuilt from scratch; the other ten weak static
+approximations were removed rather than kept as aliases. The rebuilt scenes follow the visual language of
+[folia-major](https://github.com/chthollyphile/folia-major) (AGPL-3.0) but are an original
+Avalonia/Skia implementation and do not copy or link its source. `Assets/fusion-pixel-10px.fpx`
+(Tune's pixel font) is Fusion Pixel Font 10px under the SIL OFL 1.1; its licence ships next to the
+plugin in `licenses/` and credits are listed in the plugin's `THIRD-PARTY.md`.
 
 ### Kugou Music
 

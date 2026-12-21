@@ -55,6 +55,7 @@ public static class DesktopPreferences
         {
             FontSize = double.IsFinite(value.FontSize) ? Math.Clamp(value.FontSize, 16, 100) : 24,
             Alignment = Enum.IsDefined(value.Alignment) ? value.Alignment : LyricAlignment.Center,
+            AnimationStyle = Math.Max(0, value.AnimationStyle),
             LyricFontFamilies = value.LyricFontFamilies ?? ""
         });
         settings.Register(nameof(DesktopLyricsPreferences), new DesktopLyricsPreferences(), value => value.NormalizeFont() with

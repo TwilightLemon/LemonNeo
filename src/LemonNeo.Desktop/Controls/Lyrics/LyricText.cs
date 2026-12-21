@@ -4,6 +4,7 @@ using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
 using LemonNeo.Application.Lyrics;
 using LemonNeo.Core.Lyrics;
+using LemonNeo.Desktop.Abstractions.Lyrics;
 
 namespace LemonNeo.Desktop.Controls.Lyrics;
 

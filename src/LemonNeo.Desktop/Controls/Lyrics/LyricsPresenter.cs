@@ -20,7 +20,7 @@ using CoreLyrics = LemonNeo.Core.Lyrics.Lyrics;
 namespace LemonNeo.Desktop.Controls.Lyrics;
 
 /// <summary>A scrollable lyric timeline with a playback clock and rendering-synchronized animations.</summary>
-public sealed class LyricsPresenter : UserControl
+public sealed partial class LyricsPresenter : UserControl
 {
     // These properties do not inherit through the control tree. Only lyric text receives the chosen fonts.
     public static readonly StyledProperty<string?> LyricFontFamiliesProperty =
@@ -164,7 +164,8 @@ public sealed class LyricsPresenter : UserControl
                 new GradientStop(Colors.White, .88), new GradientStop(Colors.Transparent, 1)
             ]
         };
-        _transition = new BlurTransitionHost(new Grid { Children = { _scroll, _empty } });
+        _transition = new BlurTransitionHost(new Grid { Children = { _readingShade, _scroll, _empty, _stage } });
+        ConnectStage();
         Content = new Grid { Children = { _transition, _follow } };
         _follow.Click += (_, _) => FollowCurrentLine();
         _scroll.AddHandler(PointerWheelChangedEvent, (_, _) => SuspendFollowing(), RoutingStrategies.Tunnel,
@@ -332,10 +333,12 @@ public sealed class LyricsPresenter : UserControl
         : _rows.Where(row => row.Panel.IsVisible).Sum(row => row.Panel.DesiredSize.Width) +
           Math.Max(0, Math.Min(VisibleLineCount, _rows.Count - CurrentIndex) - 1) * _lines.Spacing;
 
+    private bool AnimatesLyrics => !ReduceMotion && (!_stage.IsVisible || Animation is { IsStatic: false });
+
     private bool NeedsAnimationFrame => _attached && IsEffectivelyVisible &&
                                         _animationRoot is not Window { WindowState: WindowState.Minimized } &&
                                         ((IsPlaying && !IsStopped && (_timedRows.Length > 0 || IsCompact) &&
-                                          (!ReduceMotion || IsCompact))
+                                          (AnimatesLyrics || IsCompact))
                                          || (!ReduceMotion && _scrollClock.IsRunning));
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -343,6 +346,7 @@ public sealed class LyricsPresenter : UserControl
         base.OnPropertyChanged(change);
         // UserControl initialization also changes properties before our child controls exist.
         if (_scroll is null) return;
+        OnStagePropertyChanged(change.Property);
         if (change.Property == DocumentProperty)
         {
             _transition.Change(ApplyContent);
@@ -413,6 +417,11 @@ public sealed class LyricsPresenter : UserControl
         {
             _transition.ReduceMotion = ReduceMotion;
             UpdateAppearance();
+            if (_stage.IsVisible)
+            {
+                UpdatePosition(LivePosition, false);
+                _stage.InvalidateVisual();
+            }
             RequestCenter();
             if (ReduceMotion)
             {
@@ -454,6 +463,7 @@ public sealed class LyricsPresenter : UserControl
         _focusedIndex = -1;
         _displayedDocument = Document;
         _scrollClock.Reset();
+        UpdateStageVisibility(-1);
         _rows.Clear();
         _lines.Children.Clear();
         CurrentIndex = -1;
@@ -547,11 +557,12 @@ public sealed class LyricsPresenter : UserControl
 
     private void UpdateAppearance()
     {
-        _inactiveBlur = new ImmutableBlurEffect(Math.Clamp(FontSize * .11, 1.5, 4.5));
+        UpdateReadingColors();
+        _inactiveBlur = new ImmutableBlurEffect(IsMainPage ? .55 : Math.Clamp(FontSize * .11, 1.5, 4.5));
         var lyricFont = ResolveLyricFont();
         _empty.FontFamily = lyricFont;
         _empty.FontSize = FontSize * .8;
-        _empty.Foreground = Foreground;
+        _empty.Foreground = _readingBrush ?? Foreground;
         _empty.TextAlignment = TextAlignment;
         for (var index = 0; index < _rows.Count; index++)
         {
@@ -563,8 +574,9 @@ public sealed class LyricsPresenter : UserControl
             row.Main.FontWeight = row.Romanization.FontWeight =
                 row.Translation.FontWeight = BoldLyrics ? FontWeight.Bold : FontWeight.Normal;
             row.Main.TextAlignment = row.Romanization.TextAlignment = row.Translation.TextAlignment = TextAlignment;
-            row.Main.Foreground = row.Romanization.Foreground = UnreachedBrush ?? Foreground;
-            row.Translation.Foreground = Foreground;
+            row.Main.Foreground = row.Romanization.Foreground = _readingBrush ?? UnreachedBrush ?? Foreground;
+            row.Translation.Foreground = _readingBrush ?? Foreground;
+            row.Translation.Opacity = IsMainPage ? .96 : SubTextOpacity;
             row.Main.ReachedBrush = row.Romanization.ReachedBrush = ReachedBrush;
             row.Main.ReduceMotion = row.Romanization.ReduceMotion = ReduceMotion;
             row.Main.LongWordDurationMultiplier = LongWordDurationMultiplier;
@@ -579,7 +591,7 @@ public sealed class LyricsPresenter : UserControl
             };
             if (!IsCompact) row.Panel.Effect = _focusedIndex >= 0 && index != _focusedIndex ? _inactiveBlur : null;
             UpdateVisibility(row);
-            row.Panel.Opacity = _timedRows.Length == 0 || index == CurrentIndex ? 1 : .62;
+            row.Panel.Opacity = _timedRows.Length == 0 || index == CurrentIndex ? 1 : InactiveOpacity;
         }
 
         UpdateCompactRows();
@@ -645,7 +657,7 @@ public sealed class LyricsPresenter : UserControl
                 var previous = _rows[CurrentIndex];
                 previous.Main.IsHighlighted = previous.Romanization.IsHighlighted = false;
                 foreach (var viewport in previous.Panel.Children.OfType<LyricLineViewport>()) viewport.IsActive = false;
-                previous.Panel.Opacity = .62;
+                previous.Panel.Opacity = InactiveOpacity;
             }
 
             CurrentIndex = index;
@@ -659,13 +671,18 @@ public sealed class LyricsPresenter : UserControl
         }
 
         if (IsCompact) UpdateDesktopFade(position);
+        else UpdateStageVisibility(index);
         if (index < 0) return;
         var row = _rows[index];
         row.Main.PositionMilliseconds = row.Romanization.PositionMilliseconds = position;
         // Preserve the final highlight while the completed line fades out.
-        row.Main.IsHighlighted = singing;
+        row.Main.IsHighlighted = singing && !_stage.IsVisible;
         UpdateAuxiliary(row, position);
         UpdateLinePosition(row.Main, row.Source.Main, row, position);
+        if (_stage.IsVisible)
+            _stage.Present(index, row.Main, position,
+                row.Romanization.IsVisible ? row.Romanization.Text : null,
+                row.Translation.IsVisible ? row.Translation.Text : null);
     }
 
     private void UpdateDesktopFade(double position)
@@ -772,6 +789,7 @@ public sealed class LyricsPresenter : UserControl
     private void CenterCurrentLine(bool animate)
     {
         if (IsCompact || !IsFollowing || CurrentIndex < 0 || _scroll.Viewport.Height <= 0) return;
+        if (_stage.IsVisible) animate = false;
         var row = _rows[CurrentIndex].Panel;
         if (!row.IsArrangeValid)
         {
@@ -830,6 +848,7 @@ public sealed class LyricsPresenter : UserControl
         _centerPending = false;
         _scrollClock.Reset();
         _follow.IsVisible = true;
+        UpdateStageVisibility(CurrentIndex);
     }
 
     public void FollowCurrentLine()
@@ -916,6 +935,8 @@ public sealed class LyricsPresenter : UserControl
     {
         base.OnAttachedToVisualTree(e);
         _attached = true;
+        ObserveThemeBrush();
+        if (IsMainPage && _readingBrush != LyricContrast.Text(DarkLyrics)) UpdateAppearance();
         _animationRoot = TopLevel.GetTopLevel(this);
         var generation = ++_animationFrameGeneration;
         _animationFrameCallback = _ => OnAnimationFrame(generation);
@@ -936,6 +957,7 @@ public sealed class LyricsPresenter : UserControl
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         _attached = false;
+        ObserveThemeBrush();
         ++_animationFrameGeneration;
         _animationFramePending = false;
         _animationFrameCallback = null;
@@ -945,6 +967,7 @@ public sealed class LyricsPresenter : UserControl
         ObserveSeekCommand();
         _positionClock.Reset();
         _scrollClock.Reset();
+        UpdateStageVisibility(-1);
         base.OnDetachedFromVisualTree(e);
     }
 

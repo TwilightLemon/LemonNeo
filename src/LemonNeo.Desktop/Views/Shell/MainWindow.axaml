@@ -479,7 +479,7 @@
             <Grid
                 Grid.Row="1"
                 HorizontalAlignment="Left"
-                IsVisible="{Binding Navigation.IsLyrics}"
+                IsVisible="{Binding ShowLyricsExpansion}"
                 VerticalAlignment="Top"
                 ZIndex="2">
                 <Button
@@ -530,6 +530,7 @@
                             Height="54"
                             IsPlaying="{Binding Playback.IsPlaying}"
                             IsVisible="{Binding Playback.CanVisualizeAudio}"
+                            Name="PlaybackSpectrum"
                             Margin="28,0,28,2"
                             Opacity="0.25"
                             Source="{Binding Playback}"

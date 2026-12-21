@@ -2,10 +2,10 @@ using System.Globalization;
 using System.Text;
 using LemonNeo.Core.Lyrics;
 
-namespace LemonNeo.Desktop.Controls.Lyrics;
+namespace LemonNeo.Desktop.Abstractions.Lyrics;
 
 /// <summary>Presentation timing in UTF-16 source coordinates and absolute playback milliseconds.</summary>
-internal readonly record struct LyricAnimationTiming(
+public readonly record struct LyricAnimationTiming(
     int Start, int Length, double StartTimeMs, double EndTimeMs,
     double LiftStartMs, double LiftEndMs, bool IsEmphasized,
     double SweepStartMs, double SweepEndMs, int WordStart)

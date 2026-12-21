@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
+using LemonNeo.Desktop.Abstractions.Lyrics;
 
 namespace LemonNeo.Desktop.Controls.Lyrics;
 

@@ -9,5 +9,12 @@
         <PackageReference Include="xunit" Version="2.9.3" />
         <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" PrivateAssets="all" />
         <ProjectReference Include="../../src/LemonNeo.Desktop/LemonNeo.Desktop.csproj" />
+        <ProjectReference Include="../../plugins/LemonNeo.Plugin.LyricEffects/LemonNeo.Plugin.LyricEffects.csproj"
+                          ReferenceOutputAssembly="false" OutputItemType="LyricEffectsAssembly" />
     </ItemGroup>
+    <!-- Exercise the production plugin loader without linking the plugin into the test host. -->
+    <Target Name="DeployLyricEffectsFixture" AfterTargets="Build">
+        <Copy SourceFiles="@(LyricEffectsAssembly);../../plugins/LemonNeo.Plugin.LyricEffects/plugin.json"
+              DestinationFolder="$(TargetDir)lyric-plugins/LemonNeo.Plugin.LyricEffects/" />
+    </Target>
 </Project>

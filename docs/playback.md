@@ -181,6 +181,40 @@ QQ lyrics use `qqmusic:song-id`. Kugou resolves download credentials by audio ha
 tries up to three candidates in server order. Download credentials, decryption
 and parsing stay inside the plugin.
 
+### Desktop lyric presentation
+
+See [Folia lyric animations](folia-lyrics.md) for the scene list, engine and preview harness.
+
+The main lyric view remembers the plugin package in `LyricsPreferences.AnimationPlugin`
+and its stable numeric effect ID in `AnimationStyle`. If the plugin is absent, the view
+uses Classic and keeps the saved selection. With no effects installed the selector is hidden.
+See [desktop lyric effects](plugins.md#desktop-lyric-effects) for packaging. The floating desktop
+window continues to use its own compact presenter. Untimed documents use the
+scrolling list. The main page also switches to that list when the listener
+browses manually. Following the current line restores the selected effect.
+
+`LyricsPresenter` supplies the active row, adjusted playback position, word timing,
+accent/canvas colours, artwork data and auxiliary text to the active plugin renderer via
+`LyricStage`. The bundled Folia renderer turns that into an immutable frame: line
+entrance/exit, `FoliaAudio` (bass, mids, treble, onset `Beat` and a word-onset pulse),
+an artwork-derived palette and a stable per-document seed. The stage uses the playback
+bar's existing spectrum when available; without FFT data scenes fall back to word/line
+timing, so lyrics still animate while the analyser warms up.
+
+Every scene is a `IFoliaScene` that builds its layout in `Prepare` and paints a
+self-contained `FoliaArt` with Skia on the renderer thread. Layout, fonts and geometry are
+cached per line and viewport. `FoliaText` shapes graphemes with a lyric-font fallback,
+and the shared `LyricAnimationTiming` driving `FoliaGlow` gives word/grapheme highlight,
+lift, glow and scale. Artwork or theme changes rebuild the palette; a new line rebuilds
+layout. Scenes publish line hit rectangles so tapping the painted lyric still seeks.
+`ReduceMotion` renders settled frames, and `Dispose` releases scene caches on effect
+changes, browsing, track changes and view detachment.
+
+Immersion belongs to the main window. Changing layout or animation does not add
+a navigation entry. Escape dismisses a popup first, then restores the window
+and the previous split layout. Leaving the page and hiding to the tray also end
+immersion. Startup always restores the normal window preferences.
+
 ## Build
 
 Run `dotnet build LemonNeo.slnx`.
