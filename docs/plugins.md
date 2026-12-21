@@ -1,7 +1,7 @@
 # Plugins
 
 Lemon Neo owns the library, playback session, built-in BASS audio engine, caches and user interface.
-Plugins provide music services, playback sources, lyrics, metadata, accounts and system media integration.
+Plugins provide music services, playback sources, lyrics, desktop lyric effects, metadata, accounts and system media integration.
 
 A plugin is a directory containing a `plugin.json` manifest and an entry assembly. It is loaded into
 its own `AssemblyLoadContext`, so it can ship whatever it depends on without conflicting with the
@@ -23,6 +23,7 @@ authentication together.
 | Playlist export | `IPlaylistExportProvider` | Pushes a local playlist back to the service |
 | Playback source | `IPlaybackProvider` | Resolves a track to a playable stream at a requested quality |
 | Lyrics | `ILyricsProvider` | Timed lyrics, translations, romanization |
+| Desktop lyric effects | `ILyricEffectPlugin` | Optional native renderers in the lyrics page |
 | Catalog | `ICatalogProvider` | Album and artist search and detail lookup |
 | Authentication | `IAuthenticationProvider` | Cookie, browser, QR code, device code, or password sign-in |
 | System integration | `IInteractivePlugin` | Publishes playback to the OS and routes its controls back |
@@ -125,7 +126,8 @@ the host. Failures never stop other plugins from loading; they are collected int
 
 ## Writing a plugin
 
-Reference `LemonNeo.Core` and `LemonNeo.Abstractions` only — never a host project. The host provides
+Use `LemonNeo.Core` and `LemonNeo.Abstractions` for service plugins. Desktop lyric effects also use
+`LemonNeo.Desktop.Abstractions`. Keep host executables out of plugin references. The host provides
 a logger factory, an HTTP client factory, per-package settings, a credential vault, and a private
 cache directory through `IPluginContext`.
 
@@ -234,11 +236,30 @@ Notes for plugin authors:
 | `LemonNeo.Plugin.Kugou` | Kugou Music library, catalogue and authorized playback | all |
 | `LemonNeo.Plugin.GdStudioNetease` | Alternative Netease playback source | all |
 | `LemonNeo.Plugin.Lyricify` | Lyrics | all |
+| `LemonNeo.Plugin.LyricEffects` | Optional desktop lyric animations | all desktop platforms |
 | `LemonNeo.Plugin.MockMusic` | Reference implementation for plugin authors | all |
 
 The first-party plugins are built and deployed into the host's `plugins/` directory automatically by
 `build/LemonNeo.Plugins.props` and `build/LemonNeo.Plugins.targets`. Pass
 `-p:SkipHostPlugins=true` to build a host without them.
+
+### Desktop lyric effects
+
+Desktop ships `plugins/LemonNeo.Plugin.LyricEffects/` by default. To remove the effects,
+quit the application completely and move this directory **outside** the entire `plugins/` tree.
+The loader searches subdirectories recursively. Restore the folder and restart to recover the
+previous selection. Classic lyrics, readability adjustments and system fullscreen are built in.
+For a build without the effects package, pass `-p:SkipLyricEffects=true` when building Desktop.
+
+The plugin implements `ILyricEffectPlugin` and supplies localized `LyricEffect` descriptors.
+Use stable positive IDs within the package. Desktop associates the package ID with the selected
+effect and reserves zero for Classic. The desktop host supplies Avalonia, SkiaSharp and the
+contract assemblies. Exclude those shared assemblies from the deployed plugin directory.
+
+The presenter creates one renderer on first draw. Use the borrowed `LyricEffectFrame` and
+spectrum synchronously. Publish hit rectangles in presenter coordinates using document row
+indices. Release cached layouts in `Dispose` on effect changes, browsing, track changes and
+view detachment. Playback, seeking, spectrum subscription and window state stay with Desktop.
 
 ### Kugou Music
 

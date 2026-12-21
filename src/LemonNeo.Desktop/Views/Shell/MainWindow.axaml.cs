@@ -124,14 +124,23 @@ public partial class MainWindow : Window
         ShellRoot.SizeChanged += (_, args) => SidebarColumn.MaxWidth = MainWindowPreferences.SidebarLimit(args.NewSize.Width);
         SizeChanged += (_, args) =>
         {
-            if (WindowState == WindowState.Normal && args.NewSize.Width >= MinWidth && args.NewSize.Height >= MinHeight)
+            if (_immersion is null && WindowState == WindowState.Normal &&
+                args.NewSize.Width >= MinWidth && args.NewSize.Height >= MinHeight)
                 _normalSize = args.NewSize;
         };
         PropertyChanged += (_, args) =>
         {
+            if (_immersion is { } session)
+            {
+                if (args.Property == WindowStateProperty && WindowState is WindowState.Normal or WindowState.Maximized ||
+                    args.Property == IsVisibleProperty && !IsVisible)
+                    ExitLyricImmersion(session.Page);
+                return;
+            }
             if (args.Property == WindowStateProperty && WindowState is WindowState.Normal or WindowState.Maximized)
                 _maximized = WindowState == WindowState.Maximized;
         };
+        AddHandler(KeyDownEvent, OnImmersionKeyDown, RoutingStrategies.Bubble);
         AttachFileDrop();
         MainNotifications.MaxWidth = NotificationMaxWidth;
         _ = new ListReorderBehavior(PlaylistList, () => DataContext is MainViewModel { CanArrange: true },
@@ -272,6 +281,7 @@ public partial class MainWindow : Window
 
     public void PrepareForBackground()
     {
+        if (_immersion is { } session) ExitLyricImmersion(session.Page);
         VolumePopup.IsOpen = false;
         SourceDetailsPopup.IsOpen = false;
         if (DataContext is MainViewModel vm) vm.CloseQueueCommand.Execute(null);

@@ -181,6 +181,28 @@ QQ lyrics use `qqmusic:song-id`. Kugou resolves download credentials by audio ha
 tries up to three candidates in server order. Download credentials, decryption
 and parsing stay inside the plugin.
 
+### Desktop lyric presentation
+
+The main lyric view remembers the plugin package in `LyricsPreferences.AnimationPlugin`
+and its stable numeric effect ID in `AnimationStyle`. If the plugin is absent, the view
+uses Classic and keeps the saved selection. With no effects installed the selector is hidden.
+See [desktop lyric effects](plugins.md#desktop-lyric-effects) for packaging. The floating desktop
+window continues to use its own compact presenter. Untimed documents use the
+scrolling list. The main page also switches to that list when the listener
+browses manually. Following the current line restores the selected effect.
+
+`LyricsPresenter` supplies the active row, adjusted playback position, word timing,
+and auxiliary text to the active plugin renderer via `LyricStage`. The bundled renderer
+caches layout per line and viewport.
+Line-only timing sweeps over shaped text advances. A line with no usable end fades
+in over 240 ms. The stage uses the playback bar's existing spectrum, when available.
+Scene drawing must stay local to the presenter and release its resources on detach.
+
+Immersion belongs to the main window. Changing layout or animation does not add
+a navigation entry. Escape dismisses a popup first, then restores the window
+and the previous split layout. Leaving the page and hiding to the tray also end
+immersion. Startup always restores the normal window preferences.
+
 ## Build
 
 Run `dotnet build LemonNeo.slnx`.

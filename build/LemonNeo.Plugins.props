@@ -1,6 +1,8 @@
 <Project>
   <!-- Build dependencies, never host assembly references. Keep the list in one place. -->
   <ItemGroup>
+    <DefaultPluginProjects Include="$(MSBuildThisFileDirectory)../plugins/LemonNeo.Plugin.LyricEffects/LemonNeo.Plugin.LyricEffects.csproj"
+                           Condition="'$(MSBuildProjectName)' == 'LemonNeo.Desktop' and '$(SkipLyricEffects)' != 'true'" />
     <DefaultPluginProjects Include="$(MSBuildThisFileDirectory)../plugins/LemonNeo.Plugin.MockMusic/LemonNeo.Plugin.MockMusic.csproj" />
     <DefaultPluginProjects Include="$(MSBuildThisFileDirectory)../plugins/LemonNeo.Plugin.GdStudioNetease/LemonNeo.Plugin.GdStudioNetease.csproj" />
     <DefaultPluginProjects Include="$(MSBuildThisFileDirectory)../plugins/LemonNeo.Plugin.Lyricify/LemonNeo.Plugin.Lyricify.csproj" />

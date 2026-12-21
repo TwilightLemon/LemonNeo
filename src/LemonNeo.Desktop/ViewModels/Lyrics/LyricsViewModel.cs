@@ -5,6 +5,7 @@ using LemonNeo.Application.Lyrics;
 using LemonNeo.Application.Playback;
 using LemonNeo.Core.Lyrics;
 using LemonNeo.Core.Playback;
+using LemonNeo.Desktop.Abstractions.Lyrics;
 using LemonNeo.Desktop.Config;
 using LemonNeo.Desktop.Services;
 using LemonNeo.Desktop.ViewModels.Playback;
@@ -16,6 +17,7 @@ namespace LemonNeo.Desktop.ViewModels.Lyrics;
 public sealed class LyricsViewModel : PageViewModel
 {
     private readonly IDisposable _appearanceSubscription;
+    private readonly IDisposable _effectsSubscription;
     private readonly IDisposable _desktopSubscription;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly IDisposable _lyricsSubscription;
@@ -31,6 +33,16 @@ public sealed class LyricsViewModel : PageViewModel
         Playback = playback;
         _lyrics = _host.Get<PlaybackLyricsService>();
         _snapshot = playback.Snapshot;
+        SelectAnimationCommand = new RelayCommand<LyricEffectOption>(option =>
+        {
+            if (option is not null && !Animations.Contains(option)) return;
+            ApplyLyricsPreferences(p => p with
+            {
+                AnimationPlugin = option?.PluginId, AnimationStyle = option?.Effect.Id ?? 0
+            });
+        });
+        _effectsSubscription = Context.Settings.Subscribe<VisualEffectsPreferences>(_ =>
+            OnPropertyChanged(nameof(MeshEnabled)));
         AlignLeftCommand = new RelayCommand(() => SetAlignment(LyricAlignment.Left));
         AlignCenterCommand = new RelayCommand(() => SetAlignment(LyricAlignment.Center));
         SingleDesktopLineCommand = new RelayCommand(() => DesktopLyricLineCount = 1);
@@ -85,6 +97,38 @@ public sealed class LyricsViewModel : PageViewModel
         ? Timing.ToLyricsMilliseconds(duration) : 0;
     public bool IsStopped => _snapshot.State is not (PlaybackState.Playing or PlaybackState.Paused);
     public bool ReduceMotion => Context.Appearance.Current.ReduceMotion;
+    public bool MeshEnabled => Context.Settings.Get<VisualEffectsPreferences>().AppleMusicMeshEnabled;
+    internal IReadOnlyList<LyricEffectOption> Animations { get; private set; } = [];
+    internal RelayCommand<LyricEffectOption> SelectAnimationCommand { get; }
+    public bool HasAnimations => Animations.Count > 0;
+    internal string ClassicName => _text[LanguageManager.Keys.LyricStyleClassic];
+    public string AnimationName => Animation?.Name ?? ClassicName;
+    public LyricEffect? Animation
+    {
+        get
+        {
+            var preferences = _lyricsPreferences;
+            if (preferences.AnimationStyle == 0) return null;
+            // Older selections only had a numeric ID. Missing packages must not overwrite the saved choice.
+            return Animations.FirstOrDefault(option => option.Effect.Id == preferences.AnimationStyle &&
+                (preferences.AnimationPlugin is null || option.PluginId == preferences.AnimationPlugin))?.Effect;
+        }
+    }
+
+    private void RefreshAnimations()
+    {
+        Animations = _host.GetLyricEffects(_text.Culture);
+        OnPropertyChanged(nameof(HasAnimations));
+        OnPropertyChanged(nameof(Animation));
+        OnPropertyChanged(nameof(AnimationName));
+    }
+
+    internal void OnAnimationFailed()
+    {
+        SelectAnimationCommand.Execute(null);
+        Notify(NotificationLevel.Error, LanguageManager.Keys.LyricAnimationUnavailable);
+    }
+
     public RelayCommand AlignLeftCommand { get; }
     public RelayCommand AlignCenterCommand { get; }
     public RelayCommand SingleDesktopLineCommand { get; }
@@ -277,6 +321,7 @@ public sealed class LyricsViewModel : PageViewModel
     {
         foreach (var name in new[]
                  {
+                     nameof(Animation), nameof(AnimationName),
                      nameof(LyricFontSize), nameof(ShowRomanization), nameof(ShowTranslation), nameof(BoldLyrics),
                      nameof(IsLeftAligned), nameof(IsCenterAligned), nameof(LyricTextAlignment), nameof(LyricFontFamilies)
                  }) OnPropertyChanged(name);
@@ -311,6 +356,7 @@ public sealed class LyricsViewModel : PageViewModel
 
     public override Task ActivateAsync()
     {
+        RefreshAnimations();
         UpdateSnapshot();
         return Task.CompletedTask;
     }
@@ -428,6 +474,7 @@ public sealed class LyricsViewModel : PageViewModel
     protected override void RefreshLocalizedProperties()
     {
         base.RefreshLocalizedProperties();
+        RefreshAnimations();
         UpdateLyricsPosition();
         RaiseLyricsProperties();
     }
@@ -440,6 +487,7 @@ public sealed class LyricsViewModel : PageViewModel
         _lyrics.Changed -= OnLyricsChanged;
         _lyricsSubscription.Dispose();
         _desktopSubscription.Dispose();
+        _effectsSubscription.Dispose();
         _appearanceSubscription.Dispose();
         await _lifetime.CancelAsync();
         await base.DisposeAsync();

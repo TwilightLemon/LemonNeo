@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <ItemGroup>
+        <PackageReference Include="Avalonia" Version="12.2.0" />
+        <ProjectReference Include="../LemonNeo.Abstractions/LemonNeo.Abstractions.csproj" />
+        <ProjectReference Include="../LemonNeo.Core/LemonNeo.Core.csproj" />
+    </ItemGroup>
+</Project>
