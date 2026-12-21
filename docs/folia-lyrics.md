@@ -5,6 +5,8 @@ The main lyric page can replace the scrolling lyric list with a full-stage anima
 [folia-major](https://github.com/chthollyphile/folia-major) for Lemon Neo's Avalonia/Skia desktop
 host. This page explains what the rebuild contains, how it is wired, and how to preview it.
 
+![Nine Folia-style lyric scenes rendered by Lemon Neo](folia-lyrics-gallery.png)
+
 ## What changed from the first attempt
 
 The first pass (kept for rollback as the `backup/before-playback-animation-rebuild` branch and
