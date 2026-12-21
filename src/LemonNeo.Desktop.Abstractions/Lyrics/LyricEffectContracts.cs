@@ -24,7 +24,11 @@ public interface ILyricEffectRenderer : IDisposable
         List<(Rect Area, int Index)> targets);
 }
 
-/// <summary>Document row indices match hit targets. PositionMs is in the same time base as the lyrics.</summary>
+/// <summary>
+/// Document row indices match hit targets. PositionMs is in the same time base as the lyrics.
+/// Ink/Accent/Canvas are the active theme's text, accent and canvas colours (opaque). ArtworkData is the encoded
+/// cover, if any, for palette extraction without touching the borrowed artwork image outside Render.
+/// </summary>
 public readonly record struct LyricEffectFrame(
     IReadOnlyList<LyricsLine> Lines, int Index, double PositionMs,
     int? LineStartTimeMs, int? LineEndTimeMs, double? LineProgress, string? Romanization, string? Translation,

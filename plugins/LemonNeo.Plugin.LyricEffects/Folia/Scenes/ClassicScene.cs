@@ -45,8 +45,8 @@ internal class ClassicScene : IFoliaScene
         private readonly FoliaLine _line;
         private readonly float _size;
         private readonly float _centerY;
-        private readonly float _baseBaseline;
-        private readonly float _left;
+        private readonly float _blockTop;
+        private readonly float _blockBottom;
         private readonly float _totalWidth;
         private readonly float _maxWidth;
         private readonly bool _immersive;
@@ -72,6 +72,8 @@ internal class ClassicScene : IFoliaScene
             public required float JitterX;
             public required double StartMs;
             public required double EndMs;
+            public float BaselineY;
+            public float CenterY;
         }
 
         public ClassicArt(in FoliaFrame frame)
@@ -85,19 +87,39 @@ internal class ClassicScene : IFoliaScene
             var size = Math.Clamp(MathF.Min(frame.H * (_immersive ? .215f : .175f), frame.W * .125f), 24, 168);
             FoliaText font;
             FoliaLine line;
+            List<Unit> units;
+            var rows = 1;
             float total;
             for (var attempt = 0; ; attempt++)
             {
                 font = new FoliaText(typeface, size, weight);
                 line = FoliaLine.Create(frame.Source, font, letterSpacing: size * .012f);
-                var units = BuildUnits(frame, line, size);
-                total = 0;
-                for (var i = 0; i < units.Count; i++) total += units[i].Width;
-                total += size * .16f * Math.Max(0, units.Count - 1);
+                units = BuildUnits(frame, line, size);
+                var single = RowWidth(units, 0, units.Count, size);
+                // Long lines read much better as a balanced two/three-row block than as a tiny single row.
+                rows = single > _maxWidth * 1.18f && units.Count >= 4
+                    ? single > _maxWidth * 2.35f && units.Count >= 8 ? 3 : 2
+                    : 1;
+                if (rows == 1)
+                {
+                    total = single;
+                }
+                else
+                {
+                    // Long lines prioritise legibility: near-uniform word sizes, almost no rotation and clean gaps.
+                    foreach (var unit in units)
+                    {
+                        unit.BaseRot *= .22f;
+                        unit.BaseScale = 1f + (unit.BaseScale - 1f) * .12f;
+                        unit.JitterX = 0f;
+                    }
+                    var rowCuts = SplitRows(units, rows, size);
+                    total = 0;
+                    for (var r = 0; r + 1 < rowCuts.Count; r++) total = MathF.Max(total, RowWidth(units, rowCuts[r], rowCuts[r + 1], size));
+                }
+
                 if (total <= _maxWidth || attempt >= 4 || size <= 26)
                 {
-                    _units.Clear();
-                    _units.AddRange(units);
                     break;
                 }
 
@@ -108,23 +130,82 @@ internal class ClassicScene : IFoliaScene
             _font = font;
             _line = line;
             _size = size;
+            _units.Clear();
+            _units.AddRange(units);
             _hasAux = !string.IsNullOrWhiteSpace(frame.Translation) || !string.IsNullOrWhiteSpace(frame.Romanization);
             _centerY = frame.H * (_immersive ? .475f : .455f) - (_hasAux ? frame.H * .025f : 0);
-            _baseBaseline = font.BaselineAt(_centerY);
-            _left = (frame.W - total) * .5f;
-            _totalWidth = total;
-            var x = _left;
-            var gap = size * .16f;
-            for (var i = 0; i < _units.Count; i++)
+            var gap = size * .24f;
+            var rowPitch = size * 1.03f + size * .18f;
+            var blockHeight = rows * size * 1.03f + (rows - 1) * size * .18f;
+            _blockTop = _centerY - blockHeight * .5f;
+            _blockBottom = _blockTop + blockHeight;
+            List<int> cuts = rows == 1 ? [0, _units.Count] : SplitRows(_units, rows, size);
+            _totalWidth = 0;
+            for (var r = 0; r < rows; r++)
             {
-                var unit = _units[i];
-                unit.BaseX = x + unit.JitterX;
-                x += unit.Width + gap;
+                var from = cuts[r];
+                var to = cuts[r + 1];
+                var rowWidth = RowWidth(_units, from, to, size);
+                _totalWidth = MathF.Max(_totalWidth, rowWidth);
+                var rowCenterY = _blockTop + r * rowPitch + size * .515f;
+                var baseline = font.BaselineAt(rowCenterY);
+                var x = (frame.W - rowWidth) * .5f;
+                for (var i = from; i < to; i++)
+                {
+                    var unit = _units[i];
+                    unit.BaseX = x + unit.JitterX;
+                    unit.BaselineY = baseline;
+                    unit.CenterY = rowCenterY;
+                    x += unit.Width + gap;
+                }
             }
 
-            var top = _centerY - size * .82f;
-            _hit = new Rect(Math.Clamp(_left - size * .2f, 0, frame.W), Math.Clamp(top, 0, frame.H),
-                Math.Min(total + size * .4f, frame.W), Math.Min(size * 1.64f, frame.H));
+            var left = (frame.W - _totalWidth) * .5f;
+            var top = _blockTop - size * .12f;
+            _hit = new Rect(Math.Clamp(left - size * .2f, 0, frame.W), Math.Clamp(top, 0, frame.H),
+                Math.Min(_totalWidth + size * .4f, frame.W), Math.Min(blockHeight + size * .24f, frame.H));
+        }
+
+        private static float RowWidth(List<Unit> units, int from, int to, float size)
+        {
+            var total = 0f;
+            for (var i = from; i < to && i < units.Count; i++) total += units[i].Width;
+            return total + size * .24f * Math.Max(0, Math.Min(to, units.Count) - from - 1);
+        }
+
+        private static List<int> SplitRows(List<Unit> units, int rows, float size)
+        {
+            // Choose cut points that minimise the widest row (small search; unit counts are tiny).
+            rows = Math.Clamp(rows, 1, Math.Max(1, units.Count));
+            var best = new List<int>(rows + 1);
+            for (var r = 0; r <= rows; r++) best.Add(units.Count * r / rows);
+            var bestWidth = 0f;
+            for (var r = 0; r < rows; r++) bestWidth = MathF.Max(bestWidth, RowWidth(units, best[r], best[r + 1], size));
+            if (rows != 2 && rows != 3) return best;
+            if (rows == 2)
+            {
+                for (var cut = 1; cut < units.Count; cut++)
+                {
+                    var width = MathF.Max(RowWidth(units, 0, cut, size), RowWidth(units, cut, units.Count, size));
+                    if (width >= bestWidth) continue;
+                    bestWidth = width;
+                    best = [0, cut, units.Count];
+                }
+
+                return best;
+            }
+
+            for (var first = 1; first < units.Count - 1; first++)
+            for (var second = first + 1; second < units.Count; second++)
+            {
+                var width = MathF.Max(RowWidth(units, 0, first, size),
+                    MathF.Max(RowWidth(units, first, second, size), RowWidth(units, second, units.Count, size)));
+                if (width >= bestWidth) continue;
+                bestWidth = width;
+                best = [0, first, second, units.Count];
+            }
+
+            return best;
         }
 
         private List<Unit> BuildUnits(in FoliaFrame frame, FoliaLine line, float size)
@@ -145,6 +226,20 @@ internal class ClassicScene : IFoliaScene
 
                 if (result.Count >= 2) return result;
                 result.Clear();
+            }
+
+            if (visibleWords.Count == 1 && visibleWords[0].Text.Any(char.IsLetter) &&
+                visibleWords[0].Text.Any(c => !FoliaLine.IsCjkChar(c)) && visibleWords[0].Width > 0)
+            {
+                var word = visibleWords[0];
+                var first = word.FirstGlyph;
+                var last = Math.Min(glyphs.Count, word.FirstGlyph + word.GlyphCount);
+                while (last > first + 1 && glyphs[last - 1].IsSpace) last--;
+                if (last > first)
+                {
+                    result.Add(CreateUnit(frame, line, size, first, last, word.StartMs, word.EndMs, 0));
+                    return result;
+                }
             }
 
             // Character-level providers (or plain line lyrics) fall back to grapheme chunks.
@@ -192,7 +287,8 @@ internal class ClassicScene : IFoliaScene
             var hash2 = FoliaMath.Hash(_seed + order * 131, 5);
             var hash3 = FoliaMath.Hash(_seed + order * 131, 9);
             var rotation = (hash - .5f) * 11f;
-            var jitter = (hash2 - .5f) * size * .16f;
+            // Keep the horizontal jitter well below the inter-unit gap so long lines never collide.
+            var jitter = (hash2 - .5f) * size * .040f;
             if (order == 0) jitter = MathF.Min(0, jitter);
             return new Unit
             {
@@ -241,7 +337,7 @@ internal class ClassicScene : IFoliaScene
                 var after = FoliaMath.Pulse((float)((position - unit.EndMs) / 1000d), 2.6f);
                 var halo = active * .55f + after * .6f + energy * .35f;
                 if (halo <= .01f) continue;
-                FoliaDraw.Radial(canvas, cx, _centerY - _size * .06f, _size * (1.05f + active * .25f), palette.Gold,
+                FoliaDraw.Radial(canvas, cx, unit.CenterY - _size * .06f, _size * (1.05f + active * .25f), palette.Gold,
                     halo * .10f * (reduce ? .4f : 1f), .56f);
             }
 
@@ -258,14 +354,14 @@ internal class ClassicScene : IFoliaScene
                     (1 - arrive) * signed * 4.5f;
                 var scale = unit.BaseScale * (.90f + .10f * arrive) * (1 + energy * .012f);
                 var alpha = reduce ? 1f : FoliaMath.Lerp(.22f, 1f, arrive);
-                var baseline = _baseBaseline + unit.BaseDy + floatY + enterY;
+                var baseline = unit.BaselineY + unit.BaseDy + floatY + enterY;
                 var origin = _line.Glyphs[unit.FirstGlyph];
 
                 canvas.Save();
-                canvas.Translate(cx, _centerY + unit.BaseDy + floatY);
+                canvas.Translate(cx, unit.CenterY + unit.BaseDy + floatY);
                 canvas.RotateDegrees(rot);
                 canvas.Scale(scale, scale);
-                canvas.Translate(-cx, -(_centerY + unit.BaseDy + floatY));
+                canvas.Translate(-cx, -(unit.CenterY + unit.BaseDy + floatY));
                 for (var g = unit.FirstGlyph; g < unit.LastGlyph; g++)
                 {
                     var glyph = _line.Glyphs[g];
@@ -285,7 +381,7 @@ internal class ClassicScene : IFoliaScene
         private void PaintProgress(SKCanvas canvas, in FoliaFrame frame, FoliaPalette palette, float energy)
         {
             if (frame.ReduceMotion) return;
-            var y = _centerY + _size * .88f;
+            var y = _blockBottom + _size * .34f;
             var width = MathF.Min(_totalWidth * .78f, frame.W * .68f);
             var x = (frame.W - width) * .5f;
             var reveal = FoliaMath.EaseOutCubic(FoliaMath.Clamp01((float)(frame.ElapsedMs / 620d)));
@@ -322,7 +418,7 @@ internal class ClassicScene : IFoliaScene
             }
 
             var maxWidth = frame.W * .78f;
-            var y = MathF.Min(frame.H * .86f, _centerY + _size * 1.34f);
+            var y = MathF.Min(frame.H * .88f, _blockBottom + _size * .82f);
             if (!string.IsNullOrWhiteSpace(translation))
             {
                 _auxFont ??= new FoliaText(frame.Typeface, auxSize, FontWeight.Medium);

@@ -24,7 +24,18 @@ internal static class FoliaDecor
         if (veil > 0)
         {
             using var wash = new SKPaint { IsAntialias = true };
-            if (frame.Light)
+            if (!frame.Immersive)
+            {
+                // The split page shows the mesh background next to the lyric column; fade the wash at the edges
+                // so it reads as stage light rather than a hard rectangle.
+                var centre = (frame.Light ? .52f : .64f) * veil;
+                wash.Shader = SKShader.CreateRadialGradient(new SKPoint(w * .5f, h * .48f), MathF.Max(w * .78f, h * .92f),
+                    [
+                        FoliaMath.WithAlpha(palette.Paper, centre),
+                        FoliaMath.WithAlpha(palette.Paper, centre * .72f), FoliaMath.WithAlpha(palette.Paper, 0)
+                    ], [0, .52f, 1], SKShaderTileMode.Clamp);
+            }
+            else if (frame.Light)
             {
                 wash.Shader = SKShader.CreateLinearGradient(new SKPoint(0, 0), new SKPoint(0, h),
                     [FoliaMath.WithAlpha(palette.Paper, .34f * veil), FoliaMath.WithAlpha(palette.Paper, .58f * veil)],
@@ -104,10 +115,11 @@ internal static class FoliaDecor
             var kind = i % 6;
             var hx = FoliaMath.Hash(seed + i * 37, 1);
             var hy = FoliaMath.Hash(seed + i * 37, 2);
-            // Push shapes towards the outer thirds so the middle stays readable.
-            var nx = hx < .5f ? .08f + hx * .55f : .62f + (hx - .5f) * .80f;
-            var ny = .06f + hy * .88f;
-            var size = min * (.055f + FoliaMath.Hash(seed + i * 37, 3) * .19f);
+            // A permuted 4×4 grid keeps the shapes spread around the stage rather than clumping in one corner.
+            var cell = (i * 7 + 3) % 16;
+            var nx = ((cell % 4) + .10f + hx * .80f) / 4f;
+            var ny = ((cell / 4) + .10f + hy * .80f) / 4f;
+            var size = min * (.050f + FoliaMath.Hash(seed + i * 37, 3) * .15f);
             var phase = FoliaMath.Hash(seed + i * 37, 4) * FoliaMath.Tau;
             var speed = .10f + FoliaMath.Hash(seed + i * 37, 5) * .27f;
             var driftX = MathF.Sin(time * speed + phase) * size * .36f;

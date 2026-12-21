@@ -122,9 +122,18 @@ public sealed class LyricStageTests(AvaloniaFixture fixture)
             Assert.Equal(1, stage.HitLine(new Point(stage.Bounds.Width * .5, stage.Bounds.Height * .5)));
             Assert.Equal(-1, stage.HitLine(new Point(4, 4)));
             presenter.Animation = effects.Single(e => e.Name == "Claddagh");
-            Assert.Equal(-1, stage.HitLine(new Point(stage.Bounds.Width * .5, stage.Bounds.Height * .5)));
             using (var context = picture.CreateDrawingContext()) stage.Render(context);
-            Assert.Equal(1, stage.HitLine(new Point(stage.Bounds.Width * .5, stage.Bounds.Height * .5)));
+            // Ring layouts publish their hit area along the arc rather than at the centre hub.
+            var hit = false;
+            for (var y = 6d; y < stage.Bounds.Height && !hit; y += 12)
+            for (var x = 6d; x < stage.Bounds.Width; x += 12)
+                if (stage.HitLine(new Point(x, y)) == 1)
+                {
+                    hit = true;
+                    break;
+                }
+
+            Assert.True(hit, "The rebuilt ring scene must publish a hit region on its painted lyric.");
             window.Content = null;
             Assert.Equal(-1, stage.HitLine(new Point(320, 210)));
         }
@@ -217,6 +226,53 @@ public sealed class LyricStageTests(AvaloniaFixture fixture)
                     using var context = bitmap.CreateDrawingContext();
                     stage.Render(context);
                     Assert.Equal(0, failures);
+                }
+            }
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public Task AllScenesSurviveLongLinesAndBothThemes() => WithEffects(effects =>
+    {
+        var presenter = new LyricsPresenter
+        {
+            IsMainPage = true, IsStopped = false, PositionMilliseconds = 26200, FontSize = 34,
+            Document = new("", Lines: [
+                new("第一句比较短", 0, 3000),
+                new("如果这场雨一直下到明天清晨我们还能不能认出彼此", 4000, 10000,
+                    new Dictionary<string, string> { ["zh"] = "If this rain keeps falling until tomorrow morning, will we still know each other" }),
+                new("A very long English line that has to fit the stage without losing its rhythm", 10400, 17000),
+                new("最后一句", 17400)
+            ])
+        };
+        var window = new Window { Width = 960, Height = 540, Content = presenter };
+        window.Show();
+        try
+        {
+            var stage = Assert.Single(presenter.GetVisualDescendants().OfType<LyricStage>());
+            var failures = 0;
+            stage.Failed += (_, _) => failures++;
+            using var bitmap = new RenderTargetBitmap(new PixelSize(960, 540));
+            foreach (var reduced in new[] { false, true })
+            foreach (var dark in new[] { true, false })
+            {
+                presenter.ReduceMotion = reduced;
+                presenter.UnreachedBrush = Brush.Parse(dark ? "#F2F5FF" : "#18202E");
+                presenter.ReachedBrush = Brush.Parse(dark ? "#FFD98A" : "#8B4A12");
+                presenter.AccentBrush = Brush.Parse(dark ? "#E2B25F" : "#A05E20");
+                presenter.CanvasBrush = Brush.Parse(dark ? "#0F1626" : "#F2EFE7");
+                foreach (var style in effects)
+                {
+                    presenter.Animation = style;
+                    foreach (var ms in new[] { 5200, 9600, 12000, 17000 })
+                    {
+                        presenter.PositionMilliseconds = ms;
+                        window.UpdateLayout();
+                        using var context = bitmap.CreateDrawingContext();
+                        stage.Render(context);
+                        Assert.Equal(0, failures);
+                    }
                 }
             }
         }

@@ -53,15 +53,26 @@ internal sealed class FoliaText : IDisposable
         var family = typeface.FontFamily.Name;
         var skWeight = (SKFontStyleWeight)Math.Clamp((int)weight, 100, 900);
         SKTypeface? resolved = null;
-        try
+        var families = new List<string>(7);
+        if (!string.IsNullOrWhiteSpace(family) && !string.Equals(family, "$Default", StringComparison.OrdinalIgnoreCase))
+            families.Add(family);
+        // The host's default FontFamily can be an unresolved "$Default"; pick a CJK-capable lyric face in that case.
+        families.AddRange(["Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC",
+            "Source Han Sans SC", "Segoe UI"]);
+        foreach (var candidate in families)
         {
-            if (!string.IsNullOrWhiteSpace(family))
-                resolved = SKFontManager.Default.MatchFamily(family,
+            try
+            {
+                var match = SKFontManager.Default.MatchFamily(candidate,
                     new SKFontStyle(skWeight, SKFontStyleWidth.Normal, SKFontStyleSlant.Upright));
-        }
-        catch
-        {
-            resolved = null;
+                if (match is null) continue;
+                resolved = match;
+                if (match.GetGlyph('星') != 0 || match.GetGlyph('A') != 0) break;
+            }
+            catch
+            {
+                // Try the next candidate family.
+            }
         }
 
         _typeface = resolved ?? SKTypeface.Default;
@@ -283,6 +294,9 @@ internal sealed class FoliaLine
         if (from >= to || from < 0 || to > Glyphs.Count) return 0;
         return Glyphs[to - 1].X + Glyphs[to - 1].Advance - Glyphs[from].X;
     }
+
+    public static bool IsCjkChar(char value) => value is >= '\u2E80' and <= '\u9FFF' or >= '\uAC00' and <= '\uD7FF'
+        or >= '\uF900' and <= '\uFAFF' or >= '\uFF00' and <= '\uFFDC';
 
     /// <summary>Sample the shared glow-word envelope for a glyph at <paramref name="positionMs"/>.</summary>
     public static (float Highlight, float Lift, float Glow, float Scale) Sample(in FoliaGlyph glyph, double positionMs)
