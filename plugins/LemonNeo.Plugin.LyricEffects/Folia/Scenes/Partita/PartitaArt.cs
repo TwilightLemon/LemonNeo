@@ -39,12 +39,9 @@ internal sealed class PartitaArt : FoliaArt
 
     public override void Dispose()
     {
+        // FoliaText.Dispose is a lifetime-safe no-op; the cached SKPaths stay alive for queued compositor frames
+        // and are reclaimed by GC finalizers once no recorded draw operation references this art anymore.
         _layout.Dispose();
-        _triangle.Dispose();
-        _cross.Dispose();
-        _quad.Dispose();
-        _star.Dispose();
-        _squiggle.Dispose();
     }
 
     private readonly record struct GlyphState(float Heat, float Glow, float Lift);

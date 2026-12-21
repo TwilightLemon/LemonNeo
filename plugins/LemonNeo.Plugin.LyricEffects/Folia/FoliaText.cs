@@ -188,9 +188,14 @@ internal sealed class FoliaText : IDisposable
 
     public void Dispose()
     {
-        _measurePaint.Dispose();
-        foreach (var font in _fallbackFonts.Values) font.Dispose();
-        _font.Dispose();
+        // Intentionally does not free the native Skia objects here.
+        //
+        // Avalonia records our custom draw operation and replays it on the compositor thread, possibly after the
+        // UI thread has already switched scenes, changed the active line or detached the stage. FoliaText instances
+        // are referenced by those recorded operations (through the scene's art snapshot), so eagerly disposing their
+        // SKFont/SKPaint/SKTypeface here is a native use-after-free and crashes the process inside Skia (0xc0000005).
+        // SkiaSharp's wrappers own finalizers: keeping them alive until the last draw operation is released lets the
+        // GC reclaim them safely instead.
     }
 }
 

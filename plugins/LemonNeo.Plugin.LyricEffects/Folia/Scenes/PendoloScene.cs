@@ -167,7 +167,7 @@ internal sealed partial class PendoloArt : FoliaArt
     public override void Dispose()
     {
         _gearKit.Dispose();
-        _artwork?.Dispose();
+        // _artwork and the fonts stay alive until queued compositor frames release this art; GC reclaims them.
         _activeFont?.Dispose();
         _roman?.Font?.Dispose();
         _trans?.Font?.Dispose();

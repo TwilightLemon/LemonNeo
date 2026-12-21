@@ -242,5 +242,8 @@ internal sealed class TuneRaster : IDisposable
         canvas.DrawBitmap(_bitmap, new SKRect(0, 0, _width, _height), new SKRect(0, 0, width, height), paint);
     }
 
-    public void Dispose() => _bitmap.Dispose();
+    // The bitmap is referenced by queued compositor draws. Do not free it eagerly; GC finalization is the safe path.
+    public void Dispose()
+    {
+    }
 }

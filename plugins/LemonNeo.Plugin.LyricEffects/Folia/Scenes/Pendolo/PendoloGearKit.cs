@@ -1,4 +1,4 @@
-﻿using SkiaSharp;
+using SkiaSharp;
 
 namespace LemonNeo.Plugin.LyricEffects.Folia.Scenes;
 
@@ -88,8 +88,8 @@ internal sealed class PendoloGearKit : IDisposable
 
     public void Dispose()
     {
-        foreach (var path in _paths) path.Dispose();
-        _paths.Clear();
+        // The gear outlines are used by compositor frames that may still be queued after a scene switch or line
+        // change. Never dispose them eagerly; let GC finalizers release them once the art is unreachable.
     }
 }
 

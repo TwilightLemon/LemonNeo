@@ -685,7 +685,7 @@ internal sealed class LumiereStage : IDisposable
 
     public void Dispose()
     {
-        _smokeWarm?.Dispose();
-        _smokeCool?.Dispose();
+        // Smoke images are sampled by recorded compositor frames. Do not free them eagerly while a queued frame may
+        // still be replaying after a scene switch; GC finalizers reclaim them when the art is unreachable.
     }
 }

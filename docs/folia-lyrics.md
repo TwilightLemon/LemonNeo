@@ -65,6 +65,31 @@ colours, artwork data, Romanization and translation to the renderer. The rendere
    operation. `Paint` only reads the art and frame snapshot; it never mutates layout that a
    previous asynchronous draw could still be using.
 
+### Skia object lifetime (important for scene authors)
+
+Avalonia records a custom draw operation on the UI thread and may replay it later on the
+compositor thread. That replay can happen **after** the user switches effect, the current line
+changes, the track changes or the lyrics page detaches — at which point the UI thread has
+already called the old scene's `Dispose`. Eagerly disposing native objects that the recorded
+frame still references (`SKFont`, `SKTypeface`, `SKPath`, `SKBitmap`, `SKImage`, …) is a native
+use-after-free: the process dies inside Skia with `0xc0000005`, often with a stack such as
+`FoliaGlow.DrawGlyph → SKFont.CountGlyphs`, `PartitaArt.Mark → SKCanvas.DrawPath` or
+`LumiereStage.PaintBeams → SKPath.Reset`.
+
+The rule for the rebuilt scenes is therefore:
+
+- Per-call temporary `SKPaint`/`SKPath`/`SKShader` objects may be disposed at the end of that
+  `Paint` call.
+- Cached objects owned by a `FoliaArt` snapshot — fonts, typefaces, paths, bitmaps, smoke
+  images, tick geometry — must **not** be disposed from `Dispose` or from a "retired art"
+  queue. The recorded draw operation holds a managed reference to the art, so the object stays
+  alive until the compositor has finished with it; after that the GC finalizes the SkiaSharp
+  wrappers. `FoliaText.Dispose`, `TuneRaster.Dispose`, `PartitaArt.Dispose`,
+  `PendoloGearKit.Dispose` and `LumiereStage.Dispose` are deliberately lifetime-safe no-ops for
+  this reason.
+- `ReduceMotion`, line changes and scene switches all go through the same snapshot lifetime; do
+  not add back an eager native free in a hot path.
+
 Shared helpers under `Folia/`:
 
 - `FoliaText.cs` — grapheme shaping with lyric-font fallback, `FoliaLine.Create` (provider words or
