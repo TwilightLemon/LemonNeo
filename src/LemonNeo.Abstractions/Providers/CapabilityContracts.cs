@@ -104,6 +104,9 @@ public interface IPlaylistExportProvider
 
 public interface IPlaybackProvider
 {
+    /// <summary>Account provider to sign in to when this source is currently signed out.</summary>
+    string? SignedOutAccountId => null;
+
     /// <summary>The ID used for source selection and audio caching.</summary>
     MusicIdScheme PrimaryIdScheme { get; }
 

@@ -4,6 +4,7 @@ using System.Text.Json;
 using LemonNeo.Abstractions.Providers;
 using LemonNeo.Core.Exceptions;
 using LemonNeo.Core.Music;
+using Microsoft.Extensions.Logging;
 
 namespace LemonNeo.Plugin.Kugou;
 
@@ -13,13 +14,43 @@ public sealed partial class KugouUserPlugin
     private const int TrackPageSize = 300;
     private const string CloudRouter = "cloudlist.service.kugou.com";
 
-    private sealed record PlaylistEntry(RemotePlaylistSummary Summary, string Collection, string? Version);
+    private sealed record PlaylistEntry(RemotePlaylistSummary Summary, string Collection, string? Version,
+        string? Description);
+
+    private static string? Description(JsonElement value) => value.Text("intro", "description", "desc");
+
+    private static bool IsPublicId(string value) => value.StartsWith("collection_", StringComparison.Ordinal) &&
+        value.Length is > 11 and <= 128 && value.AsSpan(11).IndexOfAnyExcept("0123456789_") < 0;
+
+    private static RemotePlaylistSummary? PublicSummary(JsonElement value)
+    {
+        var id = value.Text("global_collection_id", "gid", "list_create_gid");
+        if (id is null || !IsPublicId(id) || value.Text("name", "specialname") is not { } name) return null;
+        return new RemotePlaylistSummary($"public:{id}", name, value.Number("song_count", "count", "songcount"))
+        {
+            ArtworkUri = KugouTrackMapper.Artwork(value.Text("pic", "img", "imgurl", "cover"))
+        };
+    }
 
     public async IAsyncEnumerable<RemotePlaylistCollection> GetUserPlaylistCollectionsAsync(
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var lists = await WithSessionAsync(ReadPlaylistsAsync, cancellationToken);
-        foreach (var (id, name) in new[] { ("liked", "我喜欢"), ("created", "我创建的歌单"), ("followed", "我收藏的歌单") })
+        var lists = await WithSessionAsync(async (session, ct) =>
+        {
+            var entries = await ReadPlaylistsAsync(session, ct);
+            try
+            {
+                entries.AddRange(await ReadPurchasesAsync(session, ct));
+            }
+            catch (Exception error) when (error is ProviderException or KugouSessionExpiredException)
+            {
+                // An outage of the purchase history must not hide the user's cloud lists.
+                _logger?.LogWarning("Could not load purchased Kugou albums.");
+            }
+            return entries;
+        }, cancellationToken);
+        foreach (var (id, name) in new[] { ("liked", "我喜欢"), ("created", "我创建的歌单"),
+                     ("followed", "我收藏的歌单"), ("followed-albums", "我收藏的专辑"), ("purchased-albums", "我购买的专辑") })
         {
             cancellationToken.ThrowIfCancellationRequested();
             var items = lists.Where(list => list.Collection == id).Select(list => list.Summary).ToArray();
@@ -62,7 +93,12 @@ public sealed partial class KugouUserPlugin
             previous = entries;
             foreach (var entry in entries.Items())
             {
-                if (entry.Number("source") == 2) continue; // Album subscriptions use a different catalogue.
+                if (entry.Number("source") == 2)
+                {
+                    // listid is the user's subscription, not the catalogue album.
+                    if (AlbumEntry(entry, false) is { } album && ids.Add(album.Summary.Id)) lists.Add(album);
+                    continue;
+                }
                 var owned = entry.Text("list_create_userid") == session.UserId;
                 var nativeId = owned ? entry.Text("listid") : entry.Text("list_create_gid", "global_collection_id", "gid");
                 if (nativeId is null || nativeId == "0" || entry.Text("name", "specialname") is not { } name) continue;
@@ -74,40 +110,122 @@ public sealed partial class KugouUserPlugin
                     ArtworkUri = KugouTrackMapper.Artwork(entry.Text("pic", "imgurl", "cover", "img"))
                 };
                 lists.Add(new PlaylistEntry(summary, !owned ? "followed" : liked ? "liked" : "created",
-                    entry.Text("list_ver")));
+                    entry.Text("list_ver"), Description(entry)));
             }
             if (entries.GetArrayLength() < PlaylistPageSize) return lists;
         }
     }
 
-    public Task<RemotePlaylist?> GetPlaylistAsync(string playlistId, CancellationToken cancellationToken = default) =>
-        WithSessionAsync((session, ct) => ReadPlaylistAsync(playlistId, session, ct), cancellationToken);
+    private static PlaylistEntry? AlbumEntry(JsonElement entry, bool purchased)
+    {
+        var id = entry.Text("album_id", "albumid");
+        if (!purchased && !KugouTrackMapper.ValidId(id))
+            id = entry.Text("list_create_listid");
+        if (!purchased && !KugouTrackMapper.ValidId(id))
+            id = entry.Text("musiclib_id");
+        if (!KugouTrackMapper.ValidId(id) || entry.Text("album_name", "name", "albumname") is not { } name)
+            return null;
+        var category = purchased ? "purchased-albums" : "followed-albums";
+        var summary = new RemotePlaylistSummary($"{category}:{id}", name, entry.Number("song_count", "songcount"))
+        {
+            ArtworkUri = KugouTrackMapper.Artwork(entry.Text("cover", "pic", "imgurl", "img"))
+        };
+        return new PlaylistEntry(summary, category, null, Description(entry));
+    }
+
+    private async Task<List<PlaylistEntry>> ReadPurchasesAsync(KugouSession session, CancellationToken token)
+    {
+        var result = new List<PlaylistEntry>();
+        var seen = new HashSet<string>();
+        var offset = 0;
+        for (var page = 1; ; page++)
+        {
+            var root = await Api.RequestAsync("openapi/v1/copyright/get_album_goods", token, body: new
+            {
+                appid = KugouRequestSigner.AppId, userid = long.Parse(session.UserId, CultureInfo.InvariantCulture),
+                token = session.Token, page, pagesize = PlaylistPageSize, deleted = 0,
+                clientver = KugouRequestSigner.ClientVersion.ToString(CultureInfo.InvariantCulture)
+            }, session: session);
+            var data = root.Field("data").ValueKind == JsonValueKind.Object ? root.Field("data") : root;
+            var goods = data.Field("goods");
+            if (goods.ValueKind != JsonValueKind.Array) throw new ProviderException("Missing purchased Kugou albums.");
+            var before = seen.Count;
+            foreach (var row in goods.Items())
+                if (AlbumEntry(row, true) is { } album && seen.Add(album.Summary.Id)) result.Add(album);
+            offset += goods.GetArrayLength();
+            var total = data.Number("total");
+            if (offset >= total || total is null && goods.GetArrayLength() < PlaylistPageSize) return result;
+            if (seen.Count == before) throw new ProviderException("Kugou purchase pagination made no progress.");
+        }
+    }
+
+    public Task<RemotePlaylist?> GetPlaylistAsync(string playlistId, CancellationToken cancellationToken = default)
+    {
+        if (IsPublicId(playlistId)) playlistId = $"public:{playlistId}";
+        if (playlistId.StartsWith("public:", StringComparison.Ordinal) && IsPublicId(playlistId["public:".Length..]))
+            return ReadTracksAsync(playlistId, null, null, cancellationToken);
+        return WithSessionAsync((session, ct) => ReadPlaylistAsync(playlistId, session, ct), cancellationToken);
+    }
 
     private async Task<RemotePlaylist?> ReadPlaylistAsync(string id, KugouSession session, CancellationToken token)
     {
-        var lists = await ReadPlaylistsAsync(session, token);
+        var lists = id.StartsWith("purchased-albums:", StringComparison.Ordinal)
+            ? await ReadPurchasesAsync(session, token) : await ReadPlaylistsAsync(session, token);
         var entry = lists.FirstOrDefault(list => list.Summary.Id == id);
         if (entry is null) return null;
+        if (entry.Collection is "followed-albums" or "purchased-albums")
+        {
+            var album = await GetAlbumAsync(id[(id.IndexOf(':') + 1)..], token);
+            if (album is null) return null;
+            return new RemotePlaylist
+            {
+                Id = id, ProviderId = ProviderId, Name = album.Album.Title, Tracks = album.Tracks,
+                Description = album.Description ?? entry.Description, ArtworkUri = album.Album.ArtworkUri ?? entry.Summary.ArtworkUri,
+                IsComplete = album.Tracks.Count > 0 && album.Tracks.All(HasRecording)
+            };
+        }
+        return await ReadTracksAsync(id, entry, session, token);
+    }
 
-        var list = entry.Summary;
-        var owned = entry.Collection != "followed";
+    private static bool HasRecording(Track track) =>
+        track.Artists.Count > 0 && track.Duration is not null &&
+        track.ExternalIds.Any(value => value.Kind == "audio-hash") && track.ExternalIds.Any(value => value.Kind == "song-id");
+
+    private async Task<RemotePlaylist?> ReadTracksAsync(string id, PlaylistEntry? entry, KugouSession? session,
+        CancellationToken token)
+    {
+        var list = entry?.Summary;
+        var description = entry?.Description;
+        var owned = entry is { Collection: "liked" or "created" };
         var nativeId = id[(id.IndexOf(':') + 1)..];
         var rows = new List<JsonElement>();
         var fileIds = new HashSet<string>();
-        var expected = owned ? list.TrackCount : null;
-        var version = owned ? entry.Version : null;
+        var expected = owned ? list!.TrackCount : null;
+        var version = owned ? entry!.Version : null;
         var complete = true;
         JsonElement previous = default;
         for (var page = 1; ; page++)
         {
-            var root = await ReadTracksPageAsync(session, nativeId, owned, page, token);
+            var root = owned ? await ReadCloudPageAsync(session!, nativeId, page, token)
+                : await ReadPublicPageAsync(nativeId, rows.Count, TrackPageSize, token);
             var data = root.Field("data");
+            var info = data.Field("list_info");
+            if (page == 1)
+            {
+                description = Description(info) ?? description ?? Description(data);
+                if (!owned && PublicSummary(info) is { } summary)
+                {
+                    if (summary.Id != id) return null;
+                    list = summary;
+                }
+            }
             var items = data.ValueKind == JsonValueKind.Array ? data :
                 data.Field("info", "list", "songs", "lists", "songlist", "items");
             if (items.ValueKind == JsonValueKind.Undefined) items = root.Field("info");
             if (items.ValueKind != JsonValueKind.Array) throw new ProviderException("Missing Kugou playlist tracks.");
-            var total = data.Number("total", "total_count", "song_count") ?? root.Number("total", "total_count");
-            var currentVersion = data.Text("list_ver") ?? root.Text("list_ver");
+            var total = data.Number("total", "total_count", "song_count") ?? root.Number("total", "total_count")
+                        ?? (owned ? null : data.Number("count") ?? info.Number("count", "song_count"));
+            var currentVersion = data.Text("list_ver") ?? root.Text("list_ver") ?? info.Text("list_ver");
             if (total is not null && expected is not null && total != expected ||
                 currentVersion is not null && version is not null && version != currentVersion)
                 complete = false;
@@ -136,59 +254,76 @@ public sealed partial class KugouUserPlugin
             if (!complete || rows.Count >= expected || expected is null && count < TrackPageSize) break;
         }
 
-        var tracks = await MapPlaylistTracksAsync(rows, token);
-        if (owned && rows.Count > TrackPageSize && entry.Version is not null)
+        if (list is null)
         {
-            var current = (await ReadPlaylistsAsync(session, token)).FirstOrDefault(item => item.Summary.Id == id);
+            if (_session is null) return null;
+            var followed = await WithSessionAsync(ReadPlaylistsAsync, token);
+            var match = followed.FirstOrDefault(item => item.Summary.Id == id);
+            if (match is null) return null;
+            list = match.Summary;
+            description ??= match.Description;
+        }
+        var tracks = await MapTracksAsync(rows, token);
+        if (owned && rows.Count > TrackPageSize && entry!.Version is not null)
+        {
+            var current = (await ReadPlaylistsAsync(session!, token)).FirstOrDefault(item => item.Summary.Id == id);
             complete &= current?.Version == version;
         }
         return new RemotePlaylist
         {
             Id = id, ProviderId = ProviderId, Name = list.Name, ArtworkUri = list.ArtworkUri, Tracks = tracks,
-            IsComplete = complete && expected == rows.Count && tracks.Count == rows.Count &&
-                         tracks.All(track => track.Artists.Count > 0 && track.Duration is not null &&
-                                             track.ExternalIds.Any(value => value.Kind == "audio-hash"))
+            Description = description,
+            IsComplete = complete && expected == rows.Count && tracks.Count == rows.Count && tracks.All(HasRecording)
         };
     }
 
-    private Task<JsonElement> ReadTracksPageAsync(KugouSession session, string id, bool owned, int page,
-        CancellationToken token)
-    {
-        if (owned)
-            return Api.RequestAsync("v4/get_list_all_file_v3", token, CloudRouter, body: new
-            {
-                listid = id, userid = session.UserId, type = 0, page, pagesize = TrackPageSize, area_code = 1,
-                allplatform = 1, show_cover = 1, token = session.Token
-            }, session: session);
+    private Task<JsonElement> ReadCloudPageAsync(KugouSession session, string id, int page, CancellationToken token) =>
+        Api.RequestAsync("v4/get_list_all_file_v3", token, CloudRouter, body: new
+        {
+            listid = id, userid = session.UserId, type = 0, page, pagesize = TrackPageSize, area_code = 1,
+            allplatform = 1, show_cover = 1, token = session.Token
+        }, session: session);
 
-        return Api.RequestAsync("pubsongs/v2/get_other_list_file_nofilt", token, session: session, query: new()
+    private Task<JsonElement> ReadPublicPageAsync(string id, int offset, int size, CancellationToken token) =>
+        Api.RequestAsync("pubsongs/v2/get_other_list_file_nofilt", token, query: new()
         {
             ["global_collection_id"] = id, ["plat"] = "1", ["type"] = "1", ["mode"] = "1",
             ["personal_switch"] = "1", ["area_code"] = "1", ["extend_fields"] = "abtags,hot_cmt,popularization",
-            ["begin_idx"] = ((page - 1) * TrackPageSize).ToString(CultureInfo.InvariantCulture),
-            ["pagesize"] = TrackPageSize.ToString(CultureInfo.InvariantCulture)
+            ["begin_idx"] = offset.ToString(CultureInfo.InvariantCulture),
+            ["pagesize"] = size.ToString(CultureInfo.InvariantCulture)
         });
-    }
 
-    private async Task<IReadOnlyList<Track>> MapPlaylistTracksAsync(List<JsonElement> rows, CancellationToken token)
+    private async Task<IReadOnlyList<Track>> MapTracksAsync(IReadOnlyList<JsonElement> rows, CancellationToken token,
+        bool enrichArtwork = false)
     {
         var tracks = rows.Select(KugouTrackMapper.Track).ToArray();
         var missing = new Dictionary<int, string>();
         for (var i = 0; i < rows.Count; i++)
         {
-            if (tracks[i] is { Artists.Count: > 0, Duration: not null } && KugouTrackMapper.Hash(rows[i]) is not null &&
-                KugouTrackMapper.SongId(rows[i]) is not null)
+            if (tracks[i] is { } track && HasRecording(track) && (!enrichArtwork || track.ArtworkUri is not null))
                 continue;
             if ((KugouTrackMapper.SongId(rows[i]) ?? KugouTrackMapper.Hash(rows[i])) is { } key)
                 missing[i] = key;
         }
         if (missing.Count > 0)
         {
-            var details = await GetDetailsAsync(missing.Values, token);
+            Dictionary<string, Track> details;
+            try
+            {
+                details = await GetDetailsAsync(missing.Values, token);
+            }
+            catch (ProviderException) when (enrichArtwork)
+            {
+                // Search results are still useful if optional enrichment is unavailable.
+                return tracks.OfType<Track>().ToArray();
+            }
             foreach (var (index, key) in missing)
             {
                 if (!details.TryGetValue(key, out var detail)) continue;
                 var original = tracks[index];
+                if (original is not null && original.ExternalIds.Any(existing =>
+                    detail.ExternalIds.Any(other => other.Kind == existing.Kind && other.Value != existing.Value)))
+                    continue;
                 tracks[index] = original is null ? detail : original with
                 {
                     Artists = original.Artists.Count > 0 ? original.Artists : detail.Artists,

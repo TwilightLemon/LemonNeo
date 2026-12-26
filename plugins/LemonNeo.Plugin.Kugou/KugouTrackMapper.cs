@@ -26,7 +26,7 @@ internal static class KugouTrackMapper
 
     public static string? SongId(JsonElement item)
     {
-        var id = item.Text("album_audio_id", "MixSongID", "mixsongid") ?? item.Field("base").Text("album_audio_id");
+        var id = item.Text("album_audio_id", "MixSongID", "mixsongid", "mixsong_id") ?? item.Field("base").Text("album_audio_id");
         return ValidId(id) ? id : null;
     }
 
@@ -45,6 +45,8 @@ internal static class KugouTrackMapper
         var hash = Hash(item);
         if ((songId ?? hash) is not { } remoteId) return null;
         var title = item.Text("SongName", "songname", "song_name") ?? info.Text("songname", "audio_name");
+        // Artist pages use audio_name as the literal title, including any " - " in it.
+        if (item.Field("authors").ValueKind == JsonValueKind.Array) title ??= item.Text("audio_name");
         string? singer = null;
         if (title is null)
         {
@@ -60,7 +62,7 @@ internal static class KugouTrackMapper
         if (string.IsNullOrWhiteSpace(title)) return null;
         var albumTitle = item.Text("AlbumName", "album_name", "albumname") ?? info.Text("album_name")
                          ?? album.Text("album_name", "albumname", "name");
-        var albumId = item.Text("AlbumID", "albumid", "album_id") ?? info.Text("album_id") ?? album.Text("album_id");
+        var albumId = item.Text("AlbumID", "AlbumId", "albumid", "album_id") ?? info.Text("album_id") ?? album.Text("album_id");
         var ids = new List<ExternalMusicId>();
         if (songId is not null) ids.Add(new ExternalMusicId(ProviderId, songId, "song-id"));
         if (hash is not null) ids.Add(new ExternalMusicId(ProviderId, hash, "audio-hash"));
@@ -102,15 +104,17 @@ internal static class KugouTrackMapper
     }
 
     public static Album? Album(JsonElement item) =>
-        Id(item.Text("album_id", "albumid")) is { } id && item.Text("album_name", "albumname") is { } name
+        Id(item.Text("album_id", "albumid", "AlbumId", "AlbumID")) is { } id &&
+        item.Text("album_name", "albumname", "AlbumName") is { } name
             ? new Album
             {
                 Id = id, Title = name, Artists = Artists(item),
-                ArtworkUri = Artwork(item.Text("sizable_cover", "img", "cover"))
+                ArtworkUri = Artwork(item.Text("sizable_cover", "img", "cover", "Image", "ImgUrl"))
             } : null;
 
     public static Artist? Artist(JsonElement item) =>
-        Id(item.Text("AuthorId", "author_id")) is { } id && item.Text("AuthorName", "author_name") is { } name
+        Id(item.Text("AuthorId", "author_id", "singerid", "SingerId")) is { } id &&
+        item.Text("AuthorName", "author_name", "singername", "SingerName") is { } name
             ? new Artist { Id = id, Name = name, ArtworkUri = Artwork(item.Text("sizable_avatar", "Avatar", "avatar")) }
             : null;
 }

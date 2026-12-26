@@ -4,6 +4,8 @@ using LemonNeo.Core.Music;
 
 namespace LemonNeo.Application.Providers;
 
+public sealed record PlaylistSearchResult(string ProviderId, RemotePlaylistSummary Playlist);
+
 public sealed record OnlineSearchResult(
     IReadOnlyList<Track> Tracks,
     IReadOnlyList<Album> Albums,
@@ -11,10 +13,18 @@ public sealed record OnlineSearchResult(
     IReadOnlyList<string> FailedSources)
 {
     public bool AllSourcesFailed { get; init; }
+    public IReadOnlyList<PlaylistSearchResult> Playlists { get; init; } = [];
 }
 
 public sealed class SearchService(IProviderRegistry registry, IPlaybackSourceProviderRegistry playbackSources)
 {
+    public static bool Supports(IMusicProvider provider, SearchKind kind) => kind switch
+    {
+        SearchKind.Track => provider is ISearchProvider,
+        SearchKind.Playlist => provider is IPlaylistSearchProvider,
+        _ => provider is ICatalogProvider
+    };
+
     public async Task<OnlineSearchResult> SearchOnlineAsync(string keyword, SearchKind kind, string? providerId,
         string? sourceNamespace, CancellationToken cancellationToken = default)
     {
@@ -22,7 +32,7 @@ public sealed class SearchService(IProviderRegistry registry, IPlaybackSourcePro
         var request = new SearchRequest(keyword, SourceNamespace: sourceNamespace);
         var providers = registry.Providers.Where(provider =>
             (providerId is null || string.Equals(provider.Id, providerId, StringComparison.OrdinalIgnoreCase)) &&
-            (kind == SearchKind.Track ? provider is ISearchProvider : provider is ICatalogProvider) &&
+            Supports(provider, kind) &&
             (sourceNamespace is null || provider is ISearchProvider search && SupportsNamespace(search, sourceNamespace)));
         var batches = await Task.WhenAll(providers.Select(async provider =>
         {
@@ -30,6 +40,11 @@ public sealed class SearchService(IProviderRegistry registry, IPlaybackSourcePro
             {
                 return kind switch
                 {
+                    SearchKind.Playlist => new OnlineSearchResult([], [], [], [])
+                    {
+                        Playlists = (await ((IPlaylistSearchProvider)provider).SearchPlaylistsAsync(request, cancellationToken))
+                            .Select(list => new PlaylistSearchResult(provider.Id, list)).ToArray()
+                    },
                     SearchKind.Album => new OnlineSearchResult([], await ((ICatalogProvider)provider)
                         .SearchAlbumsAsync(request, cancellationToken), [], []),
                     SearchKind.Artist => new OnlineSearchResult([], [], await ((ICatalogProvider)provider)
@@ -50,7 +65,9 @@ public sealed class SearchService(IProviderRegistry registry, IPlaybackSourcePro
             batches.SelectMany(result => result.Artists).DistinctBy(artist => artist.Id).ToArray(),
             batches.SelectMany(result => result.FailedSources).ToArray())
         {
-            AllSourcesFailed = batches.Length > 0 && batches.All(result => result.FailedSources.Count > 0)
+            AllSourcesFailed = batches.Length > 0 && batches.All(result => result.FailedSources.Count > 0),
+            Playlists = batches.SelectMany(batch => batch.Playlists)
+                .DistinctBy(item => (item.ProviderId, item.Playlist.Id)).ToArray()
         };
     }
 

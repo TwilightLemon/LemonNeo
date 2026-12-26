@@ -24,6 +24,7 @@ public sealed partial class SearchViewModel : TrackListViewModel
     [ObservableProperty] private IReadOnlyList<SearchKindOption> _kinds = [];
     [ObservableProperty] private IReadOnlyList<SearchSourceOption> _sources = [];
     private bool _restoring;
+    private string? _submittedQuery;
     private int _resultsVersion;
     internal override object ScrollScope => _resultsVersion;
 
@@ -56,7 +57,7 @@ public sealed partial class SearchViewModel : TrackListViewModel
         RefreshOptions();
         OnPropertyChanged(nameof(IsTrackSearch));
         OnPropertyChanged(nameof(IsCatalogSearch));
-        ClearResults();
+        RefreshSearch();
     }
 
     partial void OnSelectedSourceChanged(SearchSourceOption? oldValue, SearchSourceOption? newValue)
@@ -67,9 +68,10 @@ public sealed partial class SearchViewModel : TrackListViewModel
         {
             SearchKind.Album => value with { Albums = newValue.Scope },
             SearchKind.Artist => value with { Artists = newValue.Scope },
+            SearchKind.Playlist => value with { Playlists = newValue.Scope },
             _ => value with { Tracks = newValue.Scope }
         });
-        ClearResults();
+        RefreshSearch();
     }
 
     protected override IEnumerable<TrackRow> GetTracks()
@@ -92,10 +94,13 @@ public sealed partial class SearchViewModel : TrackListViewModel
             if (string.IsNullOrWhiteSpace(SearchQuery)) throw new ArgumentException(_text[LanguageManager.Keys.SearchQueryRequired]);
             var kind = SelectedKind?.Kind ?? SearchKind.Track;
             var scope = SelectedSource?.Scope ?? new SearchScope();
+            var query = SearchQuery.Trim();
             var results = await _host.Get<SearchService>()
-                .SearchOnlineAsync(SearchQuery.Trim(), kind, scope.ProviderId, scope.Namespace, ct);
+                .SearchOnlineAsync(query, kind, scope.ProviderId, scope.Namespace, ct);
             ct.ThrowIfCancellationRequested();
+            _submittedQuery = query;
             _resultsVersion++;
+            IsSelectionMode = false;
             _searchTracks = results.Tracks;
             var artwork = _host.Get<ArtworkService>();
             var registry = _host.Get<IProviderRegistry>();
@@ -103,7 +108,12 @@ public sealed partial class SearchViewModel : TrackListViewModel
                     album.ArtworkUri, string.Join(" · ", album.Artists.Select(a => a.Name)
                         .Append(registry.Get(album.Id.ProviderId)?.Descriptor.Name).OfType<string>()), artwork))
                 .Concat(results.Artists.Select(artist => new CatalogItem(SearchKind.Artist, artist.Id, artist.Name,
-                    artist.ArtworkUri, registry.Get(artist.Id.ProviderId)?.Descriptor.Name, artwork))).ToArray();
+                    artist.ArtworkUri, registry.Get(artist.Id.ProviderId)?.Descriptor.Name, artwork)))
+                .Concat(results.Playlists.Select(result => new CatalogItem(SearchKind.Playlist,
+                    new MusicItemId(result.ProviderId, result.Playlist.Id), result.Playlist.Name, result.Playlist.ArtworkUri,
+                    string.Join(" · ", new[] { registry.Get(result.ProviderId)?.Descriptor.Name,
+                        result.Playlist.TrackCount is { } count ? _text.Format(LanguageManager.Keys.RemoteTrackCount, count) : null }
+                        .OfType<string>()), artwork))).ToArray();
             Filter = "";
             RefreshTracks();
             if (results.FailedSources.Count > 0)
@@ -120,12 +130,12 @@ public sealed partial class SearchViewModel : TrackListViewModel
         {
             SearchKind.Album => preferences.Albums,
             SearchKind.Artist => preferences.Artists,
+            SearchKind.Playlist => preferences.Playlists,
             _ => preferences.Tracks
         } ?? new SearchScope();
         var providers = _host.Get<IProviderRegistry>().Providers;
         var sources = new List<SearchSourceOption> { new(new SearchScope(), _text[LanguageManager.Keys.AllSearchSources]) };
-        foreach (var provider in providers.Where(provider =>
-                     kind == SearchKind.Track ? provider is ISearchProvider : provider is ICatalogProvider)
+        foreach (var provider in providers.Where(provider => SearchService.Supports(provider, kind))
                  .OrderBy(provider => provider.Descriptor.Name, StringComparer.CurrentCultureIgnoreCase))
         {
             sources.Add(new SearchSourceOption(new SearchScope(provider.Id), provider.Descriptor.Name));
@@ -136,13 +146,16 @@ public sealed partial class SearchViewModel : TrackListViewModel
         _restoring = true;
         try
         {
-            Kinds =
-            [
+            var kinds = new List<SearchKindOption>
+            {
                 new(SearchKind.Track, _text[LanguageManager.Keys.SearchTracks]),
                 new(SearchKind.Album, _text[LanguageManager.Keys.SearchAlbums]),
                 new(SearchKind.Artist, _text[LanguageManager.Keys.SearchArtists])
-            ];
-            SelectedKind = Kinds.First(option => option.Kind == kind);
+            };
+            if (providers.Any(provider => provider is IPlaylistSearchProvider))
+                kinds.Add(new(SearchKind.Playlist, _text[LanguageManager.Keys.SearchPlaylists]));
+            Kinds = kinds;
+            SelectedKind = Kinds.FirstOrDefault(option => option.Kind == kind) ?? Kinds[0];
             Sources = sources;
             SelectedSource = sources.FirstOrDefault(source => source.Scope == scope) ?? sources[0];
         }
@@ -152,13 +165,14 @@ public sealed partial class SearchViewModel : TrackListViewModel
         }
     }
 
-    private void ClearResults()
+    private void RefreshSearch()
     {
         _resultsVersion++;
         _searchTracks = [];
         CatalogResults = [];
         IsSelectionMode = false;
         RefreshTracks();
+        if (CanSearch && SearchQuery.Trim() == _submittedQuery) SearchCommand.Execute(null);
     }
 
     protected override void RaiseInteractionProperties()

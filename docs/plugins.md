@@ -248,6 +248,13 @@ both consume `kugou/audio-hash`. Playback also requires the corresponding `kugou
 for authorization. A partial group is skipped. Playback does not use the library album ID.
 The plugin does not modify remote playlists. Cloud list IDs are scoped to the signed-in account.
 
+Kugou implements `IPlaylistSearchProvider` for keyword and global collection ID searches.
+Public search and playlist reads require no session. The plugin checks membership before
+opening a private cloud list or a followed or purchased album. Purchase history is optional
+so an unavailable purchase endpoint does not hide existing lists. The playback source
+reports `SignedOutAccountId` for the account shortcut. Cached and alternative sources
+remain eligible during playback resolution.
+
 Desktop QR sign-in uses 酷狗概念版. The plugin renders the official login URL locally and uses
 the account confirmed by the QR endpoint. Experimental website sign-in is disabled by default. To test it locally on Windows
 or macOS, set `LEMONNEO_KUGOU_WEB_LOGIN=1` for the Desktop process before launching it.

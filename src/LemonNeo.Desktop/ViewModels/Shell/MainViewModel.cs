@@ -251,7 +251,7 @@ public sealed partial class MainViewModel : PageViewModel
             DesktopRoutes.Library or DesktopRoutes.Queue => new LibraryViewModel(Context, Navigation, Playback, route,
                 playlist),
             DesktopRoutes.Search => CreateSearchPage(),
-            DesktopRoutes.Online => new OnlineViewModel(Context),
+            DesktopRoutes.Online => new OnlineViewModel(Context, Navigation, Playback),
             DesktopRoutes.Accounts => new AccountsViewModel(Context),
             DesktopRoutes.Editor => new TrackEditorPageViewModel(Context, Navigation, Playback, null),
             DesktopRoutes.Tools => new ToolsViewModel(Context),

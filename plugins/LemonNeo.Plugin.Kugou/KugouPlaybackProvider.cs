@@ -12,6 +12,7 @@ internal sealed class KugouPlaybackProvider(HttpClient http, KugouApiClient api,
     private const string AuthorizationRouter = "trackercdngz.kugou.com";
 
     public string Id => "kugou-playback";
+    public string? SignedOutAccountId => plugin.State.IsAuthenticated ? null : plugin.Id;
     public ProviderDescriptor Descriptor { get; } =
         new("Kugou Music Playback Source", "Resolves authorized audio for a Kugou Music recording.");
 
@@ -33,7 +34,7 @@ internal sealed class KugouPlaybackProvider(HttpClient http, KugouApiClient api,
             AudioQuality.HiRes or AudioQuality.Automatic => "high",
             _ => null
         };
-        if (quality is null || !plugin.State.IsAuthenticated) return null;
+        if (quality is null || SignedOutAccountId is not null) return null;
 
         return await plugin.WithSessionAsync((session, ct) =>
             ResolveAsync(hash.ToLowerInvariant(), songId, quality, session, ct), cancellationToken);

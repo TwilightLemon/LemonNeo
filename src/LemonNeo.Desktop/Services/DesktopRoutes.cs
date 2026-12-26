@@ -5,6 +5,7 @@ public static class DesktopRoutes
     public const string Library = "Library",
         Search = "Search",
         Album = "AlbumDetail",
+        Playlist = "PlaylistDetail",
         Artist = "ArtistDetail",
         Accounts = "Accounts",
         Online = "Online",
