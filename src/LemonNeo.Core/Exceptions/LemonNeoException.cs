@@ -12,9 +12,14 @@ public sealed class ProviderException(string message, Exception? innerException 
 public class PlaybackResolutionException(string message, Exception? innerException = null)
     : LemonNeoException(message, innerException);
 
-/// <summary>A track-specific failure eligible for automatic queue skipping.</summary>
+public enum PlaybackIssue { Membership, Purchase, PreviewOnly, Unavailable, SourceError, RadioEmpty }
+
+/// <summary>Automatic advancement may skip a restricted track, but stops on a service failure.</summary>
 public sealed class PlaybackSourceUnavailableException(string message, Exception? innerException = null)
-    : PlaybackResolutionException(message, innerException);
+    : PlaybackResolutionException(message, innerException)
+{
+    public PlaybackIssue? Issue { get; init; }
+}
 
 public sealed class SyncException(string message, Exception? innerException = null)
     : LemonNeoException(message, innerException);

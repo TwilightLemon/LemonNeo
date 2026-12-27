@@ -247,7 +247,8 @@ internal sealed partial class QqMusicApiClient
 
     private static IReadOnlyList<ArtistRef> ReadArtists(JsonElement value)
     {
-        if (TryGetArray(value, out var singers, "singer") || TryGetArray(value, out singers, "singer_list"))
+        if (TryGetArray(value, out var singers, "singer") || TryGetArray(value, out singers, "singer_list") ||
+            TryGetArray(value, out singers, "singers"))
             return singers.EnumerateArray().Select(TryMapArtist).OfType<Artist>()
                 .Select(artist => new ArtistRef { Id = artist.Id, Name = artist.Name }).ToArray();
         return ReadFirstString(value, "singerName", "singername", "singer_name") is { } name

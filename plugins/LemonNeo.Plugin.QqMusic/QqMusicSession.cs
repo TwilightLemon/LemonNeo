@@ -221,6 +221,7 @@ public sealed partial class QqMusicUserPlugin
     {
         _authentication = null;
         State = new AuthenticationState(false);
+        SessionExpired?.Invoke();
     }
 
     private async Task<T> WithSessionAsync<T>(Func<QqMusicCredentials, CancellationToken, Task<T>> operation,

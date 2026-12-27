@@ -78,7 +78,7 @@ public sealed partial class CatalogDetailViewModel : TrackListViewModel
     {
         var id = Item.Id ?? await ResolveItemIdAsync(ct);
         var source = _host.Get<IProviderRegistry>().Get(id.ProviderId);
-        if (Item.Kind == SearchKind.Playlist && source is IPlaylistSearchProvider playlists)
+        if (Item.Kind == SearchKind.Playlist && source is IPlaylistProvider playlists)
         {
             _collection = await playlists.GetPlaylistAsync(id.RemoteId, ct)
                           ?? throw new ProviderException(_text[LanguageManager.Keys.CatalogItemUnavailable]);

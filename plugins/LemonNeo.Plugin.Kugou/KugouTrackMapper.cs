@@ -79,7 +79,7 @@ internal static class KugouTrackMapper
             Album = albumTitle is null ? null : new AlbumRef { Title = albumTitle, Id = Id(albumId) },
             Duration = seconds is > 0 ? TimeSpan.FromSeconds(seconds.Value)
                 : milliseconds is > 0 ? TimeSpan.FromMilliseconds(milliseconds.Value) : null,
-            ArtworkUri = Artwork(item.Text("Image", "ImgUrl", "cover", "pic", "img", "album_sizable_cover") ??
+            ArtworkUri = Artwork(item.Text("Image", "ImgUrl", "cover", "pic", "img", "album_sizable_cover", "sizable_cover") ??
                 album.Text("sizable_cover", "cover") ?? item.Field("trans_param").Text("union_cover") ??
                 item.Field("TransParam").Text("union_cover") ?? audio.Text("img")),
             ExternalIds = ids
@@ -109,7 +109,7 @@ internal static class KugouTrackMapper
             ? new Album
             {
                 Id = id, Title = name, Artists = Artists(item),
-                ArtworkUri = Artwork(item.Text("sizable_cover", "img", "cover", "Image", "ImgUrl"))
+                ArtworkUri = Artwork(item.Text("sizable_cover", "img", "cover", "Image", "ImgUrl", "imgurl"))
             } : null;
 
     public static Artist? Artist(JsonElement item) =>

@@ -71,6 +71,12 @@ Import a folder and play local music with no plugins installed. Add online servi
 
 → Capability reference and authoring guide: [docs/plugins.md](docs/plugins.md)
 
+### Recommendations
+
+Sign in under **Accounts**, then click **Music library** to reveal the recommendation pages for your signed-in services. Click a service to open its home page. Click **Music library** again to hide the list.
+
+Select **Personal FM** on Kugou or Netease, or **Made for you** on QQ Music, to start listening. The queue fills automatically as you skip or finish tracks. Click **FM** on the playback bar to return to your regular playback mode.
+
 ### Multi-source playback
 
 A track is not tied to one service: it carries its own identity plus the external IDs it has been matched to (ISRC, or per-service IDs such as `netease`, `qqmusic`, or `spotify`). When you press play:
@@ -78,7 +84,9 @@ A track is not tied to one service: it carries its own identity plus the externa
 1. A **local file** wins, if one exists.
 2. Otherwise a **cached copy** is used.
 3. Otherwise every plugin that accepts the track's identity is asked, from the **highest quality down**.
-4. If nothing resolves, the track is **expanded through metadata matching** and tried again — so a track you only have from one service can still play through another.
+4. If no source is found, the player can **expand the track through metadata matching** and try again.
+
+When signed in to Netease, the player checks the account's access before generic sources for that recording. A restricted high-quality stream can fall back to standard quality. If the service denies access or offers only a preview, the player reports the restriction and skips metadata expansion.
 
 The playback details panel shows the source, decoder, quality, and cache state actually in use.
 
@@ -111,9 +119,9 @@ Metadata is not tied to whichever service a track came from:
 | --- | --- | --- |
 | `LemonNeo.Plugin.WindowsSmtc` | System Media Transport Controls | Windows |
 | `LemonNeo.Plugin.MacNowPlaying` | macOS Now Playing | macOS |
-| `LemonNeo.Plugin.Netease` | Netease Cloud Music user library | all |
-| `LemonNeo.Plugin.QqMusic` | QQ Music user library | all |
-| `LemonNeo.Plugin.Kugou` | Kugou Music library, catalogue and authorized playback | all |
+| `LemonNeo.Plugin.Netease` | Netease Cloud Music library, recommendations and authorized playback | all |
+| `LemonNeo.Plugin.QqMusic` | QQ Music library and recommendations | all |
+| `LemonNeo.Plugin.Kugou` | Kugou Music library, catalogue, recommendations and authorized playback | all |
 | `LemonNeo.Plugin.GdStudioNetease` | Alternative Netease playback source | all |
 | `LemonNeo.Plugin.Lyricify` | Lyrics | all |
 | `LemonNeo.Plugin.MockMusic` | Reference implementation for plugin authors | all |

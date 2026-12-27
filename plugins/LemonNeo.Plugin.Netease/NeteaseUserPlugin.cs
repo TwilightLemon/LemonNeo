@@ -21,6 +21,8 @@ public sealed partial class NeteaseUserPlugin :
     IPlaylistProvider,
     IWebAuthenticationProvider,
     ISearchProvider,
+    IDiscoveryProvider,
+    IPlaybackProvider,
     ICatalogProvider
 {
     private const string ProviderId = "netease";
@@ -153,7 +155,7 @@ public sealed partial class NeteaseUserPlugin :
 
     ProviderDescriptor IMusicProvider.Descriptor { get; } = new(
         "Netease Music",
-        "Imports the authenticated user's Netease Music playlists.");
+        "Netease Music library, recommendations and account-authorized playback.");
 
     public async IAsyncEnumerable<RemotePlaylistSummary> GetUserPlaylistsAsync(
         [EnumeratorCancellation] CancellationToken cancellationToken = default)

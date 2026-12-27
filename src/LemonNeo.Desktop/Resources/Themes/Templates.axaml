@@ -59,6 +59,7 @@
                     IsVisible="{Binding IsCurrent}" />
                 <sharedControls:Artwork
                     CornerRadius="8"
+                    DeferOffscreen="True"
                     Grid.Column="1"
                     Height="44"
                     HorizontalAlignment="Left"

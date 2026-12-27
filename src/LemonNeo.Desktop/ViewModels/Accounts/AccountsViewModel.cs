@@ -35,6 +35,7 @@ public sealed partial class AccountsViewModel : PageViewModel
         LoginCommand = new AsyncRelayCommand(LoginAsync);
         WebLoginCommand = new AsyncRelayCommand(WebLoginAsync);
         LogoutCommand = new AsyncRelayCommand(LogoutAsync);
+        Context.AuthenticationChanged += OnAuthenticationChanged;
         RefreshServices();
     }
 
@@ -226,6 +227,11 @@ public sealed partial class AccountsViewModel : PageViewModel
         });
     }
 
+    private void OnAuthenticationChanged(string providerId)
+    {
+        if (SelectedService?.Id == providerId) RaiseAccountProperties();
+    }
+
     private void RefreshServices()
     {
         var providers = _host.Get<IProviderRegistry>().Providers.Where(p => p is IAuthenticationProvider).ToArray();
@@ -324,6 +330,7 @@ public sealed partial class AccountsViewModel : PageViewModel
     public override async ValueTask DisposeAsync()
     {
         _closing = true;
+        Context.AuthenticationChanged -= OnAuthenticationChanged;
         await _avatarLifetime.CancelAsync();
         await base.DisposeAsync();
         await Task.WhenAll(_avatarTasks);

@@ -1,6 +1,7 @@
 using LemonNeo.Abstractions.Providers;
 using LemonNeo.Application.Playback;
 using LemonNeo.Application.Providers;
+using LemonNeo.Core.Exceptions;
 using LemonNeo.Core.Music;
 using LemonNeo.Core.Playback;
 using LemonNeo.Infrastructure.Plugins;
@@ -117,10 +118,74 @@ public sealed class PlaybackSourceDiscoveryServiceTests
         finally { directory.Delete(recursive: true); }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SignedInAccountOwnsDowngradeAndDenialBeforeGenericProvider(bool denied)
+    {
+        var directory = Directory.CreateTempSubdirectory("LemonNeo-access-");
+        try
+        {
+            var fallback = new SourceProvider { Id = "a-generic" };
+            var account = new SourceProvider { Id = "stream", ManagesAccountAccess = true, Denied = denied };
+            var registry = new ProviderRegistry([fallback, account]);
+            var cache = new PlaybackAudioCache(() => directory.FullName, NullLogger<PlaybackAudioCache>.Instance);
+            var discovery = new PlaybackSourceDiscoveryService(registry,
+                new MetadataService(registry, new TrackLookupService(registry)), cache);
+            var result = await discovery.FindAsync(new Track { Id = new("stream", "42"), Title = "Test" });
+            Assert.Single(account.Attempts);
+            Assert.Empty(fallback.Attempts);
+            if (denied)
+            {
+                Assert.Empty(result.Candidates);
+                Assert.Equal(PlaybackIssue.Membership, result.AccessFailure?.Issue);
+                Assert.False(result.MetadataExpanded);
+            }
+            else Assert.Equal(AudioQuality.Low, Assert.Single(result.Candidates).Source.Quality);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task AccountDenialIsScopedToTheRequestedRecording()
+    {
+        var directory = Directory.CreateTempSubdirectory("LemonNeo-recordings-");
+        try
+        {
+            var source = new SourceProvider
+            {
+                PrimaryIdScheme = new("stream", "audio-hash"), ManagesAccountAccess = true, DeniedSongId = "1"
+            };
+            var registry = new ProviderRegistry([source]);
+            var cache = new PlaybackAudioCache(() => directory.FullName, NullLogger<PlaybackAudioCache>.Instance);
+            var discovery = new PlaybackSourceDiscoveryService(registry,
+                new MetadataService(registry, new TrackLookupService(registry)), cache);
+            var shared = new ExternalMusicId("stream", "hash", "audio-hash");
+            var track = new Track
+            {
+                Id = new("library", "song"), Title = "Test",
+                ExternalIdentities =
+                [
+                    new([shared, new("stream", "1", "song-id")]),
+                    new([shared, new("stream", "2", "song-id")])
+                ]
+            };
+
+            var result = await discovery.FindAsync(track);
+            Assert.Equal(track.ExternalIdentities[1], Assert.Single(result.Candidates).Identity);
+            Assert.Equal(track.ExternalIdentities, source.Attempts);
+            Assert.Null(result.AccessFailure);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     private sealed class SourceProvider : IMusicProvider, IPlaybackProvider
     {
         public string? SignedOutAccountId { get; init; }
-        public string Id => "stream";
+        public string Id { get; init; } = "stream";
+        public bool ManagesAccountAccess { get; init; }
+        public bool Denied { get; init; }
+        public string? DeniedSongId { get; init; }
         public ProviderDescriptor Descriptor => new("Test", "Test playback source");
         public MusicIdScheme PrimaryIdScheme { get; init; } = new("stream", "track-id");
         public List<ExternalMusicIdentity> Attempts { get; } = [];
@@ -130,6 +195,9 @@ public sealed class PlaybackSourceDiscoveryServiceTests
             CancellationToken cancellationToken = default)
         {
             Attempts.Add(identity);
+            if (Denied || DeniedSongId is not null && identity.GetValue("song-id") == DeniedSongId)
+                throw new PlaybackSourceUnavailableException("Membership required.") { Issue = PlaybackIssue.Membership };
+            if (ManagesAccountAccess) quality = AudioQuality.Low;
             if (identity.GetValue("song-id") == "5") return Task.FromResult<PlaybackSource?>(null);
             return Task.FromResult<PlaybackSource?>(new HttpPlaybackSource
             {

@@ -30,6 +30,44 @@ public sealed class KugouLibraryTests
     }
 
     [Fact]
+    public async Task DiscoveryUsesNativeChartAndPlaylistIdsAndRequiresLogin()
+    {
+        const string row = """
+            {"mixsongid":4,"filename":"Singer - Song.mp3","hash":"1234567890abcdef1234567890abcdef",
+             "sizable_cover":"//example.org/{size}/art","timelen":120000}
+            """;
+        var plugin = await CreateAsync(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/everyday_song_recommend" or "/v2/personal_recommend" =>
+                $$$"""{"data":{"song_list":[{{{row}}}]}}""",
+            "/ocean/v6/rank/list" => """{"data":{"info":[{"rankid":22,"rankname":"Chart"}]}}""",
+            "/openapi/kmr/v2/rank/audio" => $$$"""{"data":{"songlist":[{{{row}}}]}}""",
+            "/v2/special_recommend" => """
+                {"data":{"special_list":[{"gid":"collection_3_89_12_0","specialname":"List",
+                    "pic":"//example.org/avatar","flexible_cover":"//example.org/{size}/art"}]}}
+                """,
+            "/musicadservice/container/v1/newsong_publish" => $$"""{"data":[{{row}}]}""",
+            "/musicadservice/v1/mobile_newalbum_sp" => """{"data":{"chn":[{"album_id":36,"album_name":"Album"}]}}""",
+            _ => throw new InvalidOperationException(request.RequestUri.AbsolutePath)
+        });
+        foreach (var kind in new[] { DiscoveryKind.Daily, DiscoveryKind.Radio, DiscoveryKind.NewSongs })
+        {
+            var track = Assert.Single((await plugin.GetSectionAsync(new(kind))).Tracks);
+            Assert.Equal("https://example.org/400/art", track.ArtworkUri?.AbsoluteUri);
+        }
+        var chart = Assert.Single((await plugin.GetSectionAsync(new(DiscoveryKind.Charts))).Links);
+        Assert.Equal("22", chart.Id);
+        Assert.Single((await plugin.GetSectionAsync(chart)).Tracks);
+        var list = Assert.Single((await plugin.GetSectionAsync(new(DiscoveryKind.Playlists))).Playlists);
+        Assert.Equal("public:collection_3_89_12_0", list.Id);
+        Assert.Equal("https://example.org/400/art", list.ArtworkUri?.AbsoluteUri);
+        Assert.Equal("36", Assert.Single((await plugin.GetSectionAsync(new(DiscoveryKind.NewAlbums))).Albums).Id.RemoteId);
+        await plugin.SignOutAsync(default);
+        await Assert.ThrowsAsync<ProviderException>(() => plugin.GetSectionAsync(new(DiscoveryKind.Daily)));
+        await plugin.ShutdownAsync(default);
+    }
+
+    [Fact]
     public async Task CollectionsDistinguishOwnedCloudAndFollowedPublicIdentifiers()
     {
         var plugin = await CreateAsync(request =>

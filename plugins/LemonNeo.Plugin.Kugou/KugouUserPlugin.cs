@@ -20,6 +20,7 @@ public sealed partial class KugouUserPlugin :
     ISearchProvider,
     IArtistTrackProvider,
     ITrackLookupProvider,
+    IDiscoveryProvider,
     ICatalogProvider
 {
     private const string ProviderId = MusicIdNamespaces.KugouMusic;

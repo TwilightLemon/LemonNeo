@@ -28,7 +28,7 @@ public sealed partial class KugouUserPlugin
         if (id is null || !IsPublicId(id) || value.Text("name", "specialname") is not { } name) return null;
         return new RemotePlaylistSummary($"public:{id}", name, value.Number("song_count", "count", "songcount"))
         {
-            ArtworkUri = KugouTrackMapper.Artwork(value.Text("pic", "img", "imgurl", "cover"))
+            ArtworkUri = KugouTrackMapper.Artwork(value.Text("flexible_cover", "imgurl", "pic", "img", "cover"))
         };
     }
 
