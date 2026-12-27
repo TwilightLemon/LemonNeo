@@ -20,6 +20,7 @@ public sealed partial class QqMusicUserPlugin :
     IPlaylistCollectionProvider,
     IWebAuthenticationProvider,
     ISearchProvider,
+    IDiscoveryProvider,
     ICatalogProvider
 {
     private const string ProviderId = "qqmusic";

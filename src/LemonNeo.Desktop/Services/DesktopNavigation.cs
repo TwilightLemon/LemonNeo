@@ -6,6 +6,7 @@ using CommunityToolkit.Mvvm.Input;
 using LemonNeo.Desktop.Controls.Navigation;
 using LemonNeo.Desktop.ViewModels.Accounts;
 using LemonNeo.Desktop.ViewModels.Catalog;
+using LemonNeo.Desktop.ViewModels.Discovery;
 using LemonNeo.Desktop.ViewModels.Library;
 using LemonNeo.Desktop.ViewModels.Metadata;
 using LemonNeo.Desktop.ViewModels.Playback;
@@ -15,7 +16,7 @@ using LemonNeo.Desktop.Views.Tools;
 namespace LemonNeo.Desktop.Services;
 
 /// <summary>Serializes navigation, owns page models and mounts one view at a time.</summary>
-public sealed class DesktopNavigation : ObservableObject, IAsyncDisposable
+public sealed partial class DesktopNavigation : ObservableObject, IAsyncDisposable
 {
     private const int MaximumInactivePages = 4;
     private readonly DesktopContext _context;
@@ -44,6 +45,8 @@ public sealed class DesktopNavigation : ObservableObject, IAsyncDisposable
         BackCommand = new AsyncRelayCommand(GoBackAsync, () => CanGoBack);
         ForwardCommand = new AsyncRelayCommand(GoForwardAsync, () => CanGoForward);
         _context.LibraryChanged += OnLibraryChanged;
+        _context.PropertyChanged += OnContextReady;
+        if (_context.IsInitialized) InitializeDiscovery();
     }
 
     public Border Host { get; } = new() { ClipToBounds = true };
@@ -117,20 +120,24 @@ public sealed class DesktopNavigation : ObservableObject, IAsyncDisposable
         NavigateAsync(NavigationDirection.New, () =>
             Transient(new TrackEditorPageViewModel(_context, this, _playback, row, isNew)));
 
-    public Task OpenCatalogItemAsync(CatalogItem item) => NavigateAsync(NavigationDirection.New, () =>
+    public Task OpenCatalogItemAsync(CatalogItem item) => OpenCatalogItemAsync(item, null);
+
+    internal Task OpenCatalogItemAsync(CatalogItem item, DiscoveryAccount? account) => NavigateAsync(NavigationDirection.New, () =>
     {
+        account ??= _history.Current.Key.Account;
+        if (account is not null && (!account.IsValid || _history.Current.Key.Account != account)) return null;
         if (Current is CatalogDetailViewModel current && current.Item.Id == item.Id &&
             current.Item.Kind == item.Kind && (item.Id is not null ||
                 current.Item.Name == item.Name && current.Item.SourceTrackIds.SequenceEqual(item.SourceTrackIds)))
             return null;
-        return Transient(new CatalogDetailViewModel(_context, this, _playback, item));
+        return Transient(new CatalogDetailViewModel(_context, this, _playback, item), account);
     });
 
-    private NavigationEntry Transient(PageViewModel page)
+    private NavigationEntry Transient(PageViewModel page, DiscoveryAccount? account = null)
     {
         page.SetNavigationActive(false);
         Own(page);
-        return new(new(page.Route), page);
+        return new(new(page.Route, Account: account), page);
     }
 
     private async Task NavigateAsync(NavigationDirection direction, Func<NavigationEntry?> resolve)
@@ -140,6 +147,12 @@ public sealed class DesktopNavigation : ObservableObject, IAsyncDisposable
         {
             // Resolve inside the gate: preceding requests may have changed both the cursor and the branch.
             if (_disposed || resolve() is not { } destination) return;
+            if (destination.Key.Account is { IsValid: false } expired)
+            {
+                if (direction == NavigationDirection.New && destination.Transient is { } unused) Retire(unused);
+                InvalidateAccount(expired, true);
+                return;
+            }
             IsNavigating = true;
             RaiseCommands();
             try
@@ -174,6 +187,7 @@ public sealed class DesktopNavigation : ObservableObject, IAsyncDisposable
         var viewState = _viewport.Capture();
         var model = destination.Transient ?? GetCachedPage(destination.Key);
         var view = PageViewFactory.Create(model);
+        destination.Key.Account?.Theme.Apply(view);
         var viewport = new PageViewport(view, destination.ViewState);
 
         Host.Child = view;
@@ -182,6 +196,8 @@ public sealed class DesktopNavigation : ObservableObject, IAsyncDisposable
         Current.SetNavigationActive(false);
         _history.Commit(direction, destination, modelState, viewState);
         Current = model;
+        if (!IsLibrary && destination.Key.Account is null) IsDiscoveryExpanded = false;
+        foreach (var account in DiscoveryAccounts) account.IsSelected = destination.Key.Account == account;
         RaiseNavigationProperties();
         model.SetNavigationActive(true);
         // Providers may continue loading while the page is visible.
@@ -201,7 +217,9 @@ public sealed class DesktopNavigation : ObservableObject, IAsyncDisposable
             return hit.Model;
         }
 
-        var model = _factory(key.Route, key.Playlist);
+        var model = key.Account is { } account
+            ? new DiscoveryViewModel(_context, this, _playback, account)
+            : _factory(key.Route, key.Playlist);
         if (_current is not null) model.SetNavigationActive(false);
         _cache.Add((key, model));
         Own(model);
@@ -292,7 +310,7 @@ public sealed class DesktopNavigation : ObservableObject, IAsyncDisposable
     {
         foreach (var name in new[]
                  {
-                     nameof(IsLibrary), nameof(IsSearch), nameof(IsAccounts),
+                     nameof(IsLibrary), nameof(ShowLoginReminder), nameof(IsSearch), nameof(IsAccounts),
                      nameof(IsOnline), nameof(IsQueue), nameof(IsLyrics), nameof(IsTools), nameof(IsSettings),
                      nameof(HistoryEntryCount)
                  }) OnPropertyChanged(name);
@@ -316,6 +334,7 @@ public sealed class DesktopNavigation : ObservableObject, IAsyncDisposable
             if (_disposed) return;
             _disposed = true;
             _context.LibraryChanged -= OnLibraryChanged;
+            DisposeDiscovery();
             foreach (var page in _ownedPages)
             {
                 page.OperationCompleted -= OnPageOperationCompleted;

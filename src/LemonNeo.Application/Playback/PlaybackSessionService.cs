@@ -35,6 +35,8 @@ public sealed record PlaybackSessionSnapshot(
     double Volume = 1,
     string? Error = null)
 {
+    public bool IsRadio { get; init; }
+    public PlaybackIssue? Issue { get; init; }
     public ResolvedDecodeProfile? AppliedProfile { get; init; }
     public PlaylistEntryId? CurrentPlaylistEntry => (uint)CurrentIndex < QueueItems.Count
         ? QueueItems[CurrentIndex].PlaylistEntry : null;
@@ -325,6 +327,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
         {
             EnsureReady();
             cancellationToken.ThrowIfCancellationRequested();
+            EndRadioLocked();
             _queue.Replace([track]);
             _queue.SetRequest(request ?? new PlaybackRequest(UseQualityPreference: true));
             return BeginLocked([_queue.CurrentItem!], PlayOrigin.User, cancellationToken);
@@ -359,6 +362,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
         {
             EnsureReady();
             cancellationToken.ThrowIfCancellationRequested();
+            EndRadioLocked();
             _queue.ReplaceItems(values, startIndex);
             _queue.SetRequest(request ?? new PlaybackRequest(UseQualityPreference: true));
             return BeginLocked([_queue.CurrentItem!], PlayOrigin.User, cancellationToken, preview);
@@ -393,6 +397,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
         {
             EnsureReady();
             token.ThrowIfCancellationRequested();
+            if (_radio is { } feed) return MoveRadioLocked(feed, next, PlayOrigin.User, token);
             var item = next ? _queue.MoveNext() : _queue.MovePrevious();
             if (item is not null) return BeginLocked([item], PlayOrigin.User, token);
             return next ? StopAtEndAsync(StopLocked(false, token)) : Task.FromResult<Track?>(null);
@@ -411,7 +416,11 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
                 _operations.RemoveAt(i);
             }
         var operation = new PlayOperation(++_requestId, origin, EffectiveRequest(), resume,
-            itemId, CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token));
+            itemId, CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token))
+        {
+            // Selecting a specific queue item, including Previous, must stay on that item.
+            Radio = origin == PlayOrigin.User ? null : _radio
+        };
         _operation = operation;
         _operations.Add(operation);
         _completionHandled = false;
@@ -439,14 +448,20 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
     private async Task<Track?> RunPlaybackAsync(PlayOperation operation,
         IReadOnlyList<PlaybackQueueItem> candidates, PreparedPlayback? previous, Preload? preload, Track? preview)
     {
-        await ReleasePlaybackAsync(previous, operation.Origin == PlayOrigin.User && FadePlayback);
-        var skipped = operation.Origin == PlayOrigin.AutoAdvance ? preload?.Skipped ?? 0 : 0;
-        foreach (var candidate in candidates)
+        await ReleasePlaybackAsync(previous, !operation.Automatic && FadePlayback);
+        var skipped = operation.Automatic ? preload?.Skipped ?? 0 : 0;
+        PlaybackIssue? lastIssue = null;
+        var extended = false;
+        var index = 0;
+        while (index < candidates.Count)
         {
+            var candidate = candidates[index++];
             PreparedPlayback? prepared = null;
             Track original;
             try
             {
+                if (operation.Origin == PlayOrigin.RadioSkip && skipped == 0 && preload is null)
+                    await Task.Delay(RadioSkipDelay, operation.Token);
                 if (preload is not null)
                 {
                     var taken = preload;
@@ -460,9 +475,12 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
                     if (!Owns(operation)) return null;
                     var item = _queue.Select(candidate.Id);
                     if (item is null) continue;
-                    operation.ItemId = item.Id;
                     original = item.Track;
-                    SelectLoadingLocked(operation);
+                    if (operation.ItemId != item.Id)
+                    {
+                        operation.ItemId = item.Id;
+                        SelectLoadingLocked(operation);
+                    }
                 }
                 prepared ??= await _resolver.PrepareAsync(preview ?? original, operation.Request, operation.Token);
                 var restore = operation.ResumePosition > TimeSpan.Zero && skipped == 0;
@@ -471,7 +489,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
                 {
                     if (!Owns(operation)) return null;
                     prepared.ApplyResolvedProfile(EffectiveProfile(candidate.PlaylistEntry));
-                    fade = operation.Origin == PlayOrigin.User && FadePlayback;
+                    fade = !operation.Automatic && FadePlayback;
                     prepared.Stream.Activate(_snapshot.Volume, fade, startPaused: restore);
                     _active = prepared;
                 }
@@ -506,16 +524,31 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
                     if (!Owns(operation)) return null;
                     _active = null;
                 }
-                if (operation.Origin == PlayOrigin.AutoAdvance && exception is PlaybackSourceUnavailableException)
+                if ((operation.Automatic || operation.Radio is not null) &&
+                    exception is PlaybackSourceUnavailableException unavailable)
                 {
+                    lastIssue = unavailable.Issue;
                     skipped++;
                     _logger.LogInformation("Skipping unavailable track {TrackId}: {Error}", candidate.Track.Id,
                         exception.Message);
+                    if (!CanSkipUnavailable(unavailable, operation.Radio, skipped)) break;
+                    if (operation.Radio is not null && !extended && index == candidates.Count)
+                    {
+                        // The original candidate list predates a refill. Give the next batch one chance.
+                        extended = true;
+                        candidates = await RemainingRadioAsync(operation);
+                        index = 0;
+                    }
                     continue;
                 }
                 lock (_gate)
-                    if (Owns(operation)) PublishLocked(_snapshot with { State = PlaybackState.Failed, Error = exception.Message });
-                if (operation.Origin == PlayOrigin.User) throw;
+                    if (Owns(operation))
+                        PublishLocked(_snapshot with
+                        {
+                            State = PlaybackState.Failed, Error = exception.Message,
+                            Issue = (exception as PlaybackSourceUnavailableException)?.Issue
+                        });
+                if (!operation.Automatic) throw;
                 _logger.LogWarning(exception, "Automatic playback failed.");
                 return null;
             }
@@ -523,10 +556,18 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
         }
         lock (_gate)
             if (Owns(operation))
-                PublishLocked(_snapshot with { State = PlaybackState.Failed,
-                    Error = $"No playable tracks remain ({skipped} unavailable)." });
+                PublishLocked(_snapshot with
+                {
+                    State = PlaybackState.Failed,
+                    Error = $"No playable tracks remain ({skipped} unavailable).",
+                    Issue = lastIssue
+                });
         return null;
     }
+
+    // A service outage affects the whole queue. Do not probe every track during a failure.
+    private static bool CanSkipUnavailable(PlaybackSourceUnavailableException failure, RadioFeed? radio, int skipped) =>
+        failure.Issue != PlaybackIssue.SourceError && (radio is null || skipped < RadioSkipLimit);
 
     private bool CommitPlayingLocked(PlayOperation operation, Track original, PreparedPlayback prepared)
     {
@@ -543,6 +584,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
                 timeline.Duration ?? original.Duration)
         }));
         UpdateSettingsLocked();
+        PrefetchRadioLocked();
         MonitorPreloadLocked();
         return playlistsChanged;
     }
@@ -594,6 +636,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
                 _queue.CurrentItem?.Track.Duration)
         }));
         UpdateSettingsLocked();
+        PrefetchRadioLocked();
     }
 
     private bool Owns(PlayOperation operation) =>
@@ -631,6 +674,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
     private Task StopLocked(bool clearQueue, CancellationToken token, bool manual = true)
     {
         token.ThrowIfCancellationRequested();
+        EndRadioLocked();
         CancelPreloadLocked(keepCurrent: false);
         _operation?.Cancel();
         _operation = null;
@@ -713,6 +757,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
         lock (_gate)
         {
             EnsureReady(); cancellationToken.ThrowIfCancellationRequested();
+            EndRadioLocked();
             if (_queue.Mode != mode) CancelPreloadLocked();
             _queue.SetMode(mode);
             PublishLocked(WithQueue(_snapshot));
@@ -786,7 +831,8 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
                     lock (_gate)
                     {
                         if (_stopping) return;
-                        if (_snapshot.CurrentQueueItemId != _queue.CurrentItem?.Id ||
+                        if (_radio?.Cancellation.IsCancellationRequested == true ||
+                            _snapshot.CurrentQueueItemId != _queue.CurrentItem?.Id ||
                             _operation is { Token.IsCancellationRequested: true } &&
                             _snapshot.State is PlaybackState.Loading or PlaybackState.Playing or PlaybackState.Paused)
                         {
@@ -799,8 +845,9 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
                         {
                             _completionHandled = true;
                             if (_preload is { } plan && !IsCurrentLocked(plan)) CancelPreloadLocked(keepCurrent: false);
-                            var candidates = _preload?.Remaining ?? _queue.GetNextCandidates();
+                            var candidates = _preload?.Remaining ?? NextCandidatesLocked();
                             if (candidates.Count > 0) _ = BeginLocked(candidates, PlayOrigin.AutoAdvance, _lifetime.Token);
+                            else if (_radio is { } feed) _ = MoveRadioLocked(feed, true, PlayOrigin.AutoAdvance, _lifetime.Token);
                             else _ = StopLocked(false, CancellationToken.None, manual: false);
                         }
                         else
@@ -848,7 +895,11 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
     private void PublishLocked(PlaybackSessionSnapshot snapshot)
     {
         var applied = snapshot.State is PlaybackState.Playing or PlaybackState.Paused ? _active?.AppliedProfile : null;
-        snapshot = snapshot with { AppliedProfile = applied, PlaybackSpeed = applied?.Profile.Speed ?? 1 };
+        snapshot = snapshot with
+        {
+            AppliedProfile = applied, PlaybackSpeed = applied?.Profile.Speed ?? 1, IsRadio = _radio is not null,
+            Issue = snapshot.State == PlaybackState.Failed ? snapshot.Issue : null
+        };
         var previous = _snapshot;
         if (snapshot == previous) return;
         // Queue arrays are snapshots; compare their contents rather than their allocation identity.
@@ -868,7 +919,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
                 previous.CurrentQueueItemId != current.CurrentQueueItemId || previous.SourceDetails != current.SourceDetails ||
                 previous.AudioInfo != current.AudioInfo || previous.Quality != current.Quality)
                 Raise(MetadataChanged, args);
-            if (previous.Mode != current.Mode || previous.CurrentQueueItemId != current.CurrentQueueItemId ||
+            if (previous.IsRadio != current.IsRadio || previous.Mode != current.Mode || previous.CurrentQueueItemId != current.CurrentQueueItemId ||
                 !ReferenceEquals(previous.QueueItems, current.QueueItems)) Raise(QueueChanged, args);
             if (previous.State != current.State || previous.Error != current.Error) Raise(StateChanged, args);
             if (previous.RequestId != current.RequestId || previous.Timeline != current.Timeline || previous.PlaybackSpeed != current.PlaybackSpeed)
@@ -962,6 +1013,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
         lock (_gate)
         {
             _stopping = true;
+            EndRadioLocked();
             _library.PlaylistsSaved -= OnPlaylistsSaved;
             CancelPreloadLocked(keepCurrent: false);
             if (_initialized) UpdateSettingsLocked();
@@ -983,12 +1035,14 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
 
     public async ValueTask DisposeAsync() { await PrepareForShutdownAsync(); _lifetime.Dispose(); }
 
-    private enum PlayOrigin { User, AutoAdvance }
+    private enum PlayOrigin { User, AutoAdvance, RadioStart, RadioSkip }
     private sealed class PlayOperation(long id, PlayOrigin origin, PlaybackRequest request, TimeSpan resumePosition, Guid itemId,
         CancellationTokenSource cancellation) : IDisposable
     {
         public long Id { get; } = id;
         public PlayOrigin Origin { get; } = origin;
+        public bool Automatic => Origin == PlayOrigin.AutoAdvance;
+        public RadioFeed? Radio { get; init; }
         public PlaybackRequest Request { get; } = request;
         public TimeSpan ResumePosition { get; } = resumePosition;
         public Guid ItemId { get; set; } = itemId;

@@ -70,6 +70,7 @@ public sealed partial class NeteaseUserPlugin
                         {
                             _cookie = null;
                             State = new AuthenticationState(false);
+                            SessionExpired?.Invoke();
                             return null;
                         }
                         EnsureApiSuccess(profile.RootElement);

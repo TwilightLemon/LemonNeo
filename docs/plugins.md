@@ -20,6 +20,7 @@ authentication together.
 | Track lookup | `ITrackLookupProvider` | Exact retrieval by native ID, without approximating through search |
 | Playlist source | `IPlaylistProvider` | Remote playlists and their tracks |
 | Playlist collections | `IPlaylistCollectionProvider` | Named groups of user playlists (owned, followed, purchased, …) |
+| Recommendations | `IDiscoveryProvider` | Signed-in home sections, chart links and radio batches |
 | Playlist export | `IPlaylistExportProvider` | Pushes a local playlist back to the service |
 | Playback source | `IPlaybackProvider` | Resolves a track to a playable stream at a requested quality |
 | Lyrics | `ILyricsProvider` | Timed lyrics, translations, romanization |
@@ -39,6 +40,13 @@ so source bindings cannot silently follow another account. See [playlist sync](p
 
 ### How capabilities are combined at runtime
 
+- **Recommendations** (`IDiscoveryProvider`). A signed-in provider supplies ordered sections through
+  `GetSectionsAsync`. The desktop chooses a layout and loads each section independently.
+  Return tracks or browsable collections from `GetSectionAsync`. Playlist and album cards use
+  `IPlaylistProvider` and `ICatalogProvider` for details. Links carry opaque provider IDs back to
+  `GetSectionAsync`. Radio and personal mix sections supply successive batches in playback order.
+  Raise `SessionExpired` after confirmed sign-out due to expiry. The host cancels requests and
+  removes that login's pages from the navigation history.
 - **Playback resolution** (`PlaybackSourceDiscoveryService`). A track carries a native ID plus any
   number of external IDs (ISRC, and per-service namespaces such as `netease`, `qqmusic`, `spotify`).
   Playback tries all eligible qualities of the track's known identities before asking the host
@@ -184,6 +192,10 @@ Notes for plugin authors:
   CancellationToken cancellationToken)`. The host passes one recording from one catalogue
   per call. Use `identity.GetValue("song-id")` to read a sibling ID. Return null for an
   incomplete or unsupported recording. Report the actual stream quality if it differs.
+- A signed-in playback provider that controls access for a recording can set
+  `ManagesAccountAccess`. Its response takes priority over generic providers for that identity.
+  Report an explicit refusal with a `PlaybackSourceUnavailableException` carrying a `PlaybackIssue`.
+  Use `SourceError` for a service outage so the queue stops issuing requests.
 - Catalogue plugins should populate `Track.ExternalIdentities` with one group per recording.
   Each group has a single namespace and at most one value per ID kind. Different groups may
   share individual IDs. Keep the groups intact when editing or copying a track.
@@ -229,9 +241,9 @@ Notes for plugin authors:
 | --- | --- | --- |
 | `LemonNeo.Plugin.WindowsSmtc` | System Media Transport Controls integration | Windows |
 | `LemonNeo.Plugin.MacNowPlaying` | macOS Now Playing integration | macOS |
-| `LemonNeo.Plugin.Netease` | Netease Cloud Music user library | all |
-| `LemonNeo.Plugin.QqMusic` | QQ Music user library | all |
-| `LemonNeo.Plugin.Kugou` | Kugou Music library, catalogue and authorized playback | all |
+| `LemonNeo.Plugin.Netease` | Netease Cloud Music library, recommendations and authorized playback | all |
+| `LemonNeo.Plugin.QqMusic` | QQ Music library and recommendations | all |
+| `LemonNeo.Plugin.Kugou` | Kugou Music library, catalogue, recommendations and authorized playback | all |
 | `LemonNeo.Plugin.GdStudioNetease` | Alternative Netease playback source | all |
 | `LemonNeo.Plugin.Lyricify` | Lyrics | all |
 | `LemonNeo.Plugin.MockMusic` | Reference implementation for plugin authors | all |

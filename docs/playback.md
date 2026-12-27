@@ -47,6 +47,11 @@ the current quality before asking providers. Desktop source inspection uses the
 same preferences and first choice, then lists remaining known alternatives without committing
 any changes. Playing an inspected source pins the selection.
 
+For a given recording, an account source that manages access takes priority over generic
+providers. Its reported quality is authoritative for that request. A typed access failure
+rules out retries for that recording and suppresses metadata expansion. Other known recording
+groups remain eligible, including groups sharing a primary ID.
+
 Playback and lyrics share exact identity lookup. A known song ID or MID can be
 looked up directly to complete another scheme for that recording. The response must contain
 the original ID. Two or more external namespaces block playback keyword expansion to new platforms.
@@ -122,6 +127,18 @@ Repeat-one prepares the same item again. Repeat-all wraps once and shuffle uses 
 list of distinct items. Unavailable sources are skipped without changing the audible selection.
 Host configuration errors, such as an unavailable audio engine, fail the advance. Cancellation is
 neither an error nor a reason to skip. A user selection replaces the whole automatic advance.
+
+## Personal FM
+
+Radio plays in provider order while retaining the regular queue's saved mode. At three remaining
+tracks the session requests one new batch of metadata. It filters duplicates, appends at most
+20 tracks and keeps up to 24 prior tracks when trimming. The existing gapless pipeline owns
+audio preloading. Rapid skips share a pending refill and only the current request can advance.
+
+Radio start, Next and automatic advancement can try up to six unavailable tracks per transition.
+Explicit selections and Previous stay on the chosen item. A service outage stops the attempt
+immediately, including during gapless preparation. Replacing the queue, stopping, choosing a
+regular mode or ending the login cancels the feed.
 
 ## Lyrics
 

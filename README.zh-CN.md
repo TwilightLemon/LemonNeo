@@ -71,6 +71,12 @@ dotnet run --project src/LemonNeo.Desktop
 
 → 能力说明与开发指南：[docs/plugins.md](docs/plugins.md)
 
+### 音乐推荐
+
+在「账号」登录后，点击「音乐库」展开已登录的平台，选择平台即可进入推荐首页。再次点击「音乐库」收起平台列表。
+
+点击酷狗、网易云的「私人 FM」或 QQ 音乐的「猜你喜欢」即可开始播放。切歌或播完时会自动补充歌曲，点击播放栏的「FM」可恢复原有播放模式。
+
 ### 多音源播放
 
 一首曲目并不绑定于某一个服务：它带有自身标识，以及已匹配到的外部 ID（ISRC，或按服务区分的 ID，例如 `netease`、`qqmusic`、`spotify`）。按下播放时：
@@ -78,7 +84,9 @@ dotnet run --project src/LemonNeo.Desktop
 1. 若存在**本地文件**，则优先使用。
 2. 否则使用**缓存副本**。
 3. 否则向所有接受该曲目标识的插件发起请求，按**音质从高到低**依次尝试。
-4. 若仍无法解析，则**通过元数据匹配进行扩展**后重试——因此即便你只在某一个服务上拥有这首曲目，也能通过另一个服务播放。
+4. 若仍未找到音源，可**通过元数据匹配进行扩展**后重试。
+
+登录网易云后，播放器会优先使用当前账号查询对应录音的播放权限。高音质受限时会尝试标准音质。若平台拒绝播放或仅提供试听，播放器会提示原因并停止扩展匹配。
 
 播放详情面板会显示实际使用的音源、解码器、音质和缓存状态。
 
@@ -111,9 +119,9 @@ dotnet run --project src/LemonNeo.Desktop
 | --- | --- | --- |
 | `LemonNeo.Plugin.WindowsSmtc` | 系统媒体传输控制 | Windows |
 | `LemonNeo.Plugin.MacNowPlaying` | macOS Now Playing | macOS |
-| `LemonNeo.Plugin.Netease` | 网易云音乐用户音乐库 | 全部 |
-| `LemonNeo.Plugin.QqMusic` | QQ 音乐用户音乐库 | 全部 |
-| `LemonNeo.Plugin.Kugou` | 酷狗音乐用户歌单、曲库搜索与授权播放 | 全部 |
+| `LemonNeo.Plugin.Netease` | 网易云音乐用户音乐库、推荐与账号授权播放 | 全部 |
+| `LemonNeo.Plugin.QqMusic` | QQ 音乐用户音乐库与推荐 | 全部 |
+| `LemonNeo.Plugin.Kugou` | 酷狗音乐用户歌单、曲库搜索、推荐与授权播放 | 全部 |
 | `LemonNeo.Plugin.GdStudioNetease` | 备用的网易云音乐播放音源 | 全部 |
 | `LemonNeo.Plugin.Lyricify` | 歌词 | 全部 |
 | `LemonNeo.Plugin.MockMusic` | 面向插件开发者的示例实现 | 全部 |

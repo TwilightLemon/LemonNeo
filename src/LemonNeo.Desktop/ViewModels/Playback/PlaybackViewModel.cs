@@ -34,6 +34,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
     private CancellationTokenSource? _artworkCancellation;
     private BackgroundArtworkFrame? _backgroundArtwork;
     private (long RequestId, string Error)? _notifiedPlaybackFailure;
+    private int _pendingUpdates;
     private Uri? _artworkUri;
     private bool _closing;
     private bool _isSourceDetailsOpen;
@@ -67,11 +68,12 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
                     _interaction.ExecuteAsync(PlaybackCommand.Next, cancellationToken: ct)), commandOptions);
         StopCommand = new AsyncRelayCommand(() => ExecutePlaybackAsync(ct => _session.StopAsync(ct), false),
             commandOptions);
-        CycleModeCommand =
-            new AsyncRelayCommand(
-                () => ExecutePlaybackAsync(
-                    ct => _session.SetModeAsync((PlaybackMode)(((int)Snapshot.Mode + 1) % 3), ct), false),
-                commandOptions);
+        CycleModeCommand = new AsyncRelayCommand(() => ExecutePlaybackAsync(ct =>
+        {
+            // Leaving FM restores the regular queue's mode without advancing it.
+            var mode = IsRadio ? Snapshot.Mode : (PlaybackMode)(((int)Snapshot.Mode + 1) % 3);
+            return _session.SetModeAsync(mode, ct);
+        }, false), commandOptions);
         ModeCommand = new AsyncRelayCommand<string>(
             mode => ExecutePlaybackAsync(ct => _session.SetModeAsync(Enum.Parse<PlaybackMode>(mode!), ct), false),
             commandOptions);
@@ -132,10 +134,11 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
             _ => Snapshot.State.ToString()
         }];
 
-    public string ModeLabel => _text[Snapshot.Mode.ToString()];
-    public bool IsRepeatOne => Snapshot.Mode == PlaybackMode.RepeatOne;
-    public bool IsRepeatAll => Snapshot.Mode == PlaybackMode.RepeatAll;
-    public bool IsShuffle => Snapshot.Mode == PlaybackMode.Shuffle;
+    public string ModeLabel => Snapshot.IsRadio ? _text[LanguageManager.Keys.DiscoveryRadio] : _text[Snapshot.Mode.ToString()];
+    public bool IsRadio => Snapshot.IsRadio;
+    public bool IsRepeatOne => !IsRadio && Snapshot.Mode == PlaybackMode.RepeatOne;
+    public bool IsRepeatAll => !IsRadio && Snapshot.Mode == PlaybackMode.RepeatAll;
+    public bool IsShuffle => !IsRadio && Snapshot.Mode == PlaybackMode.Shuffle;
     public bool CanPrevious => CanControlPlayback && _interaction.Snapshot.Controls.HasFlag(PlaybackControls.Previous);
     public bool CanNext => CanControlPlayback && _interaction.Snapshot.Controls.HasFlag(PlaybackControls.Next);
     public bool CanTogglePlayback => CanControlPlayback && HasCurrentTrack && !IsLoading;
@@ -375,9 +378,12 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
 
     private void PostUpdate(PlaybackUpdateKind changes)
     {
+        // The session delivers each flag separately. Read its latest snapshot once per UI dispatch.
+        if (Interlocked.Or(ref _pendingUpdates, (int)changes) != 0) return;
         Dispatcher.UIThread.Post(() =>
         {
-            if (Context.IsInitialized && !_closing) ApplySnapshot(changes);
+            var pending = (PlaybackUpdateKind)Interlocked.Exchange(ref _pendingUpdates, 0);
+            if (Context.IsInitialized && !_closing) ApplySnapshot(pending);
         });
     }
 
@@ -426,7 +432,8 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
         var failure = (snapshot.RequestId, error);
         if (_notifiedPlaybackFailure == failure) return;
         _notifiedPlaybackFailure = failure;
-        Notify(NotificationLevel.Error, LanguageManager.Keys.OperationFailed, error);
+        var message = snapshot.Issue is { } issue ? _text["PlaybackIssue" + issue] : error;
+        Notify(NotificationLevel.Error, LanguageManager.Keys.OperationFailed, message);
     }
 
     private async Task ApplyVolumeAsync()
@@ -505,6 +512,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
         LoadedArtwork? loaded = null;
         try
         {
+            if (Snapshot.IsRadio && !_artwork.IsLoaded(uri, 512)) await Task.Delay(100, cancellationToken);
             loaded = await _artwork.LoadWithDataAsync(uri, cancellationToken);
             var bitmap = loaded?.Bitmap;
             Color? color = null;
@@ -585,7 +593,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
 
     private void RaiseQueueProperties()
     {
-        foreach (var name in new[] { nameof(ModeLabel), nameof(IsRepeatOne), nameof(IsRepeatAll), nameof(IsShuffle),
+        foreach (var name in new[] { nameof(ModeLabel), nameof(IsRadio), nameof(IsRepeatOne), nameof(IsRepeatAll), nameof(IsShuffle),
                      nameof(CanPrevious), nameof(CanNext), nameof(PlaybackDetails) }) OnPropertyChanged(name);
     }
 

@@ -215,6 +215,7 @@ public sealed partial class KugouUserPlugin
                 }
             }
             await ClearSessionAsync(token);
+            SessionExpired?.Invoke();
             throw new ProviderException(signIn);
         }
         finally

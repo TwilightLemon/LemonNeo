@@ -3,6 +3,7 @@ namespace LemonNeo.Desktop.Services;
 public static class DesktopRoutes
 {
     public const string Library = "Library",
+        Discovery = "Discovery",
         Search = "Search",
         Album = "AlbumDetail",
         Playlist = "PlaylistDetail",
