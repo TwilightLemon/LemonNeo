@@ -90,8 +90,36 @@ public sealed class PlaybackSourceDiscoveryServiceTests
         finally { directory.Delete(recursive: true); }
     }
 
+    [Fact]
+    public async Task SignedOutSourceExplainsFailureOnlyWhenNoOtherSourceCanPlay()
+    {
+        var directory = Directory.CreateTempSubdirectory("LemonNeo-login-");
+        try
+        {
+            var source = new SourceProvider { SignedOutAccountId = "kugou", PrimaryIdScheme = new("kugou", "audio-hash") };
+            var registry = new ProviderRegistry([source]);
+            var cache = new PlaybackAudioCache(() => directory.FullName, NullLogger<PlaybackAudioCache>.Instance);
+            var discovery = new PlaybackSourceDiscoveryService(registry,
+                new MetadataService(registry, new TrackLookupService(registry)), cache);
+            var id = new ExternalMusicId("kugou", "abc", "audio-hash");
+            var track = new Track { Id = new("kugou", "42"), Title = "Test", ExternalIds = [id] };
+            Assert.Equal("kugou", (await discovery.FindAsync(track)).SignedOutAccountId);
+            var unrelated = track with { Id = new("library", "42") };
+            Assert.Null((await discovery.FindAsync(unrelated)).SignedOutAccountId);
+            var file = Path.Combine(directory.FullName, "cached.flac");
+            await File.WriteAllTextAsync(file, "test");
+            var local = track with { ExternalIds = [id, new(MusicIdNamespaces.File, file, "path")] };
+            var result = await discovery.FindAsync(local);
+            Assert.Null(result.SignedOutAccountId);
+            Assert.Single(result.Candidates);
+            Assert.Empty(source.Attempts);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     private sealed class SourceProvider : IMusicProvider, IPlaybackProvider
     {
+        public string? SignedOutAccountId { get; init; }
         public string Id => "stream";
         public ProviderDescriptor Descriptor => new("Test", "Test playback source");
         public MusicIdScheme PrimaryIdScheme { get; init; } = new("stream", "track-id");

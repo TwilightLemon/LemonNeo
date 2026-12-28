@@ -35,6 +35,8 @@ public sealed class KugouLibraryTests
         var plugin = await CreateAsync(request =>
         {
             if (request.RequestUri!.AbsolutePath == "/v7/get_all_list") return Lists;
+            if (request.RequestUri.AbsolutePath == "/openapi/v1/copyright/get_album_goods")
+                return """{"data":{"goods":[],"total":0}}""";
             Assert.Equal("/pubsongs/v2/get_other_list_file_nofilt", request.RequestUri.AbsolutePath);
             Assert.Contains("global_collection_id=collection_3_89_12_0", request.RequestUri.Query);
             return $$$"""{"data":{"total":1,"info":[{{{Song}}}]}}""";
@@ -47,6 +49,194 @@ public sealed class KugouLibraryTests
         var playlist = await plugin.GetPlaylistAsync(groups[2].Playlists[0].Id);
         Assert.True(playlist!.IsComplete);
         Assert.Null(await plugin.GetPlaylistAsync("cloud:3"));
+        await plugin.ShutdownAsync(default);
+    }
+
+    [Fact]
+    public async Task AlbumSubscriptionsAndPurchasesImportByCatalogueId()
+    {
+        var plugin = await CreateAsync(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/v7/get_all_list" => """
+                {"data":{"info":[{"source":2,"name":"Saved","listid":92,"list_create_listid":36}]}}
+                """,
+            "/openapi/v1/copyright/get_album_goods" => """
+                {"data":{"total":1,"goods":[{"album_id":37,"album_name":"Bought","cover":"//example.org/{size}/cover"}]}}
+                """,
+            "/kmr/v2/albums" => """
+                {"data":[{"album_id":36,"album_name":"Saved","intro":"Notes"},{"album_id":37,"album_name":"Bought"}]}
+                """,
+            "/v1/album_audio/lite" => $$$"""{"data":{"total":1,"songs":[{{{Song}}}]}}""",
+            _ => throw new InvalidOperationException()
+        });
+        var lists = new List<RemotePlaylistSummary>();
+        await foreach (var list in plugin.GetUserPlaylistsAsync()) lists.Add(list);
+        Assert.Equal(["followed-albums:36", "purchased-albums:37"], lists.Select(s => s.Id));
+        Assert.Equal("https://example.org/400/cover", lists[1].ArtworkUri?.AbsoluteUri);
+        Assert.Null(await plugin.GetPlaylistAsync("purchased-albums:36"));
+        foreach (var list in lists)
+        {
+            var album = await plugin.GetPlaylistAsync(list.Id);
+            Assert.True(album!.IsComplete);
+            Assert.Equal(list.Name, album.Name);
+            Assert.Equal(list.Id.Split(':')[1], Assert.Single(album.Tracks).Album?.Id?.RemoteId);
+        }
+        await plugin.ShutdownAsync(default);
+    }
+
+    [Fact]
+    public async Task PurchaseFailureDoesNotHideCloudListsOrLoseDescriptions()
+    {
+        var plugin = await CreateAsync(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/v7/get_all_list" => Lists.Replace("\"Mine\"", "\"Mine\",\"intro\":\"Notes\""),
+            "/openapi/v1/copyright/get_album_goods" => """{"status":0,"error_code":1}""",
+            "/v4/get_list_all_file_v3" => $$$"""{"data":{"total":1,"info":[{{{Song}}}]}}""",
+            _ => throw new InvalidOperationException()
+        });
+        var lists = new List<string>();
+        await foreach (var list in plugin.GetUserPlaylistsAsync()) lists.Add(list.Id);
+        Assert.Contains("cloud:2", lists);
+        Assert.Equal("Notes", (await plugin.GetPlaylistAsync("cloud:2"))?.Description);
+        await plugin.ShutdownAsync(default);
+    }
+
+    [Fact]
+    public async Task PublicSearchAndDirectLookupReadListInfoCountAndOffsetWithoutLogin()
+    {
+        const string gid = "collection_3_89_12_0";
+        var plugin = new KugouUserPlugin(new TestHandler(request =>
+        {
+            var uri = request.RequestUri!;
+            Assert.DoesNotContain("token=", uri.Query);
+            if (uri.AbsolutePath == "/v1/search/special")
+                return """{"data":{"lists":[{"specialname":"Public","gid":"collection_3_89_12_0","song_count":2}]}}""";
+            Assert.Equal("/pubsongs/v2/get_other_list_file_nofilt", uri.AbsolutePath);
+            Assert.Contains("global_collection_id=" + gid, uri.Query);
+            var row = uri.Query.Contains("begin_idx=1") ? Song.Replace("Singer", "Second") : Song;
+            return $$$"""
+                {"data":{"count":2,"list_info":{"global_collection_id":"{{{gid}}}","name":"Public",
+                "intro":"Shared","count":2,"list_ver":5},"songs":[{{{row}}}]}}
+                """;
+        }));
+        await plugin.InitializeAsync(new TestPluginContext(), default);
+        var hit = Assert.Single(await plugin.SearchPlaylistsAsync(new("Public")));
+        Assert.Equal("public:" + gid, hit.Id);
+        Assert.Equal(hit, Assert.Single(await plugin.SearchPlaylistsAsync(new(gid))));
+        var playlist = await plugin.GetPlaylistAsync(hit.Id);
+        Assert.True(playlist!.IsComplete);
+        Assert.Equal("Shared", playlist.Description);
+        Assert.Equal(["Singer", "Second"], playlist.Tracks.Select(t => t.Artists[0].Name));
+        await plugin.ShutdownAsync(default);
+    }
+
+    [Fact]
+    public async Task PublicSearchEnrichesMissingArtAndRecordingIdsWithoutSendingTheSession()
+    {
+        var plugin = await CreateAsync(request =>
+        {
+            Assert.DoesNotContain("token=", request.RequestUri!.Query);
+            return request.RequestUri.AbsolutePath switch
+            {
+                "/v2/search/song" => """{"data":{"lists":[{"MixSongID":4,"SongName":"Title"}]}}""",
+                "/kmr/v2/audio" => """
+                    {"data":[{"base":{"album_audio_id":4,"songname":"Song","author_name":"Singer"},
+                    "album_info":{"cover":"//example.org/{size}/album"},
+                    "audio_info":{"timelength":130000,"hash":"1234567890abcdef1234567890abcdef"}}]}
+                    """,
+                _ => throw new InvalidOperationException()
+            };
+        });
+        var song = Assert.Single((await plugin.SearchAsync(new("Title"))).Tracks);
+        Assert.Equal("Title", song.Title);
+        Assert.Equal("https://example.org/400/album", song.ArtworkUri?.AbsoluteUri);
+        Assert.Equal(TimeSpan.FromSeconds(130), song.Duration);
+        Assert.Equal(2, song.ExternalIds.Count);
+        await plugin.ShutdownAsync(default);
+    }
+
+    [Fact]
+    public async Task ArtistTracksUseTheAuthorIdAndPreserveRecordingCredits()
+    {
+        var plugin = await CreateAsync(request =>
+        {
+            var uri = request.RequestUri!;
+            Assert.Equal("/openapi/kmr/v2/audio_group/author", uri.AbsolutePath);
+            Assert.Contains("author_id=843540", uri.Query);
+            Assert.Contains("pagesize=50", uri.Query);
+            Assert.DoesNotContain("token=", uri.Query);
+            return """
+                {"data":{"total":51,"songs":[{"audio_name":"First - Second","album_audio_id":7,"audio_id":8,
+                "authors":[{"base":{"author_id":843540,"author_name":"milet"}},{"base":{"author_id":9,"author_name":"Guest"}}],
+                "album_id":10,"album_info":{"album_name":"Album","cover":"//example.org/{size}/a.jpg"},
+                "audio_info":{"hash":"1234567890abcdef1234567890abcdef","timelength":125000}}]}}
+                """;
+        });
+        var first = await plugin.GetArtistTracksAsync("843540", 1);
+        Assert.True(first.HasMore);
+        var track = Assert.Single(first.Tracks);
+        Assert.Equal("First - Second", track.Title);
+        Assert.Equal("7", track.Id.RemoteId);
+        Assert.Equal(["843540", "9"], track.Artists.Select(a => a.Id?.RemoteId));
+        Assert.Equal("10", track.Album?.Id?.RemoteId);
+        Assert.Equal(TimeSpan.FromSeconds(125), track.Duration);
+        Assert.Equal(2, track.ExternalIds.Count);
+        Assert.False((await plugin.GetArtistTracksAsync("843540", 2)).HasMore);
+        Assert.Empty((await plugin.GetArtistTracksAsync("invalid", 1)).Tracks);
+        await plugin.ShutdownAsync(default);
+    }
+
+    [Fact]
+    public async Task MissingArtistSongsFailUnlessTheServiceConfirmsAnEmptyList()
+    {
+        var plugin = await CreateAsync(request => request.RequestUri!.Query.Contains("author_id=1")
+            ? """{"data":{"total":0}}""" : """{"data":{"total":5}}""");
+        Assert.Empty((await plugin.GetArtistTracksAsync("1", 1)).Tracks);
+        await Assert.ThrowsAsync<ProviderException>(() => plugin.GetArtistTracksAsync("2", 1));
+        await plugin.ShutdownAsync(default);
+    }
+
+    [Fact]
+    public async Task SearchRetriesTransientGatewayFailureOnceAndKeepsResultsWithoutArtwork()
+    {
+        var handler = new SearchHandler();
+        var plugin = new KugouUserPlugin(handler);
+        await plugin.InitializeAsync(new TestPluginContext(), default);
+        Assert.Single((await plugin.SearchAsync(new("Song"))).Tracks);
+        Assert.Equal(2, handler.SearchCalls);
+        await plugin.ShutdownAsync(default);
+    }
+
+    private sealed class SearchHandler : HttpMessageHandler
+    {
+        public int SearchCalls { get; private set; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri!.AbsolutePath == "/v2/search/song" && ++SearchCalls == 2)
+                return Task.FromResult(new HttpResponseMessage
+                {
+                    Content = new StringContent($$$"""{"data":{"lists":[{{{Song}}}]}}""")
+                });
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.BadGateway));
+        }
+    }
+
+    [Fact]
+    public async Task MalformedResultsAreNotEmptyAndMissingAlbumPagesCannotBeImported()
+    {
+        var plugin = await CreateAsync(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/v1/search/album" => """{"data":{"lists":[{"AlbumId":"31","AlbumName":"A"}]}}""",
+            "/v1/search/author" => """{"data":{"total":2}}""",
+            "/v2/search/song" => """{"data":{"total":0}}""",
+            "/kmr/v2/albums" => """{"data":[{"album_id":31,"album_name":"A"}]}""",
+            "/v1/album_audio/lite" => $$$"""{"data":{"total":2,"songs":[{{{Song}}}]}}""",
+            _ => throw new InvalidOperationException()
+        });
+        Assert.Empty((await plugin.SearchAsync(new("No results"))).Tracks);
+        await Assert.ThrowsAsync<ProviderException>(() => plugin.SearchArtistsAsync(new("Invalid")));
+        var album = Assert.Single(await plugin.SearchAlbumsAsync(new("A")));
+        await Assert.ThrowsAsync<ProviderException>(() => plugin.GetAlbumAsync(album.Id.RemoteId));
         await plugin.ShutdownAsync(default);
     }
 

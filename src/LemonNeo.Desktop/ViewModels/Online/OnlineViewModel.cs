@@ -3,7 +3,9 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LemonNeo.Abstractions.Providers;
 using LemonNeo.Application.Library;
+using LemonNeo.Application.Playback;
 using LemonNeo.Desktop.Services;
+using LemonNeo.Desktop.ViewModels.Playback;
 using LemonNeo.Desktop.ViewModels.Shared;
 
 namespace LemonNeo.Desktop.ViewModels.Online;
@@ -29,9 +31,27 @@ public sealed partial class OnlineViewModel : PageViewModel
 
     private ProviderOption? _selectedService;
 
-    public OnlineViewModel(DesktopContext context) : base(context, DesktopRoutes.Online)
+    public OnlineViewModel(DesktopContext context, DesktopNavigation navigation, PlaybackViewModel playback)
+        : base(context, DesktopRoutes.Online)
     {
+        OpenAccountCommand = new AsyncRelayCommand(() => SelectedService?.Id is { } id
+            ? navigation.OpenAccountAsync(id) : Task.CompletedTask);
         RemotePlaylistsCommand = new AsyncRelayCommand(LoadRemotePlaylistsAsync);
+        PlayRemoteCommand = new AsyncRelayCommand(() =>
+            CanImportRemote && SelectedRemotePlaylist is { Id: { } id } row
+                ? ExecuteAsync(async ct =>
+                {
+                    var remote = await Task.Run(() => _host.Get<ImportService>()
+                        .GetRemotePlaylistAsync(row.ProviderId, id, ct), ct);
+                    ct.ThrowIfCancellationRequested();
+                    if (remote.Tracks.Count == 0) throw new InvalidOperationException(_text[LanguageManager.Keys.PlaylistEmpty]);
+                    await playback.ExecutePlaybackAsync(async token =>
+                    {
+                        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, token);
+                        await _host.Get<PlaybackSessionService>().PlayPlaylistAsync(remote.Tracks, cancellationToken: linked.Token);
+                    });
+                })
+                : Task.CompletedTask);
         ImportRemoteCommand = new AsyncRelayCommand(() =>
             CanImportRemote && SelectedRemotePlaylist is { Id: { } id } row
                 ? ImportRemoteAsync(row.ProviderId, id, row.ArtworkUri)
@@ -96,7 +116,9 @@ public sealed partial class OnlineViewModel : PageViewModel
         ? _text.Format(LanguageManager.Keys.RemoteTrackCount, row.TrackCount)
         : _text[LanguageManager.Keys.RemoteTrackCountUnknown];
 
-    public string RemoteEmptyTitle => !SupportsPlaylists
+    public bool NeedsLogin => Service is IAuthenticationProvider { State.IsAuthenticated: false };
+
+    public string RemoteEmptyTitle => NeedsLogin ? _text[LanguageManager.Keys.NotAuthenticated] : !SupportsPlaylists
         ? _text[LanguageManager.Keys.NoPlaylistServices]
         : HasLoadedRemotePlaylists
             ? _text[HasCategoryMenu && SelectedCategory is not null
@@ -104,7 +126,8 @@ public sealed partial class OnlineViewModel : PageViewModel
                 : LanguageManager.Keys.NoRemotePlaylistsFound]
             : _text[LanguageManager.Keys.EmptyRemote];
 
-    public string RemoteEmptyDescription => !SupportsPlaylists
+    public string RemoteEmptyDescription => NeedsLogin
+        ? _text.Format(LanguageManager.Keys.PlaylistLogin, SelectedService?.Name) : !SupportsPlaylists
         ? _text[LanguageManager.Keys.NoPlaylistServicesDescription]
         : HasLoadedRemotePlaylists
             ? _text[
@@ -113,14 +136,16 @@ public sealed partial class OnlineViewModel : PageViewModel
                     : LanguageManager.Keys.NoRemotePlaylistsFoundDescription]
             : _text[LanguageManager.Keys.EmptyRemoteDescription];
 
-    public bool CanBrowseRemote => CanInteract && SupportsPlaylists;
+    public bool CanBrowseRemote => CanInteract && SupportsPlaylists && !NeedsLogin;
 
-    public bool CanImportRemote => CanInteract && SelectedRemotePlaylist is { CanImport: true } row
+    public bool CanImportRemote => CanBrowseRemote && SelectedRemotePlaylist is { CanImport: true } row
                                                && row.ProviderId == SelectedService?.Id &&
                                                RemotePlaylists.Contains(row);
 
     public AsyncRelayCommand RemotePlaylistsCommand { get; }
+    public AsyncRelayCommand OpenAccountCommand { get; }
     public AsyncRelayCommand ImportRemoteCommand { get; }
+    public AsyncRelayCommand PlayRemoteCommand { get; }
 
     private void RefreshProviderOptions()
     {
@@ -241,7 +266,8 @@ public sealed partial class OnlineViewModel : PageViewModel
 
     private void RaiseServiceProperties()
     {
-        foreach (var name in new[] { nameof(SupportsPlaylists), nameof(CanBrowseRemote), nameof(CanImportRemote) })
+        foreach (var name in new[] { nameof(SupportsPlaylists), nameof(CanBrowseRemote), nameof(CanImportRemote),
+                     nameof(NeedsLogin), nameof(RemoteEmptyTitle), nameof(RemoteEmptyDescription) })
             OnPropertyChanged(name);
     }
 
@@ -289,6 +315,7 @@ public sealed partial class OnlineViewModel : PageViewModel
         if (SelectedService?.Id != providerId) return;
         if (CancelOperationCommand.CanExecute(null)) CancelOperationCommand.Execute(null);
         ResetRemotePlaylists();
+        RaiseServiceProperties();
     }
 
     public override async ValueTask DisposeAsync()

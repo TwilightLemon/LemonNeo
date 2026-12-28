@@ -22,7 +22,10 @@ public sealed record PlaybackSourceDiscoveryResult(
     IReadOnlyList<PlaybackSourceCandidate> Candidates,
     IReadOnlyDictionary<string, string> ProviderErrors,
     Track? UpdatedTrack = null,
-    bool MetadataExpanded = false);
+    bool MetadataExpanded = false)
+{
+    public string? SignedOutAccountId { get; init; }
+}
 
 public sealed class PlaybackSourceDiscoveryService(
     IPlaybackSourceProviderRegistry playbackSources,
@@ -92,7 +95,10 @@ public sealed class PlaybackSourceDiscoveryService(
                 if (await ResolveBestAsync([identity]) is { } alternative) Add(alternative);
             }
         return new PlaybackSourceDiscoveryResult(candidates, search.Errors,
-            candidates.FirstOrDefault()?.ExpandedTrack ?? track, expansion is not null);
+            candidates.FirstOrDefault()?.ExpandedTrack ?? track, expansion is not null)
+        {
+            SignedOutAccountId = candidates.Count == 0 ? search.SignedOutAccountId : null
+        };
 
         void Add(PlaybackSourceCandidate candidate)
         {
@@ -158,6 +164,7 @@ public sealed class PlaybackSourceDiscoveryService(
         private readonly Dictionary<(ExternalMusicId, AudioQuality), FilePlaybackSource?> _cacheChecks = [];
 
         public Dictionary<string, string> Errors { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public string? SignedOutAccountId { get; private set; }
 
         public PlaybackSourceCandidate? UnknownFor(SourceIdentity identity)
         {
@@ -233,6 +240,13 @@ public sealed class PlaybackSourceDiscoveryService(
             SourceIdentity identity, PlaybackSourceProviderRegistration provider, AudioQuality quality)
         {
             var attempt = (identity.Group, provider.ProviderId, quality);
+            if (provider.PlaybackProvider.SignedOutAccountId is { } account)
+            {
+                if (request.RequiredSourceProviderId is not null ||
+                    identity.Track.Id.ProviderId.Equals(account, StringComparison.OrdinalIgnoreCase))
+                    SignedOutAccountId = account;
+                return null;
+            }
             if (!_attempts.TryGetValue(attempt, out var source))
             {
                 try

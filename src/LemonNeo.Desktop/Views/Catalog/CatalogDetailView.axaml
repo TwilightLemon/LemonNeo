@@ -7,16 +7,26 @@
     xmlns:vm="using:LemonNeo.Desktop.ViewModels.Catalog"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Grid ClipToBounds="True" RowDefinitions="Auto,Auto,*">
-        <TextBlock Classes="compactListTitle" IsVisible="{Binding IsAlbum}" Name="CompactTitle" Text="{Binding PageTitle}" />
+        <TextBlock Classes="compactListTitle" Name="CompactTitle" Text="{Binding PageTitle}" />
         <shared:PageHeader
-            Classes.collapsible="{Binding IsAlbum}"
+            Classes="collapsible"
             Name="CatalogHeader"
             Summary="{Binding PageSummary}"
             Title="{Binding PageTitle}"
             VerticalAlignment="Top"
             ZIndex="1">
+            <shared:PageHeader.Leading>
+                <shared:Artwork
+                    CornerRadius="10"
+                    Height="92"
+                    IsVisible="{Binding IsArtist}"
+                    Loader="{Binding ArtworkLoader}"
+                    Margin="0,0,16,0"
+                    SourceUri="{Binding ArtworkUri}"
+                    Width="92" />
+            </shared:PageHeader.Leading>
             <shared:PageHeader.Actions>
-                <StackPanel IsVisible="{Binding IsAlbum}" Orientation="Horizontal" Spacing="8">
+                <StackPanel Orientation="Horizontal" Spacing="8">
                     <Button
                         Classes="primary"
                         Command="{Binding ImportCommand}"
@@ -38,17 +48,6 @@
             </shared:PageHeader.Actions>
         </shared:PageHeader>
         <StackPanel Grid.Row="1" Name="CatalogTools" ZIndex="2">
-            <Grid ColumnDefinitions="Auto,*" IsVisible="{Binding !IsAlbum}" Margin="0,0,0,18">
-                <shared:Artwork
-                    CornerRadius="10"
-                    Height="116"
-                    Loader="{Binding ArtworkLoader}"
-                    SourceUri="{Binding ArtworkUri}"
-                    Width="116" />
-                <StackPanel Grid.Column="1" Margin="16,0,0,0" Spacing="6" VerticalAlignment="Center">
-                    <TextBlock FontSize="28" FontWeight="SemiBold" Text="{Binding Name}" TextWrapping="Wrap" />
-                </StackPanel>
-            </Grid>
             <Button
                 Classes="ghost"
                 Command="{Binding ReloadCommand}"
@@ -62,16 +61,34 @@
                 HorizontalAlignment="Right"
                 Margin="0,0,0,12"
                 IsVisible="{Binding IsBusy}" />
-            <shared:TrackListToolbar IsVisible="{Binding IsAlbum}" />
+            <Grid ColumnDefinitions="*,Auto">
+                <shared:TrackListToolbar />
+                <Button
+                    Classes="ghost"
+                    Command="{Binding LoadMoreCommand}"
+                    Content="{Translate {x:Static i18n:LanguageManager+Keys.LoadMoreTracks}}"
+                    Grid.Column="1"
+                    IsEnabled="{Binding CanInteract}"
+                    IsVisible="{Binding HasMoreTracks}"
+                    Name="LoadMoreTracks"
+                    VerticalAlignment="Top" />
+            </Grid>
         </StackPanel>
         <ListBox
             Classes="pageScroll trackList"
             Classes.managing="{Binding IsSelectionMode}"
             Grid.Row="2"
             IsEnabled="{Binding CanInteract}"
-            IsVisible="{Binding IsAlbum}"
             ItemsSource="{Binding Tracks}"
             Name="TrackList"
             SelectedItem="{Binding SelectedTrack}" />
+        <TextBlock
+            Classes="caption"
+            Grid.Row="2"
+            HorizontalAlignment="Center"
+            IsVisible="{Binding ShowEmptyArtist}"
+            Name="EmptyArtist"
+            Text="{Binding EmptyArtistText}"
+            VerticalAlignment="Center" />
     </Grid>
 </UserControl>

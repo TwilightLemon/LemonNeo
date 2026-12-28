@@ -110,7 +110,9 @@ public sealed class KugouPlaybackTests
         Assert.DoesNotContain("private-token", source.Uri.AbsoluteUri);
         Assert.DoesNotContain("Cookie", source.Headers.Keys);
         Assert.Equal(1, requests);
+        Assert.Null(playback.SignedOutAccountId);
         await plugin.SignOutAsync();
+        Assert.Equal("kugou", playback.SignedOutAccountId);
         Assert.Null(await playback.ResolvePlaybackAsync(Recording, AudioQuality.Automatic));
         await plugin.ShutdownAsync(default);
     }

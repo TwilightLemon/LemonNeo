@@ -73,6 +73,9 @@ public sealed class PlaybackResolver(
             throw new PlaybackResolutionException(registry.Get(required) is null
                 ? $"Required source provider '{required}' was not found."
                 : $"Provider '{required}' does not supply playback sources.");
+        if (discovery.SignedOutAccountId is { } account)
+            throw new PlaybackSourceUnavailableException(
+                $"Sign in to {registry.Get(account)?.Descriptor.Name ?? account} under Accounts to play from this source.");
         throw new PlaybackSourceUnavailableException($"No playable source could be found for '{track.Title}'.");
     }
 

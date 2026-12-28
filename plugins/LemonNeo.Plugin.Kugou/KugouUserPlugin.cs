@@ -4,6 +4,7 @@ using LemonNeo.Abstractions.Providers;
 using LemonNeo.Abstractions.Settings;
 using LemonNeo.Abstractions.Storage;
 using LemonNeo.Core.Music;
+using Microsoft.Extensions.Logging;
 
 namespace LemonNeo.Plugin.Kugou;
 
@@ -14,9 +15,10 @@ public sealed partial class KugouUserPlugin :
     IMusicProvider,
     IQrCodeAuthenticationProvider,
     IWebAuthenticationProvider,
-    IPlaylistProvider,
+    IPlaylistSearchProvider,
     IPlaylistCollectionProvider,
     ISearchProvider,
+    IArtistTrackProvider,
     ITrackLookupProvider,
     ICatalogProvider
 {
@@ -26,6 +28,7 @@ public sealed partial class KugouUserPlugin :
     private readonly HttpMessageHandler? _handler;
     private HttpClient? _http;
     private KugouApiClient? _api;
+    private ILogger? _logger;
     private ICredentialVault? _credentials;
     private ISettingsScope? _settings;
     private volatile KugouSession? _session;
@@ -44,12 +47,13 @@ public sealed partial class KugouUserPlugin :
     public PluginDescriptor Descriptor { get; } = new("LemonNeo.Plugin.Kugou", "Kugou Music User Library", "1.0.0");
 
     ProviderDescriptor IMusicProvider.Descriptor { get; } =
-        new("Kugou Music", "Searches Kugou Music and imports the signed-in user's playlists.");
+        new("Kugou Music", "Searches Kugou Music and imports playlists, saved albums and purchases.");
 
     private KugouApiClient Api => _api ?? throw new InvalidOperationException("Kugou Music is not initialized.");
 
     public async ValueTask InitializeAsync(IPluginContext context, CancellationToken cancellationToken)
     {
+        _logger = context.LoggerFactory.CreateLogger<KugouUserPlugin>();
         _settings = context.Settings;
         _credentials = context.Credentials;
         await _settings.RegisterAsync(nameof(AccountSettings), new AccountSettings(), cancellationToken: cancellationToken);

@@ -86,6 +86,9 @@
                                         Classes="caption"
                                         Text="{Binding RemoteEmptyDescription}"
                                         TextWrapping="Wrap" />
+                                    <Button Classes="primary" Command="{Binding OpenAccountCommand}"
+                                            IsVisible="{Binding NeedsLogin}"
+                                            Content="{Translate {x:Static i18n:LanguageManager+Keys.Login}}" />
                                 </StackPanel>
                                 <ListBox
                                     AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.RemotePlaylists}}"
@@ -140,7 +143,7 @@
                                 Margin="{DynamicResource Space.PlaybackFooterInset}"
                                 Name="PlaylistImportBar"
                                 Padding="0,12,0,0">
-                                <Grid ColumnDefinitions="*,Auto">
+                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                                     <StackPanel
                                         Margin="0,0,12,0"
                                         Spacing="4"
@@ -155,9 +158,19 @@
                                                   ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.PlaylistSyncReadOnlyHint}}" />
                                     </StackPanel>
                                     <Button
+                                        AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.PlayAll}}"
+                                        Classes="ghost icon"
+                                        Command="{Binding PlayRemoteCommand}"
+                                        Grid.Column="1"
+                                        IsEnabled="{Binding CanImportRemote}"
+                                        ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.PlayAll}}"
+                                        VerticalAlignment="Center">
+                                        <Path Classes="icon" Data="{StaticResource Icon.PlayOutline}" />
+                                    </Button>
+                                    <Button
                                         Classes="primary"
                                         Command="{Binding ImportRemoteCommand}"
-                                        Grid.Column="1"
+                                        Grid.Column="2"
                                         IsEnabled="{Binding CanImportRemote}"
                                         Name="ImportSelectedButton"
                                         VerticalAlignment="Center">

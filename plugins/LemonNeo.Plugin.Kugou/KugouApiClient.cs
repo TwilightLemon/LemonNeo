@@ -23,7 +23,8 @@ internal sealed class KugouApiClient(HttpClient http, string mid)
 
     public async Task<JsonElement> RequestAsync(string path, CancellationToken cancellationToken,
         string? router = null, Dictionary<string, string>? query = null, object? body = null,
-        KugouSession? session = null, string? tid = null, bool web = false, bool renewal = false)
+        KugouSession? session = null, string? tid = null, bool web = false, bool renewal = false,
+        bool retryPublicSearch = false)
     {
         var fields = new Dictionary<string, string>
         {
@@ -56,6 +57,12 @@ internal sealed class KugouApiClient(HttpClient http, string mid)
         try
         {
             using var response = await http.SendAsync(request, cancellationToken);
+            if (retryPublicSearch && body is null && session is null && !response.Headers.Contains("ssa-code") &&
+                response.StatusCode is HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout)
+            {
+                await Task.Delay(250, cancellationToken);
+                return await RequestAsync(path, cancellationToken, router, query);
+            }
             if (response.StatusCode == HttpStatusCode.Unauthorized && session is not null)
                 throw new KugouSessionExpiredException();
             if (web && !response.IsSuccessStatusCode)

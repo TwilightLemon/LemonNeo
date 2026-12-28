@@ -4,6 +4,7 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LemonNeo.Desktop.Controls.Navigation;
+using LemonNeo.Desktop.ViewModels.Accounts;
 using LemonNeo.Desktop.ViewModels.Catalog;
 using LemonNeo.Desktop.ViewModels.Library;
 using LemonNeo.Desktop.ViewModels.Metadata;
@@ -102,6 +103,14 @@ public sealed class DesktopNavigation : ObservableObject, IAsyncDisposable
     {
         await NavigateAsync(DesktopRoutes.Tools);
         if (Host.Child is ToolsView tools) tools.ShowAbout();
+    }
+
+    internal async Task OpenAccountAsync(string providerId)
+    {
+        await NavigateAsync(DesktopRoutes.Accounts);
+        if (Current is AccountsViewModel accounts &&
+            accounts.Services.FirstOrDefault(s => s.Id == providerId) is { } service)
+            accounts.SelectedService = service;
     }
 
     public Task OpenEditorAsync(TrackRow row, bool isNew = false) =>

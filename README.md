@@ -119,7 +119,10 @@ Metadata is not tied to whichever service a track came from:
 | `LemonNeo.Plugin.MockMusic` | Reference implementation for plugin authors | all |
 
 In **Accounts → Kugou Music**, scan the sign-in code with 酷狗概念版 and confirm on your phone.
-Open **Import playlists** to import a list or follow its updates. Playback depends on the rights
+Open **Import playlists** to play or import your playlists, saved albums and purchased albums.
+You can also follow changes to an imported collection. Under **Search → Playlists**, enter a
+keyword or a full Kugou collection ID (`collection_…`) to browse public playlists without signing in.
+The sign-in shortcut above the track list opens the matching account. Playback depends on the rights
 of the signed-in account. Click the quality badge beside the track title to request a different
 quality for this track. LemonNeo checks available sources and falls back to another quality
 when necessary. The badge shows the actual quality. Global preferences stay unchanged.

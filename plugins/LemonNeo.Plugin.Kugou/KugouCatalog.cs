@@ -11,8 +11,12 @@ public sealed partial class KugouUserPlugin
     private const string CatalogRouter = "openapi.kugou.com";
     public IReadOnlyCollection<string> SearchNamespaces { get; } = [ProviderId];
 
-    public async Task<SearchResult> SearchAsync(SearchRequest request, CancellationToken cancellationToken = default) =>
-        new(ProviderId, await SearchCatalogAsync(request, "song", KugouTrackMapper.Track, cancellationToken));
+    public async Task<SearchResult> SearchAsync(SearchRequest request, CancellationToken cancellationToken = default)
+    {
+        var rows = await SearchRowsAsync(request, "song", cancellationToken);
+        var tracks = await MapTracksAsync(rows, cancellationToken, enrichArtwork: true);
+        return new SearchResult(ProviderId, ValidateResults(rows, tracks));
+    }
 
     public Task<IReadOnlyList<Album>> SearchAlbumsAsync(SearchRequest request, CancellationToken cancellationToken = default) =>
         SearchCatalogAsync(request, "album", KugouTrackMapper.Album, cancellationToken);
@@ -20,11 +24,42 @@ public sealed partial class KugouUserPlugin
     public Task<IReadOnlyList<Artist>> SearchArtistsAsync(SearchRequest request, CancellationToken cancellationToken = default) =>
         SearchCatalogAsync(request, "author", KugouTrackMapper.Artist, cancellationToken);
 
+    public async Task<IReadOnlyList<RemotePlaylistSummary>> SearchPlaylistsAsync(SearchRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (!CanSearch(request)) return [];
+        var key = request.Keyword.Trim();
+        if (key.StartsWith("public:", StringComparison.Ordinal)) key = key["public:".Length..];
+        if (IsPublicId(key))
+        {
+            var root = await ReadPublicPageAsync(key, 0, 1, cancellationToken);
+            var info = root.Field("data").Field("list_info");
+            return PublicSummary(info) is { } summary && summary.Id == $"public:{key}" ? [summary] : [];
+        }
+        return await SearchCatalogAsync(request, "special", PublicSummary, cancellationToken);
+    }
+
+    private static bool CanSearch(SearchRequest request) =>
+        (request.SourceNamespace is null || request.SourceNamespace.Equals(ProviderId, StringComparison.OrdinalIgnoreCase))
+        && request.Limit > 0 && !string.IsNullOrWhiteSpace(request.Keyword);
+
+    private static IReadOnlyList<T> ValidateResults<T>(IReadOnlyList<JsonElement> rows, IReadOnlyList<T> results)
+    {
+        if (rows.Count > 0 && results.Count == 0)
+            throw new ProviderException("No readable items in the Kugou search response.");
+        return results;
+    }
+
     private async Task<IReadOnlyList<T>> SearchCatalogAsync<T>(SearchRequest request, string kind,
         Func<JsonElement, T?> map, CancellationToken cancellationToken) where T : class
     {
-        if (request.SourceNamespace is { } source && !source.Equals(ProviderId, StringComparison.OrdinalIgnoreCase) ||
-            request.Limit <= 0 || string.IsNullOrWhiteSpace(request.Keyword)) return [];
+        var rows = await SearchRowsAsync(request, kind, cancellationToken);
+        return ValidateResults(rows, rows.Select(map).OfType<T>().ToArray());
+    }
+
+    private async Task<JsonElement[]> SearchRowsAsync(SearchRequest request, string kind, CancellationToken cancellationToken)
+    {
+        if (!CanSearch(request)) return [];
         var limit = Math.Min(request.Limit, 100);
         var query = new Dictionary<string, string>
         {
@@ -44,12 +79,22 @@ public sealed partial class KugouUserPlugin
             query["sorttype"] = "0";
             query["searchsong"] = "0";
         }
+        else
+        {
+            query["albumhide"] = "0";
+            query["nocollect"] = "0";
+        }
         var path = kind == "song" ? "v2/search/song" : $"v1/search/{kind}";
-        var root = _session is null
-            ? await Api.RequestAsync(path, cancellationToken, "complexsearch.kugou.com", query)
-            : await WithSessionAsync((session, ct) =>
-                Api.RequestAsync(path, ct, "complexsearch.kugou.com", query, session: session), cancellationToken);
-        return root.Field("data").Field("lists").Items().Select(map).OfType<T>().Take(limit).ToArray();
+        // Public catalogue lookups must not depend on an expiring account session.
+        var root = await Api.RequestAsync(path, cancellationToken, "complexsearch.kugou.com", query, retryPublicSearch: true);
+        var data = root.Field("data");
+        var items = data.Field("lists", "info");
+        if (items.ValueKind != JsonValueKind.Array)
+        {
+            if (data.Number("total") == 0) return [];
+            throw new ProviderException("Missing Kugou search results.");
+        }
+        return items.Items().Take(limit).ToArray();
     }
 
     public async Task<Track?> GetTrackAsync(string trackId, CancellationToken cancellationToken = default)
@@ -105,6 +150,36 @@ public sealed partial class KugouUserPlugin
         return artist?.Id.RemoteId == artistId ? artist : null;
     }
 
+    public async Task<ArtistTrackPage> GetArtistTracksAsync(string artistId, int page,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(page, 1);
+        if (!KugouTrackMapper.ValidId(artistId)) return new([], false);
+        const int pageSize = 50;
+        var root = await Api.RequestAsync("openapi/kmr/v2/audio_group/author", cancellationToken, query: new()
+        {
+            ["author_id"] = artistId, ["area_code"] = "all", ["sort"] = "1",
+            ["page"] = page.ToString(CultureInfo.InvariantCulture),
+            ["pagesize"] = pageSize.ToString(CultureInfo.InvariantCulture),
+            ["replace_api_version"] = "1", ["mvdata_need"] = "1", ["show_audio_honor"] = "1",
+            ["show_audio_tag"] = "1", ["replace_need"] = "1"
+        }, tid: "36");
+        var data = root.Field("data");
+        var total = data.Number("total");
+        var songs = data.Field("songs");
+        if (songs.ValueKind != JsonValueKind.Array)
+        {
+            if (total == 0) return new([], false);
+            throw new ProviderException("Missing Kugou artist tracks.");
+        }
+        var rows = songs.Items().ToArray();
+        if (rows.Length == 0 && page == 1 && total > 0)
+            throw new ProviderException("Empty Kugou artist page with a nonzero track count.");
+        var tracks = await MapTracksAsync(rows, cancellationToken, enrichArtwork: true);
+        var more = rows.Length > 0 && (total is { } count ? (long)page * pageSize < count : rows.Length == pageSize);
+        return new ArtistTrackPage(ValidateResults(rows, tracks), more);
+    }
+
     public async Task<AlbumDetail?> GetAlbumAsync(string albumId, CancellationToken cancellationToken = default)
     {
         if (!KugouTrackMapper.ValidId(albumId)) return null;
@@ -117,8 +192,9 @@ public sealed partial class KugouUserPlugin
         if (KugouTrackMapper.Album(item) is not { } album) return null;
 
         const int pageSize = 30;
-        var tracks = new List<Track>();
-        var offset = 0;
+        var rows = new List<JsonElement>();
+        JsonElement previous = default;
+        int? total = null;
         for (var page = 1; ; page++)
         {
             var root = await Api.RequestAsync("v1/album_audio/lite", cancellationToken, CatalogRouter,
@@ -126,15 +202,24 @@ public sealed partial class KugouUserPlugin
             var data = root.Field("data");
             var songs = data.Field("songs");
             if (songs.ValueKind != JsonValueKind.Array) throw new ProviderException("Invalid Kugou album track list.");
-            foreach (var track in songs.Items().Select(KugouTrackMapper.Track).OfType<Track>())
-                tracks.Add(track with
-                {
-                    Album = new AlbumRef { Id = album.Id, Title = album.Title },
-                    ArtworkUri = track.ArtworkUri ?? album.ArtworkUri
-                });
-            offset += songs.GetArrayLength();
-            if (songs.GetArrayLength() == 0 || offset >= (data.Number("total") ?? root.Number("total") ?? offset)) break;
+            var reported = data.Number("total") ?? root.Number("total");
+            if (reported is not null && total is not null && reported != total ||
+                page > 1 && JsonElement.DeepEquals(previous, songs))
+                throw new ProviderException("Kugou album changed or repeated a page.");
+            total ??= reported;
+            previous = songs;
+            rows.AddRange(songs.Items());
+            if (songs.GetArrayLength() == 0 || rows.Count >= total ||
+                total is null && songs.GetArrayLength() < pageSize) break;
         }
+        var mapped = await MapTracksAsync(rows, cancellationToken);
+        if (mapped.Count != rows.Count || total is not null && total != rows.Count)
+            throw new ProviderException("Incomplete Kugou album track list.");
+        var tracks = mapped.Select(track => track with
+        {
+            Album = new AlbumRef { Id = album.Id, Title = album.Title },
+            ArtworkUri = track.ArtworkUri ?? album.ArtworkUri
+        }).ToArray();
         return new AlbumDetail(album, tracks, item.Text("intro"));
     }
 }
