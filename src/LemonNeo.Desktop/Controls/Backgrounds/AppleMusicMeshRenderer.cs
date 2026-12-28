@@ -360,7 +360,7 @@ internal sealed class AppleMusicMeshRenderer : IDisposable
         var dark = palette.CreateImage(bitmap, true);
         try
         {
-            return new DecodedArtwork(dark, palette.CreateImage(bitmap, false));
+            return new DecodedArtwork(dark, palette.CreateImage(bitmap, false)) { Limits = palette.Limits };
         }
         catch
         {
@@ -430,6 +430,7 @@ internal sealed class AppleMusicMeshRenderer : IDisposable
 
     internal sealed class DecodedArtwork(SKImage darkImage, SKImage lightImage) : IDisposable
     {
+        public MeshColorLimits Limits { get; init; }
         public SKImage DarkImage { get; } = darkImage;
         public SKImage LightImage { get; } = lightImage;
         public SKPoint[] TextureCoordinates { get; } =

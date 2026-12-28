@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- The desktop supplies the shared contracts and graphics runtime. Never deploy a second copy. -->
+    <ItemGroup>
+        <ProjectReference Include="../../src/LemonNeo.Core/LemonNeo.Core.csproj" Private="false" />
+        <ProjectReference Include="../../src/LemonNeo.Abstractions/LemonNeo.Abstractions.csproj" Private="false" />
+        <ProjectReference Include="../../src/LemonNeo.Desktop.Abstractions/LemonNeo.Desktop.Abstractions.csproj" Private="false" />
+        <PackageReference Include="Avalonia.Skia" Version="12.2.0" ExcludeAssets="runtime" />
+    </ItemGroup>
+    <ItemGroup>
+        <None Include="plugin.json" CopyToOutputDirectory="PreserveNewest" />
+        <EmbeddedResource Include="Assets\fusion-pixel-10px.fpx" LogicalName="FusionPixel.fpx" />
+        <None Include="Assets\fusion-pixel-OFL.txt" CopyToOutputDirectory="PreserveNewest" Link="licenses\fusion-pixel-OFL.txt" />
+    </ItemGroup>
+</Project>

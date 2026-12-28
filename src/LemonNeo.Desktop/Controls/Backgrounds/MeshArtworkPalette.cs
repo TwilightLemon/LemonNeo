@@ -3,6 +3,12 @@ using SkiaSharp;
 
 namespace LemonNeo.Desktop.Controls.Backgrounds;
 
+internal readonly record struct MeshColorLimits(Vector3 DarkMaximum, Vector3 LightMinimum)
+{
+    public MeshColorLimits Union(MeshColorLimits next) =>
+        new(Vector3.Max(DarkMaximum, next.DarkMaximum), Vector3.Min(LightMinimum, next.LightMinimum));
+}
+
 /// <summary>Prepares both theme textures on the artwork decode thread.</summary>
 internal sealed class MeshArtworkPalette
 {
@@ -12,6 +18,14 @@ internal sealed class MeshArtworkPalette
     private readonly float[] _histogram = new float[64];
     private Accent _global;
     private float _average;
+    private Vector3 _maximum;
+    private Vector3 _minimum = Vector3.One;
+
+    // A conservative per-channel envelope for UI contrast. Keep sampling and texture
+    // ownership here; consumers only see two colors, never the decoded artwork.
+    internal MeshColorLimits Limits => new(
+        Vector3.Lerp(new Vector3(47), _maximum * 255, SourceOpacity(true)),
+        Vector3.Lerp(new Vector3(225), _minimum * 255, SourceOpacity(false)));
 
     public static MeshArtworkPalette Analyze(SKBitmap bitmap)
     {
@@ -26,6 +40,8 @@ internal sealed class MeshArtworkPalette
             if (alpha == 0) continue;
 
             var rgb = new Vector3(color.Red, color.Green, color.Blue) / 255f;
+            palette._maximum = Vector3.Max(palette._maximum, rgb);
+            palette._minimum = Vector3.Min(palette._minimum, rgb);
             var luma = Vector3.Dot(rgb, new Vector3(.2126f, .7152f, .0722f));
             total += alpha;
             palette._average += luma * alpha;

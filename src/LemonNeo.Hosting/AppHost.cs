@@ -44,6 +44,10 @@ public class AppHost : IAsyncDisposable
     public HostStorageLocations StorageLocations { get; }
     public IAppSettingsService Settings => Get<IAppSettingsService>();
 
+    // Keep instances within the host. Public diagnostics only expose metadata.
+    protected IReadOnlyList<T> GetPluginExtensions<T>() where T : class, ILemonPlugin =>
+        _pluginsLoaded ? Get<PluginLoader>().Loaded.Select(p => p.Instance).OfType<T>().ToArray() : [];
+
     public ValueTask DisposeAsync()
     {
         return new ValueTask(_disposeTask ??= DisposeCoreAsync());

@@ -10,7 +10,8 @@ internal sealed class TestPaths : IAppPathProvider, IDesktopStorageService, IDis
     public string DataDirectory => _root.FullName;
     public string CacheDirectory => Path.Combine(_root.FullName, "cache");
     public string MusicLibraryDirectory => Path.Combine(_root.FullName, "library");
-    public string PluginDirectory => Path.Combine(_root.FullName, "plugins");
+    internal string? InstalledPlugins { get; set; }
+    public string PluginDirectory => InstalledPlugins ?? Path.Combine(_root.FullName, "plugins");
     public string DataProtectionKeysDirectory => Path.Combine(_root.FullName, "keys");
     public string GetPackageConfigurationDirectory(string packageId) => Path.Combine(ConfigurationDirectory, packageId);
     public string GetEntityConfigurationFile(string packageId, string entityName) =>

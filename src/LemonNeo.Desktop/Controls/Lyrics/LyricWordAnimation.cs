@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using LemonNeo.Desktop.Abstractions.Lyrics;
 
 namespace LemonNeo.Desktop.Controls.Lyrics;
 

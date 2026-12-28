@@ -12,4 +12,6 @@ public sealed record LyricsPreferences(
     bool ShowTranslation = true,
     LyricAlignment Alignment = LyricAlignment.Center,
     bool Bold = false,
-    string LyricFontFamilies = "");
+    string LyricFontFamilies = "",
+    int AnimationStyle = 0,
+    string? AnimationPlugin = null);

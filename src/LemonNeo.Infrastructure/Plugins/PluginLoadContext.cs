@@ -85,7 +85,7 @@ internal sealed class PluginLoadContext(string entryAssemblyPath) : AssemblyLoad
 
     private static bool IsSharedContract(string? assemblyName)
     {
-        return assemblyName is "LemonNeo.Core" or "LemonNeo.Abstractions" ||
+        return assemblyName is "LemonNeo.Core" or "LemonNeo.Abstractions" or "LemonNeo.Desktop.Abstractions" ||
                assemblyName?.StartsWith("Microsoft.Extensions.", StringComparison.Ordinal) == true;
     }
 }

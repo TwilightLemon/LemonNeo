@@ -1,4 +1,5 @@
 using LemonNeo.Core.Lyrics;
+using LemonNeo.Desktop.Abstractions.Lyrics;
 using LemonNeo.Desktop.Controls.Lyrics;
 using Xunit;
 

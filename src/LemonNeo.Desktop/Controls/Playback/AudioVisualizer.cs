@@ -33,6 +33,9 @@ public sealed class AudioVisualizer : Control
     private bool _attached;
     private float[] _bars = new float[36];
     private Point[] _points = new Point[36];
+    // Read synchronously on the UI thread. The playback bar owns the FFT worker.
+    internal ReadOnlySpan<float> CurrentSpectrum => _processor is null ? [] : _bars;
+
     private AudioVisualizerProcessor? _processor;
 
     static AudioVisualizer()
