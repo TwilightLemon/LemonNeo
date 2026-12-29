@@ -49,6 +49,7 @@ public sealed partial class MainViewModel : PageViewModel
         Context.LibraryChanged += OnLibraryChanged;
         Playback.MetadataChanged += RefreshFavorite;
         Context.LibraryChanged += RefreshFavorite;
+        Context.DiscoveryAccounts.CollectionChanged += RefreshFavorite;
     }
 
     public DesktopContext SharedContext => Context;
@@ -72,7 +73,7 @@ public sealed partial class MainViewModel : PageViewModel
     }
 
     public Task CreatePlaylistAsync(string name, string? description = null, string? folderPath = null,
-        bool synchronize = false)
+        bool synchronize = false, string? providerId = null)
     {
         var origin = Navigation.Current;
         return ExecuteAsync(async ct =>
@@ -83,7 +84,10 @@ public sealed partial class MainViewModel : PageViewModel
             FolderImportResult? import = null;
             if (folderPath is null)
             {
-                playlist = playlists.Create(name, description);
+                playlist = providerId is null
+                    ? playlists.Create(name, description)
+                    : await _host.Get<PlaylistSyncService>().CreateOnlinePlaylistAsync(providerId, name,
+                        description, ct);
             }
             else
             {
@@ -371,7 +375,7 @@ public sealed partial class MainViewModel : PageViewModel
     protected override void RefreshLocalizedProperties()
     {
         base.RefreshLocalizedProperties();
-        OnPropertyChanged(nameof(QuickFavoriteLabel));
+        RefreshFavorite(this, EventArgs.Empty);
         if (Context.IsInitialized) OnLibraryChanged(this, EventArgs.Empty);
     }
 
@@ -427,6 +431,7 @@ public sealed partial class MainViewModel : PageViewModel
         Context.LibraryChanged -= OnLibraryChanged;
         Playback.MetadataChanged -= RefreshFavorite;
         Context.LibraryChanged -= RefreshFavorite;
+        Context.DiscoveryAccounts.CollectionChanged -= RefreshFavorite;
         Navigation.PropertyChanged -= OnNavigationChanged;
         _visualEffectsSubscription.Dispose();
         Context.DecoderControls.Dispose();
@@ -435,6 +440,7 @@ public sealed partial class MainViewModel : PageViewModel
         await Context.Updates.DisposeAsync();
         IsQueueOpen = false;
         if (QueueDrawer is not null) await QueueDrawer.DisposeAsync();
+        await Playback.FinishFeedbackAsync();
         await Navigation.DisposeAsync();
         await Playback.DisposeAsync();
     }

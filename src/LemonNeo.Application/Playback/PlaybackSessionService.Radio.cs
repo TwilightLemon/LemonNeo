@@ -22,6 +22,8 @@ public sealed partial class PlaybackSessionService
         public readonly CancellationTokenSource Cancellation =
             CancellationTokenSource.CreateLinkedTokenSource(account, lifetime);
         public readonly Func<CancellationToken, Task<IReadOnlyList<Track>>> Fetch = fetch;
+        public readonly CancellationToken Account = account;
+        public readonly HashSet<Guid> Recommendations = [];
         public Task? Pending;
         public RadioAdvance? Advance;
         public long RetryAfter;
@@ -45,8 +47,23 @@ public sealed partial class PlaybackSessionService
             EndRadioLocked();
             _radio = new RadioFeed(fetch, account, _lifetime.Token);
             _queue.Replace(tracks);
+            _radio.Recommendations.UnionWith(_queue.Items.Select(item => item.Id));
             _queue.SetRequest(new PlaybackRequest(UseQualityPreference: true));
             return BeginLocked(_queue.Items, PlayOrigin.RadioStart, cancellationToken);
+        }
+    }
+
+    // An inserted queue item can contain the same song without being a recommendation.
+    public Task<Track?>? DismissRadioTrack(PlaybackSessionSnapshot shown, CancellationToken token)
+    {
+        lock (_gate)
+        {
+            if (_stopping || _radio is not { } feed || feed.Cancellation.IsCancellationRequested ||
+                token.IsCancellationRequested || shown.RequestId != _snapshot.RequestId ||
+                shown.RadioAccount != feed.Account || shown.CurrentQueueItemId is not { } id ||
+                _queue.CurrentItem?.Id != id || !feed.Recommendations.Remove(id)) return null;
+            PublishLocked(_snapshot);
+            return MoveRadioLocked(feed, true, PlayOrigin.User, token);
         }
     }
 
@@ -113,6 +130,8 @@ public sealed partial class PlaybackSessionService
                     var trim = Math.Max(0, current - RadioHistory);
                     if (trim > 0) _queue.ReplaceItems(queue.Skip(trim).Concat(additions), current - trim);
                     else _queue.InsertItems(additions, next: false);
+                    feed.Recommendations.IntersectWith(_queue.Items.Select(item => item.Id));
+                    feed.Recommendations.UnionWith(additions.Select(item => item.Id));
                     // Appending at the tail preserves an already prepared immediate successor.
                     if (_preload is { } preload) preload.Queue = _queue.Snapshot();
                     PublishLocked(WithQueue(_snapshot));

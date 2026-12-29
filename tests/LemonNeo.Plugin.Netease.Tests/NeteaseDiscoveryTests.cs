@@ -1,11 +1,28 @@
 using System.Text.Json;
 using LemonNeo.Abstractions.Providers;
+using LemonNeo.Core.Exceptions;
 using Xunit;
 
 namespace LemonNeo.Plugin.Netease.Tests;
 
 public sealed class NeteaseDiscoveryTests
 {
+    [Theory]
+    [InlineData(true, "playend")]
+    [InlineData(false, "interrupt")]
+    public void ListeningUsesTheResolvedSongAndElapsedSeconds(bool completed, string end)
+    {
+        var record = new ListeningRecord(new([new("netease", "72", "song-id")]),
+            TimeSpan.FromSeconds(15.8), TimeSpan.FromSeconds(180), completed);
+        using var json = JsonDocument.Parse(NeteaseUserPlugin.ListeningLog(record));
+        var play = json.RootElement[0].GetProperty("json");
+        Assert.Equal("72", play.GetProperty("id").GetString());
+        Assert.Equal(15, play.GetProperty("time").GetInt32());
+        Assert.Equal(end, play.GetProperty("end").GetString());
+        Assert.Throws<ProviderException>(() => NeteaseUserPlugin.ListeningLog(
+            record with { Recording = new([new("kugou", "72", "song-id")]) }));
+    }
+
     [Theory]
     [InlineData(DiscoveryKind.Daily)]
     [InlineData(DiscoveryKind.Radio)]

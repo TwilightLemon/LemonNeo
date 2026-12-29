@@ -13,7 +13,7 @@ public partial class MainWindow
         if (DataContext is not MainViewModel { CanInteract: true } shell || tracks.Length == 0) return;
         var choice = await new PlaylistPickerDialog(shell, tracks).ShowDialog<PlaylistChoice?>(this);
         if (choice is not null)
-            await shell.AddToListsAsync(tracks, choice.Targets, choice.Create, choice.AtStart,
+            await shell.AddToTargetsAsync(tracks, choice.Targets, choice.Create, choice.AtStart,
                 (name, existing, batch) => ReviewIncomingAsync(shell, name, existing, batch));
     }
 
@@ -32,7 +32,7 @@ public partial class MainWindow
             rows.FirstOrDefault()?.PlaylistId is not { } source) return;
         var tracks = rows.Select(row => row.Track).ToArray();
         var choice = await new PlaylistPickerDialog(shell, tracks, source).ShowDialog<PlaylistChoice?>(this);
-        if (choice?.Targets.SingleOrDefault() is not { } target) return;
+        if (choice?.Targets.SingleOrDefault()?.Playlist is not { } target) return;
         var matches = PlaylistDuplicates.Incoming(target.Items.Select(i => i.Track), tracks);
         HashSet<int>? skipped = matches.Count == 0 ? [] :
             await new DuplicatesDialog(shell.SharedContext.Text, target.Name, tracks.Length, _ => matches)

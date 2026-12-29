@@ -252,16 +252,6 @@
                         </ItemsControl>
                         <Button
                             Classes="nav"
-                            Classes.active="{Binding Navigation.IsSearch}"
-                            Command="{Binding Navigation.NavigateCommand}"
-                            CommandParameter="Search">
-                            <StackPanel Orientation="Horizontal" Spacing="12">
-                                <Path Classes="icon" Data="{StaticResource Icon.Search}" />
-                                <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.Search}}" />
-                            </StackPanel>
-                        </Button>
-                        <Button
-                            Classes="nav"
                             Classes.active="{Binding Navigation.IsAccounts}"
                             Command="{Binding Navigation.NavigateCommand}"
                             CommandParameter="Accounts"
@@ -643,6 +633,14 @@
                             <Path Classes="icon" Data="{StaticResource Icon.Heart}" />
                         </Button>
                         <Button
+                            AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.DismissRadio}}"
+                            Classes="ghost icon compact"
+                            Command="{Binding Playback.DismissRadioCommand}"
+                            IsVisible="{Binding Playback.CanDismissRadio}"
+                            ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.DismissRadio}}">
+                            <Path Classes="icon" Data="{StaticResource Icon.NotInterested}" />
+                        </Button>
+                        <Button
                             AutomationProperties.Name="{Binding Playback.ModeLabel}"
                             Classes="ghost icon compact"
                             Command="{Binding Playback.CycleModeCommand}"
@@ -761,6 +759,18 @@
                             MinHeight="0" />
                     </Grid>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
+                        <Button
+                            AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.SaveToPlaylistMenu}}"
+                            Classes="ghost compact"
+                            Click="OnOpenPlaylistSaveMenu"
+                            IsEnabled="{Binding Playback.HasCurrentTrack}"
+                            Name="PlaylistSaveMenuButton"
+                            ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.SaveToPlaylistMenu}}">
+                            <StackPanel Orientation="Horizontal" Spacing="3">
+                                <Path Classes="icon" Data="{StaticResource Icon.AddToPlaylist}" />
+                                <TextBlock FontSize="10" Opacity="0.8" Text="▾" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
                         <Button
                             AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.DecoderControls}}"
                             Classes="ghost icon compact"

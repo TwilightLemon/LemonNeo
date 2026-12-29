@@ -17,6 +17,7 @@ public sealed partial class QqMusicUserPlugin :
     IMusicProvider,
     ITrackLookupProvider,
     IPlaylistProvider,
+    IEditablePlaylistProvider,
     IPlaylistCollectionProvider,
     IWebAuthenticationProvider,
     ISearchProvider,
@@ -51,9 +52,7 @@ public sealed partial class QqMusicUserPlugin :
             !request.Parameters.TryGetValue("cookie", out var rawCookie))
             throw new ProviderException("QQ Music login requires a complete y.qq.com cookie string.");
 
-        var parsed = ParseCookie(rawCookie);
-        return await SaveLoginAsync(new QqMusicCredentials(parsed.Cookie, parsed.UserId, parsed.Gtk),
-            cancellationToken);
+        return await SaveLoginAsync(ParseCookie(rawCookie), cancellationToken);
     }
 
     public async Task SignOutAsync(CancellationToken cancellationToken = default)
@@ -129,11 +128,31 @@ public sealed partial class QqMusicUserPlugin :
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var api = Required(_api);
-        var profile = await WithSessionAsync(api.GetProfileAsync, cancellationToken);
+        var (profile, created) = await WithSessionAsync(async (session, ct) =>
+        {
+            var profile = await api.GetProfileAsync(session, ct);
+            IReadOnlyList<RemotePlaylistSummary> created;
+            try
+            {
+                created = (await api.GetOwnedPlaylistsAsync(session, ct)).Select(item => item.Summary).ToArray();
+            }
+            catch (ProviderException)
+            {
+                // Editing needs the directory ids from the asset API, but browsing can still use the web profile.
+                created = profile.CreatedPlaylists.Select(item => item with { IsEditable = true }).ToArray();
+            }
+            if (profile.Favorites is { } favorites)
+                created = created.Select(item => item with
+                {
+                    IsFavorites = item.Id == favorites.Id,
+                    IsEditable = item.IsEditable && item.Id != favorites.Id
+                }).ToArray();
+            return (profile, created);
+        }, cancellationToken);
         yield return new RemotePlaylistCollection(
             "created",
             "我创建的歌单",
-            profile.CreatedPlaylists);
+            created);
 
         var followed = await WithSessionAsync(api.GetFollowedPlaylistsAsync, cancellationToken);
         yield return new RemotePlaylistCollection(
@@ -173,7 +192,27 @@ public sealed partial class QqMusicUserPlugin :
         var api = Required(_api);
         return kind switch
         {
-            "playlist" => WithSessionAsync((session, ct) => api.GetPlaylistAsync(session, remoteId, ct), cancellationToken),
+            "playlist" => WithSessionAsync(async (session, ct) =>
+            {
+                var remote = await api.GetPlaylistAsync(session, remoteId, ct);
+                if (remote is null) return null;
+                try
+                {
+                    var owned = (await api.GetOwnedPlaylistsAsync(session, ct))
+                        .FirstOrDefault(item => item.Summary.Id == remote.Id);
+                    if (owned is not null)
+                        remote = remote with
+                        {
+                            IsEditable = owned.Summary.IsEditable && !owned.Summary.IsFavorites,
+                            IsFavorites = owned.Summary.IsFavorites
+                        };
+                }
+                catch (ProviderException)
+                {
+                    // A readable playlist stays readable when ownership lookup is temporarily unavailable.
+                }
+                return remote;
+            }, cancellationToken),
             "album" => WithSessionAsync((session, ct) => api.GetAlbumAsync(session, remoteId, ct), cancellationToken),
             _ => throw new ProviderException($"Unsupported QQ Music collection type '{kind}'.")
         };
@@ -198,7 +237,7 @@ public sealed partial class QqMusicUserPlugin :
         return hash & 0x7fffffff;
     }
 
-    private static ParsedQqCookie ParseCookie(string value)
+    internal static QqMusicCredentials ParseCookie(string value)
     {
         var cookie = value.Trim();
         if (cookie.StartsWith("Cookie:", StringComparison.OrdinalIgnoreCase))
@@ -209,9 +248,8 @@ public sealed partial class QqMusicUserPlugin :
 
         var values = ReadCookies(cookie);
 
-        if (!values.TryGetValue("qqmusic_key", out var qqmusicKey) ||
-            string.IsNullOrWhiteSpace(qqmusicKey))
-            throw new ProviderException("The QQ Music cookie does not contain qqmusic_key.");
+        var qqmusicKey = MusicKey(values) ??
+                         throw new ProviderException("The QQ Music cookie does not contain a music login.");
 
         string? userId = null;
         foreach (var cookieName in new[] { "uin", "wxuin" })
@@ -224,7 +262,7 @@ public sealed partial class QqMusicUserPlugin :
 
         if (userId is null) throw new ProviderException("The QQ Music cookie does not contain a valid uin or wxuin.");
 
-        return new ParsedQqCookie(cookie, userId, CalculateGtk(qqmusicKey));
+        return new QqMusicCredentials(cookie, userId, CalculateGtk(qqmusicKey));
     }
 
     private static bool TryNormalizeUserId(string value, out string userId)
@@ -243,7 +281,7 @@ public sealed partial class QqMusicUserPlugin :
         return false;
     }
 
-    private static (string Kind, string Id) ParseRemotePlaylistId(string value)
+    internal static (string Kind, string Id) ParseRemotePlaylistId(string value)
     {
         if (string.IsNullOrWhiteSpace(value))
             throw new ProviderException("A QQ Music playlist or album id is required.");
@@ -275,6 +313,4 @@ public sealed partial class QqMusicUserPlugin :
     {
         return value ?? throw new InvalidOperationException("The QQ Music plugin is not initialized.");
     }
-
-    private sealed record ParsedQqCookie(string Cookie, string UserId, long Gtk);
 }

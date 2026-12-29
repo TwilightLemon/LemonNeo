@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using LemonNeo.Abstractions.Providers;
 using LemonNeo.Core.Music;
 using LemonNeo.Desktop.Resources.Themes;
+using LemonNeo.Desktop.ViewModels.Accounts;
 
 namespace LemonNeo.Desktop.Services;
 
@@ -16,20 +17,23 @@ public sealed partial class DiscoveryAccount : ObservableObject, IDisposable
     private readonly CancellationTokenSource _session = new();
     [ObservableProperty] private bool _isSelected;
 
-    internal DiscoveryAccount(IDiscoveryProvider provider, DesktopNavigation navigation, LocalizationService text)
+    internal DiscoveryAccount(IDiscoveryProvider provider, DesktopNavigation navigation, DesktopContext context)
     {
         Provider = provider;
         _userId = provider.State.UserId;
         _navigation = navigation;
-        _text = text;
+        _text = context.Text;
         Theme = new DiscoveryTheme(provider.Id);
         var color = Theme.Accent.Color;
         Tint = new SolidColorBrush(Color.FromArgb(38, color.R, color.G, color.B));
         Token = _session.Token;
+        if (!string.IsNullOrWhiteSpace(_userId) && provider is IListeningHistoryProvider or IRadioFeedbackProvider)
+            Feedback = new AccountFeedback(context, this, _userId);
         _text.Changed += LanguageChanged;
     }
 
     public IDiscoveryProvider Provider { get; }
+    internal AccountFeedback? Feedback { get; }
     internal DiscoveryTheme Theme { get; }
     public SolidColorBrush Accent => Theme.Accent;
     public IBrush Tint { get; }
@@ -53,6 +57,7 @@ public sealed partial class DiscoveryAccount : ObservableObject, IDisposable
     {
         _text.Changed -= LanguageChanged;
         _session.Cancel();
+        Feedback?.Dispose();
         _session.Dispose();
     }
 }

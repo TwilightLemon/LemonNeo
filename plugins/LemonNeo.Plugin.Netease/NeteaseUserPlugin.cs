@@ -19,6 +19,7 @@ public sealed partial class NeteaseUserPlugin :
     IMusicProvider,
     ITrackLookupProvider,
     IPlaylistProvider,
+    IEditablePlaylistProvider,
     IWebAuthenticationProvider,
     ISearchProvider,
     IDiscoveryProvider,
@@ -179,10 +180,13 @@ public sealed partial class NeteaseUserPlugin :
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!TryReadId(playlist, "id", out var id) || !seen.Add(id)) continue;
+                var (owned, favorites) = Ownership(playlist, userId);
                 yield return new RemotePlaylistSummary(id, ReadString(playlist, "name") ?? id,
                     ReadInt32(playlist, "trackCount"))
                 {
-                    ArtworkUri = TryCreateAvatarUri(ReadString(playlist, "coverImgUrl"))
+                    ArtworkUri = TryCreateAvatarUri(ReadString(playlist, "coverImgUrl")),
+                    IsEditable = owned && !favorites,
+                    IsFavorites = favorites
                 };
             }
 
@@ -256,6 +260,8 @@ public sealed partial class NeteaseUserPlugin :
                          allTracks.ValueKind == JsonValueKind.Array && allTracks.GetArrayLength() == tracks.Count;
         }
 
+        var (_, accountId) = await RequiredAuthenticationAsync(cancellationToken);
+        var (ownedPlaylist, favoritesPlaylist) = Ownership(playlist, accountId);
         return new RemotePlaylist
         {
             Id = ReadString(playlist, "id") ?? playlistId,
@@ -264,8 +270,20 @@ public sealed partial class NeteaseUserPlugin :
             Description = ReadString(playlist, "description"),
             ArtworkUri = TryCreateAvatarUri(ReadString(playlist, "coverImgUrl")),
             IsComplete = isComplete,
+            IsEditable = ownedPlaylist && !favoritesPlaylist,
+            IsFavorites = favoritesPlaylist,
             Tracks = tracks
         };
+    }
+
+    private static (bool Owned, bool Favorites) Ownership(JsonElement playlist, string userId)
+    {
+        var owner = ReadString(playlist, "userId");
+        if (owner is null && playlist.TryGetProperty("creator", out var creator) && creator.ValueKind == JsonValueKind.Object)
+            owner = ReadString(creator, "userId");
+        var owned = owner == userId;
+        // specialType 5 is the personal "liked music" list, whose membership is the like API.
+        return (owned, owned && ReadInt32(playlist, "specialType") == 5);
     }
 
     public async Task<Track?> GetTrackAsync(
@@ -317,12 +335,13 @@ public sealed partial class NeteaseUserPlugin :
         string cookie,
         CancellationToken cancellationToken,
         CookieContainer? responseCookies = null,
-        HttpMethod? method = null)
+        HttpMethod? method = null,
+        Dictionary<string, string>? form = null)
     {
         using var request = new HttpRequestMessage(
             method ?? HttpMethod.Get,
             new Uri(Site, relativePath));
-        if (method == HttpMethod.Post) request.Content = new FormUrlEncodedContent([]);
+        if (method == HttpMethod.Post) request.Content = new FormUrlEncodedContent(form ?? []);
         request.Headers.TryAddWithoutValidation("Accept", "application/json, text/plain, */*");
         request.Headers.TryAddWithoutValidation("Accept-Language", "zh-CN,zh;q=0.9");
         request.Headers.TryAddWithoutValidation("Cookie", cookie);

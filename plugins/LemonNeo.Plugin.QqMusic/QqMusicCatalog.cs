@@ -37,7 +37,7 @@ internal sealed partial class QqMusicApiClient
 
     public async Task<JsonElement> CallAsync(string module, string method, object parameters, CancellationToken ct,
         string? cookie = null, string userId = "0", int? loginType = null, CookieContainer? responseCookies = null,
-        string responseKey = "req")
+        string responseKey = "req", string? musicKey = null)
     {
         var comm = new Dictionary<string, object>
         {
@@ -49,16 +49,23 @@ internal sealed partial class QqMusicApiClient
         };
         if (cookie is not null)
         {
-            var cookies = cookie.Split(';', StringSplitOptions.TrimEntries);
-            var key = cookies.FirstOrDefault(value => value.StartsWith("qqmusic_key=", StringComparison.Ordinal))
-                      ?? cookies.FirstOrDefault(value => value.StartsWith("p_skey=", StringComparison.Ordinal));
-            comm["g_tk"] = key is not null && key.IndexOf('=') < key.Length - 1
-                ? QqMusicUserPlugin.CalculateGtk(key[(key.IndexOf('=') + 1)..]) : 5381;
+            var gtk = musicKey is null ? QqMusicUserPlugin.RpcGtk(cookie) : QqMusicUserPlugin.CalculateGtk(musicKey);
+            comm["g_tk"] = gtk;
+            if (musicKey is not null) comm["g_tk_new_20200303"] = gtk;
         }
         if (loginType.HasValue)
         {
             comm["tmeAppID"] = "qqmusic";
             comm["tmeLoginType"] = loginType.Value;
+        }
+        if (musicKey is not null)
+        {
+            comm["ct"] = 11;
+            comm["cv"] = comm["v"] = 14090008;
+            comm["chid"] = "10003505";
+            comm["authst"] = musicKey;
+            comm["qq"] = userId;
+            comm.Remove("platform");
         }
         var payload = JsonSerializer.Serialize(new Dictionary<string, object>
         {
@@ -69,7 +76,8 @@ internal sealed partial class QqMusicApiClient
             ? new HttpRequestMessage(HttpMethod.Get, RpcUri + "?format=json&data=" + Uri.EscapeDataString(payload))
             : new HttpRequestMessage(HttpMethod.Post, RpcUri)
             {
-                Content = new StringContent(payload, Encoding.UTF8, "application/x-www-form-urlencoded")
+                Content = new StringContent(payload, Encoding.UTF8,
+                    musicKey is null ? "application/x-www-form-urlencoded" : "application/json")
             };
         request.Headers.Referrer = new Uri("https://y.qq.com/");
         request.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
@@ -91,6 +99,8 @@ internal sealed partial class QqMusicApiClient
         if (!TryGetObject(document.RootElement, out var result, responseKey))
             throw new ProviderException($"QQ Music returned no response for {method}.");
         EnsureApiSuccess(result, method);
+        // Playlist writes can acknowledge the operation on either the request node or its data.
+        if (musicKey is not null) return result.Clone();
         return TryGetObject(result, out var data, "data") ? data.Clone() : default;
     }
 

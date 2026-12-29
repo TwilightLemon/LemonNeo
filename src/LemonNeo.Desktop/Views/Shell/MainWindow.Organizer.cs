@@ -51,6 +51,7 @@ public partial class MainWindow
         var playlist = context.Playlists.FirstOrDefault(p => p.Id == row.Id);
         if (playlist is null) return;
         var service = context.Host.Get<PlaylistService>();
+        var sync = context.Host.Get<PlaylistSyncService>();
         var menu = new ContextMenu();
         void Add(string key, string icon, Func<Task> action) =>
             menu.Items.Add(PlaylistMenu.Item(this, context.Text[key], icon, action));
@@ -72,12 +73,12 @@ public partial class MainWindow
                 .Where(p => folders.ContainsKey(p.Id)).Select(p => folders[p.Id])).ShowDialog<string?>(this);
             if (path is not null) await shell.OrganizeAsync(p => p.WithFolder(row.Id, path));
         });
-        if (!service.IsReadOnly(row.Id))
+        if (sync.CanEditMembership(row.Id))
             Add("ChooseFavorite", "Heart", () => shell.SetFavoriteAsync(playlist));
-        else
+        if (service.IsReadOnly(row.Id))
             Add("SyncPlaylistNow", "RepeatAll", () => context.Synchronization.SynchronizeAsync(row.Id));
         menu.Items.Add(new Separator());
-        if (!service.IsArtworkReadOnly(row.Id))
+        if (sync.IsEditable(row.Id))
             Add("EditPlaylist", "Edit", () => OpenAsync(_ => EditPlaylistAsync()));
         Add("CreateEditablePlaylistCopy", "Duplicates", () => OpenAsync(vm => vm.CopyPlaylistCommand.ExecuteAsync(null)));
         Add("DeletePlaylist", "Trash", () => OpenAsync(_ => DeletePlaylistAsync()));

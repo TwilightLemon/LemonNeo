@@ -12,7 +12,7 @@ internal sealed record QqMusicProfile(
     string UserId,
     string Nickname,
     Uri? AvatarUri,
-    IReadOnlyList<RemotePlaylistSummary> CreatedPlaylists);
+    IReadOnlyList<RemotePlaylistSummary> CreatedPlaylists, RemotePlaylistSummary? Favorites = null);
 
 internal sealed partial class QqMusicApiClient(HttpClient httpClient)
 {
@@ -54,6 +54,7 @@ internal sealed partial class QqMusicApiClient(HttpClient httpClient)
                         ArtworkUri = ParseHttpsUri(ReadString(item, "picurl"))
                     });
 
+        var favorites = created.Count == 1 ? created[0] : null;
         if (TryGetObject(data, out var myDiss, "mydiss") &&
             TryGetArray(myDiss, out var playlists, "list"))
             foreach (var item in playlists.EnumerateArray())
@@ -77,7 +78,7 @@ internal sealed partial class QqMusicApiClient(HttpClient httpClient)
             authentication.UserId,
             ReadString(creator, "nick")!,
             ParseHttpsUri(ReadString(creator, "headpic")),
-            deduplicated);
+            deduplicated, favorites);
     }
 
     public async Task<IReadOnlyList<RemotePlaylistSummary>> GetFollowedPlaylistsAsync(

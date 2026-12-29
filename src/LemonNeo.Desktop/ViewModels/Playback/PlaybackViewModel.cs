@@ -5,6 +5,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
 using LemonNeo.Abstractions.Playback;
+using LemonNeo.Abstractions.Providers;
 using LemonNeo.Application.Playback;
 using LemonNeo.Desktop.Controls.Backgrounds;
 using LemonNeo.Core.Music;
@@ -78,6 +79,8 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
             mode => ExecutePlaybackAsync(ct => _session.SetModeAsync(Enum.Parse<PlaybackMode>(mode!), ct), false),
             commandOptions);
         _session.MetadataChanged += OnMetadataChanged;
+        _session.ListeningEnded += OnListeningEnded;
+        DismissRadioCommand = new AsyncRelayCommand(DismissRadioAsync);
         _session.StateChanged += OnStateChanged;
         _session.TimelineChanged += OnTimelineChanged;
         _session.QueueChanged += OnQueueChanged;
@@ -136,6 +139,44 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
 
     public string ModeLabel => Snapshot.IsRadio ? _text[LanguageManager.Keys.DiscoveryRadio] : _text[Snapshot.Mode.ToString()];
     public bool IsRadio => Snapshot.IsRadio;
+    private DiscoveryAccount? RadioAccount => Snapshot.RadioAccount.CanBeCanceled &&
+        Snapshot.State is PlaybackState.Playing or PlaybackState.Paused
+        ? Context.DiscoveryAccounts.FirstOrDefault(a => a.Token == Snapshot.RadioAccount && a.IsValid &&
+            a.Provider is IRadioFeedbackProvider && a.Provider.Id == Snapshot.CurrentTrack?.Id.ProviderId)
+        : null;
+    public bool CanDismissRadio => RadioAccount?.Feedback is not null;
+    public AsyncRelayCommand DismissRadioCommand { get; }
+
+    private Task DismissRadioAsync() => ExecutePlaybackAsync(ct =>
+    {
+        var shown = Snapshot;
+        if (RadioAccount?.Feedback is not { } feedback || shown.CurrentTrack is not { } track ||
+            _session.DismissRadioTrack(shown, ct) is not { } advance) return Task.CompletedTask;
+        feedback.Dismiss(track.Id);
+        return advance;
+    });
+
+    private void OnListeningEnded(ListeningSegment segment) => Dispatcher.UIThread.Post(() =>
+    {
+        if (!_closing)
+            foreach (var account in Context.DiscoveryAccounts) account.Feedback?.Report(segment);
+    });
+
+    internal async Task FinishFeedbackAsync()
+    {
+        var last = _session.FinishListening();
+        var pending = new List<Task>();
+        foreach (var account in Context.DiscoveryAccounts)
+        {
+            if (account.Feedback is not { } feedback) continue;
+            if (last is not null) feedback.Report(last);
+            pending.Add(feedback.PendingAsync());
+        }
+        // Never hold up exit for a network timeout or a retry delay.
+        try { await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(1)); }
+        catch (TimeoutException) { }
+    }
+
     public bool IsRepeatOne => !IsRadio && Snapshot.Mode == PlaybackMode.RepeatOne;
     public bool IsRepeatAll => !IsRadio && Snapshot.Mode == PlaybackMode.RepeatAll;
     public bool IsShuffle => !IsRadio && Snapshot.Mode == PlaybackMode.Shuffle;
@@ -392,6 +433,8 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
     private void ApplySnapshot(PlaybackUpdateKind changes)
     {
         Snapshot = _session.GetCurrentSnapshot();
+        if ((changes & (PlaybackUpdateKind.Metadata | PlaybackUpdateKind.State | PlaybackUpdateKind.Queue)) != 0)
+            OnPropertyChanged(nameof(CanDismissRadio));
         if ((changes & PlaybackUpdateKind.Metadata) != 0)
         {
             if (!HasSourceDetails) IsSourceDetailsOpen = false;
@@ -627,6 +670,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
     {
         _closing = true;
         _session.MetadataChanged -= OnMetadataChanged;
+        _session.ListeningEnded -= OnListeningEnded;
         _session.StateChanged -= OnStateChanged;
         _session.TimelineChanged -= OnTimelineChanged;
         _session.QueueChanged -= OnQueueChanged;

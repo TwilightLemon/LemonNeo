@@ -41,6 +41,10 @@ public sealed record PlaylistMirror
     public DateTimeOffset? LastSynchronizedAt { get; init; }
     public string? LastError { get; init; }
     public string? ContentFingerprint { get; init; }
+    /// <summary>An owned online playlist can be edited in LemonNeo and written back to its provider.</summary>
+    public bool IsEditable { get; init; }
+    /// <summary>Personal likes allow track changes but never remote rename or deletion.</summary>
+    public bool IsFavorites { get; init; }
 }
 
 public sealed class MusicLibrary

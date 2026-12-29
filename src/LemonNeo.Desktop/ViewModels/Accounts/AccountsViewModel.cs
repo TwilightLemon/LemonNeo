@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -36,6 +37,7 @@ public sealed partial class AccountsViewModel : PageViewModel
         WebLoginCommand = new AsyncRelayCommand(WebLoginAsync);
         LogoutCommand = new AsyncRelayCommand(LogoutAsync);
         Context.AuthenticationChanged += OnAuthenticationChanged;
+        Context.DiscoveryAccounts.CollectionChanged += OnAccountsChanged;
         RefreshServices();
     }
 
@@ -78,6 +80,12 @@ public sealed partial class AccountsViewModel : PageViewModel
         : "";
 
     public bool IsAuthenticated => Provider?.State.IsAuthenticated == true;
+    public AccountFeedback? Feedback => Context.DiscoveryAccounts
+        .FirstOrDefault(account => account.Provider == Provider && account.IsValid)?.Feedback;
+
+    private void OnAccountsChanged(object? sender, NotifyCollectionChangedEventArgs args) =>
+        OnPropertyChanged(nameof(Feedback));
+
     public string AuthenticationStatus => _text[IsAuthenticated
         ? LanguageManager.Keys.Authenticated
         : LanguageManager.Keys.NotAuthenticated];
@@ -252,6 +260,7 @@ public sealed partial class AccountsViewModel : PageViewModel
 
     private void RaiseAccountProperties()
     {
+        OnPropertyChanged(nameof(Feedback));
         UpdateAvatar();
         foreach (var name in new[]
                  {
@@ -331,6 +340,7 @@ public sealed partial class AccountsViewModel : PageViewModel
     {
         _closing = true;
         Context.AuthenticationChanged -= OnAuthenticationChanged;
+        Context.DiscoveryAccounts.CollectionChanged -= OnAccountsChanged;
         await _avatarLifetime.CancelAsync();
         await base.DisposeAsync();
         await Task.WhenAll(_avatarTasks);

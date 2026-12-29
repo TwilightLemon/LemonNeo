@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using LemonNeo.Abstractions.Providers;
+using LemonNeo.Application.Providers;
 using LemonNeo.Core.Library;
 using LemonNeo.Core.Music;
 
@@ -14,12 +15,13 @@ public sealed record PlaylistSyncResult(Guid PlaylistId, bool Succeeded, bool Ch
 /// Source reads run in the background; library mutations resume on the caller's context, like other library commands.
 /// Desktop callers must use the UI context. A single gate also serializes requests to providers.
 /// </summary>
-public sealed class PlaylistSyncService(
+public sealed partial class PlaylistSyncService(
     LibraryService library,
     PlaylistService playlists,
     ImportService importer,
     FolderImportService folders,
-    IProviderRegistry registry)
+    IProviderRegistry registry,
+    MetadataService? metadata = null)
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private long _pauseVersion;
@@ -75,7 +77,9 @@ public sealed class PlaylistSyncService(
             RemotePlaylistId = remote.Id,
             AccountId = accountId,
             LastSynchronizedAt = DateTimeOffset.UtcNow,
-            ContentFingerprint = Fingerprint(remote)
+            ContentFingerprint = Fingerprint(remote),
+            IsEditable = remote.IsEditable && !remote.IsFavorites && remote.ProviderId != "local",
+            IsFavorites = remote.IsFavorites && remote.ProviderId != "local"
         });
         library.TouchIndex();
         return playlist;
@@ -160,145 +164,156 @@ public sealed class PlaylistSyncService(
         try
         {
             if (!ReferenceEquals(requestedLibrary, library.Current)) return new(playlistId, false, Skipped: true);
-            var sourceLibrary = library.Current;
-            var mirror = GetMirror(playlistId);
-            if (mirror is null || automatic && (mirror.IsPaused || sourceLibrary.IsPlaylistSyncPaused))
-                return new(playlistId, false, Skipped: true);
-            var playlist = playlists.GetRequired(playlistId);
-            var pauseVersion = _pauseVersion;
-            bool StillCurrent()
-            {
-                lock (library.SyncRoot)
-                    return ReferenceEquals(sourceLibrary, library.Current) &&
-                GetMirror(playlistId) is { } latest && SameSource(mirror, latest) &&
-                library.Current.Playlists.Any(value => ReferenceEquals(value, playlist)) &&
-                (!automatic || ReferenceEquals(mirror, latest) && pauseVersion == _pauseVersion &&
-                    !sourceLibrary.IsPlaylistSyncPaused && !latest.IsPaused);
-            }
+            return await SynchronizeCoreAsync(playlistId, automatic, cancellationToken);
+        }
+        finally { _gate.Release(); }
+    }
 
-            // Only guard edits made while this source request is in flight.
-            Dictionary<Guid, IReadOnlyList<ExternalMusicIdentity>> idsAtStart;
+    // Edits keep the same gate until the post-write read has been applied.
+    private async Task<PlaylistSyncResult> SynchronizeCoreAsync(Guid playlistId, bool automatic,
+        CancellationToken cancellationToken)
+    {
+        var sourceLibrary = library.Current;
+        var mirror = GetMirror(playlistId);
+        if (mirror is null || automatic && (mirror.IsPaused || sourceLibrary.IsPlaylistSyncPaused))
+            return new(playlistId, false, Skipped: true);
+        var playlist = playlists.GetRequired(playlistId);
+        var pauseVersion = _pauseVersion;
+        bool StillCurrent()
+        {
             lock (library.SyncRoot)
-                idsAtStart = playlist.Items.ToDictionary(item => item.Id, item => item.Track.ExternalIdentities);
-            RemotePlaylist remote;
-            try
-            {
-                if (mirror.SourceKind == PlaylistSourceKind.Folder)
-                {
-                    var scan = await Task.Run(() => folders.ScanAsync(mirror.DirectoryPath!, mirror.Recursive,
-                        cancellationToken), cancellationToken);
-                    remote = FolderSnapshot(scan, playlist);
-                }
-                else
-                {
-                    if (GetAccountId(mirror.ProviderId) != mirror.AccountId)
-                        throw new InvalidOperationException("The source account changed. Sign in to the original account to synchronize.");
-                    remote = await Task.Run(() => importer.GetRemotePlaylistAsync(mirror.ProviderId,
-                        mirror.RemotePlaylistId, cancellationToken), cancellationToken);
-                    if (GetAccountId(mirror.ProviderId) != mirror.AccountId)
-                        throw new InvalidOperationException("The source account changed while reading the playlist.");
-                    if (remote.ProviderId != mirror.ProviderId || remote.Id != mirror.RemotePlaylistId)
-                        throw new InvalidOperationException("The provider returned a different playlist.");
-                }
-                Validate(remote);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-            catch (Exception exception)
-            {
-                using (library.BeginMutation())
-                {
-                    if (!StillCurrent()) return new(playlistId, false, Skipped: true);
-                    var latest = GetMirror(playlistId)!;
-                    ReplaceMirror(latest, latest with { LastError = exception.Message });
-                }
-                await library.SaveAsync(cancellationToken);
-                Changed?.Invoke(this, EventArgs.Empty);
-                return new(playlistId, false, Error: exception.Message);
-            }
+                return ReferenceEquals(sourceLibrary, library.Current) &&
+            GetMirror(playlistId) is { } latest && SameSource(mirror, latest) &&
+            library.Current.Playlists.Any(value => ReferenceEquals(value, playlist)) &&
+            (!automatic || ReferenceEquals(mirror, latest) && pauseVersion == _pauseVersion &&
+                !sourceLibrary.IsPlaylistSyncPaused && !latest.IsPaused);
+        }
 
-            cancellationToken.ThrowIfCancellationRequested();
-            var fingerprint = Fingerprint(remote);
-            var changed = fingerprint != mirror.ContentFingerprint;
-            string previousName;
-            string? previousDescription;
-            Uri? previousArtwork;
-            DateTimeOffset previousUpdatedAt;
-            PlaylistItem[] previousItems;
+        // Only guard edits made while this source request is in flight.
+        Dictionary<Guid, IReadOnlyList<ExternalMusicIdentity>> idsAtStart;
+        lock (library.SyncRoot)
+            idsAtStart = playlist.Items.ToDictionary(item => item.Id, item => item.Track.ExternalIdentities);
+        RemotePlaylist remote;
+        try
+        {
+            if (mirror.SourceKind == PlaylistSourceKind.Folder)
+            {
+                var scan = await Task.Run(() => folders.ScanAsync(mirror.DirectoryPath!, mirror.Recursive,
+                    cancellationToken), cancellationToken);
+                remote = FolderSnapshot(scan, playlist);
+            }
+            else
+            {
+                if (GetAccountId(mirror.ProviderId) != mirror.AccountId)
+                    throw new InvalidOperationException("The source account changed. Sign in to the original account to synchronize.");
+                remote = await Task.Run(() => importer.GetRemotePlaylistAsync(mirror.ProviderId,
+                    mirror.RemotePlaylistId, cancellationToken), cancellationToken);
+                if (GetAccountId(mirror.ProviderId) != mirror.AccountId)
+                    throw new InvalidOperationException("The source account changed while reading the playlist.");
+                if (remote.ProviderId != mirror.ProviderId || remote.Id != mirror.RemotePlaylistId)
+                    throw new InvalidOperationException("The provider returned a different playlist.");
+            }
+            Validate(remote);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception exception)
+        {
             using (library.BeginMutation())
             {
                 if (!StillCurrent()) return new(playlistId, false, Skipped: true);
-                previousName = playlist.Name;
-                previousDescription = playlist.Description;
-                previousArtwork = playlist.ArtworkUri;
-                previousUpdatedAt = playlist.UpdatedAt;
-                previousItems = playlist.Items.ToArray();
-                if (changed)
-                {
-                    // Queues preserve duplicate occurrences and stable item IDs when membership/order changes.
-                    var existing = playlist.Items.OrderBy(item => FractionalPlaylistOrderingService.Parse(item.SortKey))
-                        .ThenBy(item => item.Id).GroupBy(item => item.Track.Id)
-                        .ToDictionary(group => group.Key, group => new Queue<PlaylistItem>(group));
-                    var next = remote.Tracks.Select((track, index) =>
-                    {
-                        var previous = existing.TryGetValue(track.Id, out var queue) && queue.TryDequeue(out var item)
-                            ? item : null;
-                        return new PlaylistItem
-                        {
-                            Id = previous?.Id ?? Guid.NewGuid(),
-                            AddedAt = previous?.AddedAt ?? DateTimeOffset.UtcNow,
-                            DecodeProfile = previous?.DecodeProfile,
-                            HasMetadataOverride = previous?.HasMetadataOverride ?? false,
-                            SortKey = ((index + 1) * 1000m).ToString(CultureInfo.InvariantCulture),
-                            Track = previous is null ? track : Merge(track, previous, idsAtStart[previous.Id])
-                        };
-                    }).ToArray();
-                    PlaylistService.RestoreSyncedPreferences(playlist, next);
-                    playlist.Name = remote.Name;
-                    playlist.Description = remote.Description;
-                    playlist.ArtworkUri = remote.ArtworkUri ?? playlist.ArtworkUri;
-                    playlist.Items.Clear();
-                    playlist.Items.AddRange(next);
-                    playlist.UpdatedAt = DateTimeOffset.UtcNow;
-                    library.Touch(playlistId);
-                }
-                var currentMirror = GetMirror(playlistId)!;
-                ReplaceMirror(currentMirror, currentMirror with
-                {
-                    ContentFingerprint = fingerprint,
-                    LastSynchronizedAt = DateTimeOffset.UtcNow,
-                    LastError = null
-                });
+                var latest = GetMirror(playlistId)!;
+                ReplaceMirror(latest, latest with { LastError = exception.Message });
             }
-            // Once applied, finish persistence even if the caller cancels while the save is underway.
-            try { await library.SaveAsync(CancellationToken.None); }
-            catch (Exception exception)
+            await library.SaveAsync(cancellationToken);
+            Changed?.Invoke(this, EventArgs.Empty);
+            return new(playlistId, false, Error: exception.Message);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var fingerprint = Fingerprint(remote);
+        var changed = fingerprint != mirror.ContentFingerprint;
+        string previousName;
+        string? previousDescription;
+        Uri? previousArtwork;
+        DateTimeOffset previousUpdatedAt;
+        PlaylistItem[] previousItems;
+        using (library.BeginMutation())
+        {
+            if (!StillCurrent()) return new(playlistId, false, Skipped: true);
+            previousName = playlist.Name;
+            previousDescription = playlist.Description;
+            previousArtwork = playlist.ArtworkUri;
+            previousUpdatedAt = playlist.UpdatedAt;
+            previousItems = playlist.Items.ToArray();
+            if (changed)
             {
-                using (library.BeginMutation())
+                // Queues preserve duplicate occurrences and stable item IDs when membership/order changes.
+                var existing = playlist.Items.OrderBy(item => FractionalPlaylistOrderingService.Parse(item.SortKey))
+                    .ThenBy(item => item.Id).GroupBy(item => item.Track.Id)
+                    .ToDictionary(group => group.Key, group => new Queue<PlaylistItem>(group));
+                var next = remote.Tracks.Select((track, index) =>
                 {
-                    if (ReferenceEquals(sourceLibrary, library.Current) && GetMirror(playlistId) is { } latest)
+                    var previous = existing.TryGetValue(track.Id, out var queue) && queue.TryDequeue(out var item)
+                        ? item : null;
+                    return new PlaylistItem
                     {
-                        playlist.Name = previousName;
-                        playlist.Description = previousDescription;
-                        if (mirror.SourceKind == PlaylistSourceKind.Provider) playlist.ArtworkUri = previousArtwork;
-                        playlist.UpdatedAt = previousUpdatedAt;
-                        playlist.Items.Clear();
-                        playlist.Items.AddRange(previousItems);
-                        library.Touch(playlistId);
-                        ReplaceMirror(latest, latest with
-                        {
-                            ContentFingerprint = mirror.ContentFingerprint,
-                            LastSynchronizedAt = mirror.LastSynchronizedAt,
-                            LastError = exception.Message
-                        });
-                    }
+                        Id = previous?.Id ?? Guid.NewGuid(),
+                        AddedAt = previous?.AddedAt ?? DateTimeOffset.UtcNow,
+                        DecodeProfile = previous?.DecodeProfile,
+                        HasMetadataOverride = previous?.HasMetadataOverride ?? false,
+                        SortKey = ((index + 1) * 1000m).ToString(CultureInfo.InvariantCulture),
+                        Track = previous is null ? track : Merge(track, previous, idsAtStart[previous.Id])
+                    };
+                }).ToArray();
+                PlaylistService.RestoreSyncedPreferences(playlist, next);
+                playlist.Name = remote.Name;
+                playlist.Description = remote.Description;
+                playlist.ArtworkUri = remote.ArtworkUri ?? playlist.ArtworkUri;
+                playlist.Items.Clear();
+                playlist.Items.AddRange(next);
+                playlist.UpdatedAt = DateTimeOffset.UtcNow;
+                library.Touch(playlistId);
+            }
+            var currentMirror = GetMirror(playlistId)!;
+            ReplaceMirror(currentMirror, currentMirror with
+            {
+                ContentFingerprint = fingerprint,
+                LastSynchronizedAt = DateTimeOffset.UtcNow,
+                LastError = null,
+                IsEditable = remote.IsEditable && !remote.IsFavorites && mirror.SourceKind == PlaylistSourceKind.Provider,
+                IsFavorites = remote.IsFavorites && mirror.SourceKind == PlaylistSourceKind.Provider
+            });
+        }
+        // Once applied, finish persistence even if the caller cancels while the save is underway.
+        try { await library.SaveAsync(CancellationToken.None); }
+        catch (Exception exception)
+        {
+            using (library.BeginMutation())
+            {
+                if (ReferenceEquals(sourceLibrary, library.Current) && GetMirror(playlistId) is { } latest)
+                {
+                    playlist.Name = previousName;
+                    playlist.Description = previousDescription;
+                    if (mirror.SourceKind == PlaylistSourceKind.Provider) playlist.ArtworkUri = previousArtwork;
+                    playlist.UpdatedAt = previousUpdatedAt;
+                    playlist.Items.Clear();
+                    playlist.Items.AddRange(previousItems);
+                    library.Touch(playlistId);
+                    ReplaceMirror(latest, latest with
+                    {
+                        ContentFingerprint = mirror.ContentFingerprint,
+                        LastSynchronizedAt = mirror.LastSynchronizedAt,
+                        LastError = exception.Message,
+                        IsEditable = mirror.IsEditable,
+                        IsFavorites = mirror.IsFavorites
+                    });
                 }
-                Changed?.Invoke(this, EventArgs.Empty);
-                return new(playlistId, false, Error: exception.Message);
             }
             Changed?.Invoke(this, EventArgs.Empty);
-            return new(playlistId, true, changed);
+            return new(playlistId, false, Error: exception.Message);
         }
-        finally { _gate.Release(); }
+        Changed?.Invoke(this, EventArgs.Empty);
+        return new(playlistId, true, changed);
     }
 
     private void ReplaceMirror(PlaylistMirror previous, PlaylistMirror next)

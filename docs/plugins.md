@@ -19,8 +19,10 @@ authentication together.
 | Search | `ISearchProvider` | Keyword search with limits and selectable source namespaces |
 | Track lookup | `ITrackLookupProvider` | Exact retrieval by native ID, without approximating through search |
 | Playlist source | `IPlaylistProvider` | Remote playlists and their tracks |
+| Online playlist editing | `IEditablePlaylistProvider` | Creates, renames, deletes and changes membership of owned playlists; read playlists remain source-driven |
 | Playlist collections | `IPlaylistCollectionProvider` | Named groups of user playlists (owned, followed, purchased, …) |
 | Recommendations | `IDiscoveryProvider` | Signed-in home sections, chart links and radio batches |
+| Account feedback | `IListeningHistoryProvider`, `IRadioFeedbackProvider` | Listening history and personal radio dismissals |
 | Playlist export | `IPlaylistExportProvider` | Pushes a local playlist back to the service |
 | Playback source | `IPlaybackProvider` | Resolves a track to a playable stream at a requested quality |
 | Lyrics | `ILyricsProvider` | Timed lyrics, translations, romanization |
@@ -38,6 +40,11 @@ the complete ordered membership and all track details. Partial pages, unmapped t
 details, or unknown completeness must leave it `false` (the default). One-time imports still work
 with incomplete snapshots. Authenticated providers must expose a stable `AuthenticationState.UserId`
 so source bindings cannot silently follow another account. See [playlist sync](playlist-sync.md).
+Set **IsEditable** only for a signed-in owner's ordinary created playlists. Mark the account's verified
+personal likes with **IsFavorites** and allow only additions and removals. Include both kinds in
+**GetEditablePlaylistsAsync**. Reject changes to followed lists and albums. Recheck the signed-in
+account and playlist ownership on each write, including after credential renewal. The host reads back
+the complete playlist to confirm membership and refresh the local copy.
 
 ### How capabilities are combined at runtime
 
@@ -48,6 +55,13 @@ so source bindings cannot silently follow another account. See [playlist sync](p
   `GetSectionAsync`. Radio and personal mix sections supply successive batches in playback order.
   Raise `SessionExpired` after confirmed sign-out due to expiry. The host cancels requests and
   removes that login's pages from the navigation history.
+- **Account feedback**. Implement only supported capabilities on the signed-in discovery provider.
+  Check the expected user ID for each operation, including after credential renewal. Use native
+  recording IDs. Never resolve a write by title or by a playlist's display name alone.
+  `PlaybackProviderId` links the account to the resolver that actually supplied audio, even when
+  the queue item belongs to another service. History is best effort and never replayed.
+  `DismissRecommendationAsync` requires a dedicated personal radio action. Only the explicit button
+  on a recommendation from that login invokes it.
 - **Playback resolution** (`PlaybackSourceDiscoveryService`). A track carries a native ID plus any
   number of external IDs (ISRC, and per-service namespaces such as `netease`, `qqmusic`, `spotify`).
   Playback tries all eligible qualities of the track's known identities before asking the host

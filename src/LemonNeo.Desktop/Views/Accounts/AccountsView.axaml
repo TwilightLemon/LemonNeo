@@ -108,6 +108,21 @@
                                         Padding="10,6" />
                                 </StackPanel>
                             </Grid>
+                            <ContentControl
+                                Content="{Binding Feedback}"
+                                HorizontalContentAlignment="Stretch"
+                                IsVisible="{Binding Feedback, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                <ContentControl.ContentTemplate>
+                                    <DataTemplate x:DataType="accountsVm:AccountFeedback">
+                                        <StackPanel IsVisible="{Binding SupportsListening}" Spacing="4">
+                                            <ToggleSwitch IsChecked="{Binding Listening}"
+                                                Content="{Translate {x:Static i18n:LanguageManager+Keys.ReportListening}}" />
+                                            <TextBlock Classes="caption" TextWrapping="Wrap"
+                                                Text="{Translate {x:Static i18n:LanguageManager+Keys.ReportListeningHint}}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ContentControl.ContentTemplate>
+                            </ContentControl>
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <Button
                                     Classes="primary"

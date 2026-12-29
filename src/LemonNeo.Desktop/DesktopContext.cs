@@ -31,6 +31,7 @@ public sealed class DesktopContext(DesktopHost host, LocalizationService text, A
     public ShortcutService? Shortcuts { get; internal set; }
 
     public ObservableCollection<Playlist> Playlists { get; } = [];
+    internal ObservableCollection<DiscoveryAccount> DiscoveryAccounts { get; } = [];
 
     public bool IsInitialized
     {

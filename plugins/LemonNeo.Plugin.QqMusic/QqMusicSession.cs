@@ -56,13 +56,13 @@ public sealed partial class QqMusicUserPlugin
             catch (CookieException) { }
         }
         var cookieHeader = cookies.GetCookieHeader(QqMusicApiClient.RpcUri);
+        var updates = new CookieContainer();
         var rpc = wechat
             ? await Required(_api).CallAsync("music.login.LoginServer", "Login", new { strAppid = WechatAppId, code },
-                cancellationToken, cookieHeader, loginType: 1, responseCookies: cookies)
+                cancellationToken, cookieHeader, loginType: 1, responseCookies: updates)
             : await Required(_api).CallAsync("QQConnectLogin.LoginServer", "QQLogin", new { code },
-                cancellationToken, cookieHeader, responseCookies: cookies);
-        var loginCookies = ReadCookies(cookies.GetCookieHeader(QqMusicApiClient.RpcUri));
-        var authentication = ReadSession(rpc, loginCookies, wechat ? 1 : 2, expectedUserId: null);
+                cancellationToken, cookieHeader, responseCookies: updates);
+        var authentication = ReadSession(rpc, cookieHeader, updates, wechat ? 1 : 2, expectedUserId: null);
         return await SaveLoginAsync(authentication, cancellationToken);
     }
 
@@ -154,7 +154,7 @@ public sealed partial class QqMusicUserPlugin
                 {
                     ["openid"] = Get(cookies, "psrf_qqopenid", "wxopenid", "openid") ?? "",
                     ["refresh_token"] = refreshToken ?? "",
-                    ["musickey"] = Get(cookies, "qqmusic_key", "qm_keyst"),
+                    ["musickey"] = Get(cookies, "musickey", "qqmusic_key", "qm_keyst"),
                     ["refresh_key"] = refreshKey ?? "",
                     ["loginMode"] = 2
                 };
@@ -170,9 +170,10 @@ public sealed partial class QqMusicUserPlugin
                     common["expired_in"] = long.TryParse(Get(cookies, "psrf_access_token_expiresAt"), out var expires) ? expires : 0L;
                 }
 
+                var updates = new CookieContainer();
                 var result = await Required(_api).CallAsync("music.login.LoginServer", "Login", common, ct,
-                    current.Cookie, current.UserId, loginType);
-                var refreshed = ReadSession(result, cookies, loginType, current.UserId);
+                    current.Cookie, current.UserId, loginType, responseCookies: updates);
+                var refreshed = ReadSession(result, current.Cookie, updates, loginType, current.UserId);
                 await SaveSessionAsync(refreshed,
                     new AccountSettings(State.UserId, State.AccountName, State.AvatarUri?.AbsoluteUri), CancellationToken.None);
                 return refreshed;
@@ -241,20 +242,32 @@ public sealed partial class QqMusicUserPlugin
         }
     }
 
-    private static QqMusicCredentials ReadSession(JsonElement result, Dictionary<string, string> cookies, int loginType,
-        string? expectedUserId)
+    internal static QqMusicCredentials ReadSession(JsonElement result, string previousCookie, CookieContainer updates,
+        int loginType, string? expectedUserId)
     {
-        var rawId = ReadField(result, "str_musicid", "musicid", "uin") ??
+        var cookies = ReadCookies(previousCookie);
+        var issued = ReadCookies(updates.GetCookieHeader(QqMusicApiClient.RpcUri));
+        foreach (var (name, value) in issued) cookies[name] = value;
+        var issuedId = Get(issued, "qm_str_musicid", "musicid", "qqmusic_uin");
+        var rawId = ReadField(result, "str_musicid", "musicid", "uin") ?? issuedId ??
                     (expectedUserId is null ? Get(cookies, "wxuin", "uin", "musicid", "qqmusic_uin") : expectedUserId);
-        var key = ReadField(result, "musickey", "qqmusic_key", "qm_keyst") ??
-                  (expectedUserId is null ? Get(cookies, "qqmusic_key", "qm_keyst") : null);
-        if (rawId is null || !TryNormalizeUserId(rawId, out var id) || key is null || !IsCookieValue(key) ||
+        // A refresh must never pair a new RPC key with a previous session's web ticket.
+        string? Issued(string name) => Get(issued, name) ?? ReadField(result, name);
+        var music = Issued("musickey");
+        var web = Issued("qm_keyst");
+        var qq = Issued("qqmusic_key");
+        var key = music ?? qq ?? web ?? (expectedUserId is null ? MusicKey(cookies) : null);
+        if (rawId is null || !TryNormalizeUserId(rawId, out var id) || key is null ||
+            !IsCookieValue(key) || !IsCookieValue(web ?? key) || !IsCookieValue(qq ?? key) ||
+            (issuedId is not null && (!TryNormalizeUserId(issuedId, out var cookieId) || cookieId != id)) ||
             (expectedUserId is not null && expectedUserId != id))
             throw new ProviderException("QQ Music did not return a complete session.");
 
-        // QQ's web and RPC endpoints read different aliases of the same account credentials.
+        // Preserve distinct tickets when supplied. Some replies only supply one alias.
         foreach (var name in new[] { "uin", "qqmusic_uin", "musicid", "qm_str_musicid" }) cookies[name] = id;
-        foreach (var name in new[] { "qqmusic_key", "musickey", "qm_keyst" }) cookies[name] = key;
+        cookies["musickey"] = key;
+        cookies["qqmusic_key"] = qq ?? key;
+        cookies["qm_keyst"] = web ?? qq ?? key;
         cookies[loginType == 1 ? "wxuin" : "uin"] = id;
         cookies["login_type"] = loginType == 1 ? "2" : "1";
         cookies["tmeLoginType"] = loginType.ToString(CultureInfo.InvariantCulture);
@@ -273,7 +286,19 @@ public sealed partial class QqMusicUserPlugin
             "qm_str_musicid" or "qqmusic_key" or "musickey" or "qm_keyst" or "login_type" or "tmeLoginType" or
             "psrf_qqopenid" or "psrf_qqunionid" or "psrf_qqrefresh_token" or "psrf_qqaccess_token" or
             "psrf_access_token_expiresAt" or "qm_refresh_key" or "wxopenid" or "wxrefresh_token");
-        return new QqMusicCredentials(string.Join("; ", sessionCookies.Select(pair => $"{pair.Key}={pair.Value}")), id, CalculateGtk(key));
+        return new QqMusicCredentials(string.Join("; ", sessionCookies.Select(pair => $"{pair.Key}={pair.Value}")),
+            id, CalculateGtk(cookies["qm_keyst"]));
+    }
+
+    private static string? MusicKey(Dictionary<string, string> cookies) =>
+        Get(cookies, "qm_keyst", "qqmusic_key", "musickey");
+
+    internal static long RpcGtk(string cookie)
+    {
+        var cookies = ReadCookies(cookie);
+        // The initial login exchange may only have an SSO cookie. Writes require a music session.
+        var key = MusicKey(cookies) ?? Get(cookies, "p_skey");
+        return key is null ? 5381 : CalculateGtk(key);
     }
 
     private static string? ReadField(JsonElement value, params string[] fields)

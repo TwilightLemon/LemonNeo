@@ -11,7 +11,7 @@ namespace LemonNeo.Desktop.Services;
 public sealed partial class DesktopNavigation
 {
     private readonly Dictionary<IDiscoveryProvider, Action> _expiryHandlers = [];
-    public ObservableCollection<DiscoveryAccount> DiscoveryAccounts { get; } = [];
+    public ObservableCollection<DiscoveryAccount> DiscoveryAccounts => _context.DiscoveryAccounts;
     [ObservableProperty] private bool _isDiscoveryExpanded;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowLoginReminder))]
     private DiscoveryAccount? _expiredAccount;
@@ -42,7 +42,7 @@ public sealed partial class DesktopNavigation
             });
             provider.SessionExpired += Expired;
             _expiryHandlers.Add(provider, Expired);
-            if (provider.State.IsAuthenticated) DiscoveryAccounts.Add(new DiscoveryAccount(provider, this, _context.Text));
+            if (provider.State.IsAuthenticated) DiscoveryAccounts.Add(new DiscoveryAccount(provider, this, _context));
         }
     }
 
@@ -68,7 +68,7 @@ public sealed partial class DesktopNavigation
                 return;
             }
             if (ExpiredAccount?.Provider == provider) ExpiredAccount = null;
-            DiscoveryAccounts.Add(new DiscoveryAccount(provider, this, _context.Text));
+            DiscoveryAccounts.Add(new DiscoveryAccount(provider, this, _context));
         }
         finally { _gate.Release(); }
     }

@@ -117,7 +117,7 @@ public partial class LibraryView : UserControl
 
     private async void OnDuplicates(object? sender, RoutedEventArgs args)
     {
-        if (DataContext is not LibraryViewModel { CanEditPlaylist: true, SelectedPlaylist: { } playlist } vm ||
+        if (DataContext is not LibraryViewModel { CanEditMembership: true, SelectedPlaylist: { } playlist } vm ||
             TopLevel.GetTopLevel(this) is not MainWindow { DataContext: MainViewModel shell } owner) return;
         var context = shell.SharedContext;
         var initial = PlaylistDuplicates.Review(playlist, KeepTrack.Oldest);
@@ -130,7 +130,7 @@ public partial class LibraryView : UserControl
         var result = await new DuplicatesDialog(context.Text, playlist.Name, null, keep =>
             keep == KeepTrack.Oldest ? initial : PlaylistDuplicates.Review(playlist, keep))
             .ShowDialog<HashSet<int>?>(owner);
-        if (result is { Count: > 0 } && vm.CanEditPlaylist && ReferenceEquals(vm.SelectedPlaylist, playlist))
+        if (result is { Count: > 0 } && vm.CanEditMembership && ReferenceEquals(vm.SelectedPlaylist, playlist))
             await vm.RemovePlaylistTracksAsync(playlist.Id, result.Select(i => ids[i]).ToArray());
     }
 

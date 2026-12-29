@@ -77,6 +77,16 @@ Sign in under **Accounts**, then click **Music library** to reveal the recommend
 
 Select **Personal FM** on Kugou or Netease, or **Made for you** on QQ Music, to start listening. The queue fills automatically as you skip or finish tracks. Click **FM** on the playback bar to return to your regular playback mode.
 
+Open **Save to playlist** on the right of the playback bar to add or remove the song. A checkmark indicates that a playlist already contains it. **More playlists…** lets you select several local and online targets before confirming. Choosing a signed-in account’s personal likes or a playlist you own links it to the library.
+
+Use the heart beside a playlist in the picker to set the quick-favorite target. The playback-bar heart changes only that playlist. To update your likes directly on Kugou, Netease or QQ Music, choose that account’s likes as the target. Ordinary playlist sync brings back changes from other devices and leaves independent local playlists alone.
+
+Linked playlists you own support renaming, description changes, adding and removing songs, and deletion. Personal likes allow only song additions and removals. Online additions append new recordings and skip existing ones. If no native recording ID is available, Lemon Neo tries a high-confidence metadata match. A failed match affects only that destination.
+
+Enable **Share listening history** in **Accounts** separately for each login. It is off by default. Only the service that provided the audio receives new listening sessions. Local files, cached audio and preloads are excluded. Kugou receives a timestamp and play count. Netease and QQ Music receive the time actually heard.
+
+In Netease Personal FM, **Not interested** sends feedback to the station and skips the song. Ordinary skips and heart removals send no such feedback. Use the top search box for online search.
+
 ### Multi-source playback
 
 A track is not tied to one service: it carries its own identity plus the external IDs it has been matched to (ISRC, or per-service IDs such as `netease`, `qqmusic`, or `spotify`). When you press play:
@@ -109,7 +119,7 @@ Metadata is not tied to whichever service a track came from:
 - **Remembering lyrics** — Automatic matches and your picks share one preference per song in each playlist. A temporary queue item keeps its own source. Clearing the lyrics cache preserves these choices.
 - **Lyrics display** — font size, bold, alignment, translation and romanization toggles, one or two lines, and a floating desktop lyrics window you can place anywhere. The main lyric page also supports fullscreen immersion and nine folia-style animations (Luminous, Mindscape, Partita, Tilt, Claddagh, Lumiere, Tune, Pendolo, Still); see [Folia lyric animations](docs/folia-lyrics.md).
 - **Playback** — preferred audio quality, playback modes, and source choice when several plugins can play the same track.
-- **Library** — drag-and-drop playlists, folder import with embedded covers and tags, remote playlist import and export, and moving your library or cache without restarting. Optional [one-way source sync](docs/playlist-sync.md) supports manual sync and automatic-sync pauses for one or all playlists. Metadata matching and external ID edits remain available in synced playlists. Create an editable copy or convert to a local playlist to change membership.
+- **Library** — drag-and-drop playlists, folder import with embedded covers and tags, remote playlist import and export, and moving your library or cache without restarting. Optional [playlist sync](docs/playlist-sync.md) supports manual sync and automatic-sync pauses for one or all playlists. Folders and read-only online lists follow their source; owned, linked online lists support two-way editing. Metadata matching and external ID edits remain available in synced playlists. Create an editable copy or convert a read-only list to a local playlist to change membership.
 
 ---
 

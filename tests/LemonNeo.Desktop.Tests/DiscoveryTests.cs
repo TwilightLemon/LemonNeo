@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -499,6 +500,106 @@ public sealed class DiscoveryTests
             }
         });
 
+    [Fact]
+    public Task AccountsOnlyShowListeningAndKeepSettingsSeparate() =>
+        WithShell(async (window, shell, providers) =>
+        {
+            var nav = shell.Navigation;
+            var source = providers[0];
+            var feedback = Assert.Single(nav.DiscoveryAccounts).Feedback!;
+            Assert.False(feedback.Listening);
+            await nav.OpenAccountAsync(source.Id);
+            window.UpdateLayout();
+            Assert.Same(feedback, Assert.IsType<AccountsViewModel>(nav.Current).Feedback);
+            var toggles = window.GetVisualDescendants().OfType<ToggleSwitch>()
+                .Where(toggle => toggle.DataContext == feedback && toggle.IsEffectivelyVisible).ToArray();
+            Assert.Single(toggles).IsChecked = true;
+            Assert.True(feedback.Listening);
+            Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(),
+                button => button.Name is "PlatformFavoriteButton" or "RefreshFavoritesButton");
+
+            var context = shell.SharedContext;
+            providers[1].SignIn("42");
+            context.NotifyAuthenticationChanged(providers[1].Id);
+            var other = nav.DiscoveryAccounts.Single(a => a.Provider == providers[1]).Feedback!;
+            Assert.False(other.Listening);
+            source.SignIn("43");
+            context.NotifyAuthenticationChanged(source.Id);
+            Assert.False(nav.DiscoveryAccounts.Single(a => a.Provider == source).Feedback!.Listening);
+            source.SignIn("42");
+            context.NotifyAuthenticationChanged(source.Id);
+            Assert.True(nav.DiscoveryAccounts.Single(a => a.Provider == source).Feedback!.Listening);
+        }, restored: true);
+
+    [Fact]
+    public Task ReportingRequiresTheActualSourceAndLogin() =>
+        WithShell(async (_, shell, providers) =>
+        {
+            var source = providers[0];
+            var feedback = Assert.Single(shell.Navigation.DiscoveryAccounts).Feedback!;
+            var record = new ListeningRecord(new([new(source.Id, "1", "song-id")]), TimeSpan.FromSeconds(3), null, false);
+            var segment = new ListeningSegment(source.PlaybackProviderId, Environment.TickCount64, record);
+            feedback.Report(segment);
+            feedback.Listening = true;
+            feedback.Report(segment with { StartedAt = 0 });
+            feedback.Report(segment with { ProviderId = providers[1].PlaybackProviderId });
+            feedback.Report(segment with { StartedAt = Environment.TickCount64 });
+            await WaitUntilAsync(() => !source.History.IsEmpty);
+            Assert.Equal(record, Assert.Single(source.History));
+            Assert.Empty(providers[1].History);
+        }, restored: true);
+
+    [Fact]
+    public Task ChangingAccountsCancelsOldWorkEvenForTheSameUserAndNoEarlierListeningLeaks() =>
+        WithShell(async (_, shell, providers) =>
+        {
+            var source = providers[0];
+            var context = shell.SharedContext;
+            var old = Assert.Single(shell.Navigation.DiscoveryAccounts).Feedback!;
+            old.Listening = true;
+            source.SignIn("42");
+            context.NotifyAuthenticationChanged(source.Id);
+            var current = Assert.Single(shell.Navigation.DiscoveryAccounts).Feedback!;
+            Assert.NotSame(old, current);
+            await old.PendingAsync();
+            var record = new ListeningRecord(new([new(source.Id, "2", "song-id")]), TimeSpan.FromSeconds(5), null, false);
+            current.Report(new ListeningSegment(source.PlaybackProviderId, 0, record));
+            old.Report(new ListeningSegment(source.PlaybackProviderId, Environment.TickCount64, record));
+            Assert.Empty(source.History);
+            Assert.True(current.Listening);
+        }, restored: true);
+
+    [Fact]
+    public Task DismissalBelongsToOneRadioEntryAndCannotSkipAnInsertedCopy() =>
+        WithShell(async (_, shell, providers) =>
+        {
+            var session = shell.SharedContext.Host.Get<PlaybackSessionService>();
+            var account = Assert.Single(shell.Navigation.DiscoveryAccounts);
+            var song = providers[0].Song(1);
+            var radio = session.PlayRadioAsync([song, providers[0].Song(2)],
+                _ => Task.FromResult<IReadOnlyList<Track>>([]), account.Token);
+            Task? advance = null;
+            try
+            {
+                await session.InsertQueueItemsAsync([new() { Track = song }], next: true);
+                var shown = session.Snapshot;
+                Assert.Equal(account.Token, shown.RadioAccount);
+                advance = session.DismissRadioTrack(shown, default);
+                Assert.NotNull(advance);
+                Assert.Null(session.DismissRadioTrack(shown, default));
+                Assert.Equal(song.Id, session.Snapshot.CurrentTrack?.Id);
+                Assert.NotEqual(shown.CurrentQueueItemId, session.Snapshot.CurrentQueueItemId);
+                Assert.False(session.Snapshot.RadioAccount.CanBeCanceled);
+                Assert.Null(session.DismissRadioTrack(session.Snapshot, default));
+            }
+            finally
+            {
+                await session.ClearQueueAsync();
+                await ObserveAsync(radio);
+                if (advance is not null) await ObserveAsync(advance);
+            }
+        }, restored: true);
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
@@ -546,8 +647,18 @@ public sealed class DiscoveryTests
         finally { HttpClient.DefaultProxy = proxy; }
     }
 
-    private sealed class DiscoveryProvider(string id) : IDiscoveryProvider, IPlaylistProvider, IPlaybackProvider
+    private sealed class DiscoveryProvider(string id) : IDiscoveryProvider, IPlaylistProvider, IPlaybackProvider,
+        IListeningHistoryProvider
     {
+        public ConcurrentQueue<ListeningRecord> History { get; } = new();
+        public string PlaybackProviderId => id + "-playback";
+
+        public Task ReportListeningAsync(string userId, ListeningRecord record, CancellationToken cancellationToken)
+        {
+            History.Enqueue(record);
+            return Task.CompletedTask;
+        }
+
         public string Id => id;
         public ProviderDescriptor Descriptor => new(id, "Discovery tests");
         public AuthenticationState State { get; private set; } = new(false);

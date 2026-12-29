@@ -1,7 +1,12 @@
+using System.IO.Compression;
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using System.Xml.Linq;
 using LemonNeo.Abstractions.Providers;
 using LemonNeo.Core.Exceptions;
+using LemonNeo.Core.Music;
 using Xunit;
 
 namespace LemonNeo.Plugin.QqMusic.Tests;
@@ -9,6 +14,190 @@ namespace LemonNeo.Plugin.QqMusic.Tests;
 public sealed class QqMusicApiClientTests
 {
     private static readonly QqMusicCredentials Authentication = new("test-cookie", "1234", 5381);
+
+    private const string Favorites = """{"code":0,"req":{"code":0,"data":{"v_playlist":[{"tid":718,"dirId":201,"dirName":"我喜欢"}]}}}""";
+    private const string Detail = """{"code":0,"req":{"code":0,"data":{"track_info":{"mid":"SongMid","id":377,"type":7}}}}""";
+    // Deliberately stale cached Gtk and three different tickets.
+    private static readonly QqMusicCredentials MusicSession = new(
+        "p_skey=sso-test; qqmusic_key=rpc-test; qm_keyst=web-test; uin=1234", "1234", 5381);
+    private static readonly Track FavoriteSong = new() { Id = new("qqmusic", "SongMid"), Title = "Song",
+        ExternalIds = [new("qqmusic", "SongMid", "song-mid"), new("qqmusic", "377", "song-id")] };
+
+    [Theory]
+    [InlineData(true, "AddSonglist")]
+    [InlineData(false, "DelSonglist")]
+    public async Task FavoritesVerifyPersonalTidAndWriteTheVerifiedSongOnce(bool add, string method)
+    {
+        var writes = 0;
+        using var http = CreateClient(request =>
+        {
+            var body = request.Content!.ReadAsStringAsync().Result;
+            if (body.Contains("GetPlaylistByUin")) return Json(Favorites);
+            if (body.Contains("get_song_detail_yqq"))
+            {
+                Assert.Contains("\"song_mid\":\"SongMid\"", body);
+                return Json(Detail);
+            }
+            writes++;
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("https://u6.y.qq.com/cgi-bin/musics.fcg", request.RequestUri!.GetLeftPart(UriPartial.Path));
+            Assert.Equal(MusicSession.Cookie, Assert.Single(request.Headers.GetValues("Cookie")));
+            Assert.Equal("text/plain", request.Content.Headers.ContentType?.MediaType);
+            var frame = Convert.FromBase64String(body);
+            var json = new byte[frame.Length - 28];
+            using var aes = new AesGcm(Convert.FromHexString("BD305F10D0FF74B6EF54DAB835B5E1CF"), 16);
+            aes.Decrypt(frame.AsSpan(0, 12), frame.AsSpan(12, json.Length), frame.AsSpan(frame.Length - 16), json);
+            Assert.Contains("encoding=ag-1&sign=" + QqMusicWebProtocol.Sign(json), request.RequestUri.Query);
+            using var payload = JsonDocument.Parse(json);
+            var comm = payload.RootElement.GetProperty("comm");
+            Assert.Equal("1234", comm.GetProperty("uin").GetString());
+            Assert.Equal("web-test", comm.GetProperty("authst").GetString());
+            Assert.Equal(353397744, comm.GetProperty("g_tk").GetInt64());
+            Assert.Equal(353397744, comm.GetProperty("g_tk_new_20200303").GetInt64());
+            var rpc = payload.RootElement.GetProperty("playlist");
+            Assert.Equal("music.musicasset.PlaylistDetailWrite", rpc.GetProperty("module").GetString());
+            Assert.Equal(method, rpc.GetProperty("method").GetString());
+            var param = rpc.GetProperty("param");
+            Assert.Equal(201, param.GetProperty("dirId").GetInt32());
+            var song = Assert.Single(param.GetProperty("v_songInfo").EnumerateArray());
+            Assert.Equal(377, song.GetProperty("songId").GetInt32());
+            Assert.Equal(7, song.GetProperty("songType").GetInt32());
+            var reply = Encoding.UTF8.GetBytes("""{"code":0,"playlist":{"code":0,"data":{"retCode":0}}}""");
+            QqMusicWebProtocol.DecodeResponse(reply); // The response mask is symmetric.
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(reply) };
+        });
+        await new QqMusicApiClient(http).ChangePlaylistTracksAsync(MusicSession, "playlist:718", [FavoriteSong], add, default);
+        Assert.Equal(1, writes);
+    }
+
+    [Fact]
+    public void WebProtocolMatchesPublishedQmwebFixtures()
+    {
+        Assert.Equal("zzcfb3415bc4nfoxmd9uik71mkomtubjfjp141a1cbbcc", QqMusicWebProtocol.Sign("hello world"u8));
+        var bytes = Convert.FromBase64String("AR3vcjr+DTBcYVz/bBhmrSIJHD7gCEvTaS25FTtcfVKpa0g9/mtCC2i7WFnqezj9SWwKKxjteVw6+2gJEg==");
+        QqMusicWebProtocol.DecodeResponse(bytes);
+        using var doc = JsonDocument.Parse(bytes);
+        Assert.Equal(100, doc.RootElement.GetProperty("start_ts").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("""{"code":80105}""")]
+    [InlineData("""{"code":0,"playlist":{"code":80105,"data":{"retCode":0}}}""")]
+    [InlineData("""{"code":0,"playlist":{"code":0,"data":{"retCode":4}}}""")]
+    [InlineData("""{"code":0,"playlist":{"code":0,"retCode":80105,"data":{"retCode":0}}}""")]
+    [InlineData("""{"code":0,"playlist":{"code":0,"data":{"code":80105,"retCode":0}}}""")]
+    [InlineData("""{"code":0,"playlist":{"code":0,"data":{"subcode":1,"retCode":0}}}""")]
+    [InlineData("""{"code":0,"playlist":{"code":0,"data":{}}}""")]
+    [InlineData("invalid")]
+    public async Task FavoriteFailureIsNeverReplayedOrReportedAsSuccess(string response)
+    {
+        var writes = 0;
+        using var http = CreateClient(request =>
+        {
+            var body = request.Content!.ReadAsStringAsync().Result;
+            if (body.Contains("GetPlaylistByUin")) return Json(Favorites);
+            if (body.Contains("get_song_detail_yqq")) return Json(Detail);
+            if (body.Contains("IsSongFanByMid")) return Json("""{"code":1000}""");
+            writes++;
+            return Json(response);
+        });
+        var error = await Assert.ThrowsAsync<ProviderException>(() => new QqMusicApiClient(http)
+            .ChangePlaylistTracksAsync(MusicSession, "playlist:718", [FavoriteSong], true, default));
+        Assert.Equal(1, writes);
+        if (response.Contains("80105")) Assert.Contains("80105", error.Message);
+    }
+
+    [Theory]
+    [InlineData("true", true)]
+    [InlineData("false", false)]
+    [InlineData("null", false)]
+    public async Task RejectedAddReadsOnlyTheRequestedMidAndNeverRepeatsTheWrite(string status, bool present)
+    {
+        var reads = 0;
+        var writes = 0;
+        using var http = CreateClient(request =>
+        {
+            var body = request.Content!.ReadAsStringAsync().Result;
+            if (body.Contains("GetPlaylistByUin")) return Json(Favorites);
+            if (body.Contains("get_song_detail_yqq")) return Json(Detail);
+            if (body.Contains("IsSongFanByMid"))
+            {
+                reads++;
+                Assert.Contains("\"v_songMid\":[\"SongMid\"]", body);
+                Assert.Contains("\"g_tk\":353397744", body);
+                return Json("{\"code\":0,\"req\":{\"code\":0,\"data\":{\"m_fan\":{\"Other\":true,\"SongMid\":" + status + "}}}}");
+            }
+            writes++;
+            return Json("""{"code":0,"playlist":{"code":80105,"data":{"retCode":0}}}""");
+        });
+        var task = new QqMusicApiClient(http).ChangePlaylistTracksAsync(MusicSession, "playlist:718", [FavoriteSong], true, default);
+        if (present) await task;
+        else
+        {
+            var error = await Assert.ThrowsAsync<ProviderException>(() => task);
+            Assert.Contains(status == "false" ? "未在" : "未能核实", error.Message);
+        }
+        Assert.Equal(1, reads);
+        Assert.Equal(1, writes);
+    }
+
+    [Fact]
+    public async Task UncertainFavoriteWriteDoesNotFallBackToPlainRpc()
+    {
+        var writes = 0;
+        using var http = CreateClient(request =>
+        {
+            var body = request.Content!.ReadAsStringAsync().Result;
+            if (body.Contains("GetPlaylistByUin")) return Json(Favorites);
+            if (body.Contains("get_song_detail_yqq")) return Json(Detail);
+            writes++;
+            throw new HttpRequestException("Connection interrupted.");
+        });
+        await Assert.ThrowsAsync<HttpRequestException>(() => new QqMusicApiClient(http)
+            .ChangePlaylistTracksAsync(MusicSession, "playlist:718", [FavoriteSong], true, default));
+        Assert.Equal(1, writes);
+    }
+
+    [Theory]
+    [InlineData("playlist:719", "SongMid", 377)]
+    [InlineData("playlist:718", "SongMid", 378)]
+    [InlineData("playlist:718", "OtherMid", 377)]
+    public async Task MismatchedPlaylistOrRecordingCannotChangeFavorites(string playlist, string mid, int id)
+    {
+        using var http = CreateClient(request =>
+        {
+            var body = request.Content!.ReadAsStringAsync().Result;
+            if (body.Contains("GetPlaylistByUin")) return Json(Favorites);
+            Assert.Contains("get_song_detail_yqq", body);
+            return Json(JsonSerializer.Serialize(new { code = 0, req = new { code = 0,
+                data = new { track_info = new { id, mid, type = 0 } } } }));
+        });
+        await Assert.ThrowsAsync<ProviderException>(() => new QqMusicApiClient(http)
+            .ChangePlaylistTracksAsync(MusicSession, playlist, [FavoriteSong], true, default));
+    }
+
+    [Fact]
+    public async Task ListeningReportsActualDurationAndRejectsNegativeAcknowledgement()
+    {
+        Task<byte[]>? payload = null;
+        using var http = CreateClient(request =>
+        {
+            Assert.Equal("stat6.y.qq.com", request.RequestUri!.Host);
+            payload = request.Content!.ReadAsByteArrayAsync();
+            return Json("""{"code":5}""");
+        });
+        var api = new QqMusicApiClient(http);
+        var record = new ListeningRecord(new([new("qqmusic", "377", "song-id")]),
+            TimeSpan.FromSeconds(32.5), TimeSpan.FromSeconds(205), false);
+        await Assert.ThrowsAsync<ProviderException>(() =>
+            api.SendListeningAsync(new("qm_keyst=test", "1234", 5381), record, default));
+        using var content = new GZipStream(new MemoryStream(await payload!), CompressionMode.Decompress);
+        var item = XElement.Load(content).Element("item")!;
+        Assert.Equal("377", item.Attribute("songid")?.Value);
+        Assert.Equal("32", item.Attribute("time")?.Value);
+        Assert.Equal("32500", item.Attribute("play_duration_mi")?.Value);
+        Assert.Equal("205000", item.Attribute("audiotime")?.Value);
+    }
 
     [Fact]
     public async Task DiscoveryUsesSignedInRpcAndKeepsChartEditionAndPlaylistIds()

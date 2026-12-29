@@ -16,6 +16,7 @@ public sealed partial class KugouUserPlugin :
     IQrCodeAuthenticationProvider,
     IWebAuthenticationProvider,
     IPlaylistSearchProvider,
+    IEditablePlaylistProvider,
     IPlaylistCollectionProvider,
     ISearchProvider,
     IArtistTrackProvider,

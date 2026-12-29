@@ -36,6 +36,7 @@ public sealed record PlaybackSessionSnapshot(
     string? Error = null)
 {
     public bool IsRadio { get; init; }
+    public CancellationToken RadioAccount { get; init; }
     public PlaybackIssue? Issue { get; init; }
     public ResolvedDecodeProfile? AppliedProfile { get; init; }
     public PlaylistEntryId? CurrentPlaylistEntry => (uint)CurrentIndex < QueueItems.Count
@@ -63,8 +64,10 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
     private readonly ILogger<PlaybackSessionService> _logger;
     private readonly object _gate = new();
     private readonly CancellationTokenSource _lifetime = new();
-    private readonly Channel<(PlaybackSessionSnapshot Previous, PlaybackSessionSnapshot Current)> _notifications =
-        Channel.CreateUnbounded<(PlaybackSessionSnapshot, PlaybackSessionSnapshot)>(
+    private readonly ListeningTracker _listening = new();
+    public event Action<ListeningSegment>? ListeningEnded;
+    private readonly Channel<(PlaybackSessionSnapshot Previous, PlaybackSessionSnapshot Current, ListeningSegment? Segment)> _notifications =
+        Channel.CreateUnbounded<(PlaybackSessionSnapshot, PlaybackSessionSnapshot, ListeningSegment?)>(
             new UnboundedChannelOptions { SingleReader = true, AllowSynchronousContinuations = false });
     private readonly List<PlayOperation> _operations = [];
     private readonly List<Task> _cleanups = [];
@@ -898,6 +901,8 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
         snapshot = snapshot with
         {
             AppliedProfile = applied, PlaybackSpeed = applied?.Profile.Speed ?? 1, IsRadio = _radio is not null,
+            RadioAccount = _radio is { } feed && snapshot.CurrentQueueItemId is { } id &&
+                           feed.Recommendations.Contains(id) ? feed.Account : default,
             Issue = snapshot.State == PlaybackState.Failed ? snapshot.Issue : null
         };
         var previous = _snapshot;
@@ -907,19 +912,25 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
             snapshot = snapshot with { QueueItems = previous.QueueItems };
         if (snapshot == previous) return;
         _snapshot = snapshot with { Revision = previous.Revision + 1 };
-        _notifications.Writer.TryWrite((previous, _snapshot));
+        _notifications.Writer.TryWrite((previous, _snapshot, _listening.Update(previous, _snapshot, Environment.TickCount64)));
     }
 
     private async Task NotifyAsync()
     {
-        await foreach (var (previous, current) in _notifications.Reader.ReadAllAsync())
+        await foreach (var (previous, current, segment) in _notifications.Reader.ReadAllAsync())
         {
+            if (segment is not null)
+            {
+                try { ListeningEnded?.Invoke(segment); }
+                catch (Exception exception) { _logger.LogWarning(exception, "Could not publish listening time."); }
+            }
             var args = new PlaybackSessionChangedEventArgs(current);
             if (previous.RequestId != current.RequestId || previous.CurrentTrack != current.CurrentTrack ||
                 previous.CurrentQueueItemId != current.CurrentQueueItemId || previous.SourceDetails != current.SourceDetails ||
                 previous.AudioInfo != current.AudioInfo || previous.Quality != current.Quality)
                 Raise(MetadataChanged, args);
-            if (previous.IsRadio != current.IsRadio || previous.Mode != current.Mode || previous.CurrentQueueItemId != current.CurrentQueueItemId ||
+            if (previous.IsRadio != current.IsRadio || previous.RadioAccount != current.RadioAccount ||
+                previous.Mode != current.Mode || previous.CurrentQueueItemId != current.CurrentQueueItemId ||
                 !ReferenceEquals(previous.QueueItems, current.QueueItems)) Raise(QueueChanged, args);
             if (previous.State != current.State || previous.Error != current.Error) Raise(StateChanged, args);
             if (previous.RequestId != current.RequestId || previous.Timeline != current.Timeline || previous.PlaybackSpeed != current.PlaybackSpeed)
@@ -999,6 +1010,14 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
         }
         catch (Exception exception) { _logger.LogWarning(exception, "Could not fade out the audio stream."); }
         finally { DisposePlayback(playback); }
+    }
+
+    // The desktop signs out its feedback handlers before the host disposes the audio stream.
+    // Drain the final interval without changing the resume position or the saved playback state.
+    public ListeningSegment? FinishListening()
+    {
+        lock (_gate)
+            return _listening.Update(_snapshot, _snapshot with { State = PlaybackState.Stopped }, Environment.TickCount64);
     }
 
     public Task PrepareForShutdownAsync()

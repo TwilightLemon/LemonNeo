@@ -81,6 +81,11 @@ public sealed class LibraryViewModel : TrackListViewModel
           (mirror.LastError is { } error ? Environment.NewLine + error : "")
         : null;
     public bool CanEditPlaylist => CanInteract && IsLibrary && SelectedPlaylist is not null && !IsMirrored;
+    public bool IsOnlineEditable => CanInteract && IsLibrary && SelectedPlaylist is { } playlist &&
+                                    _host.Get<PlaylistSyncService>().IsOnlineEditable(playlist.Id);
+    public bool CanEditPlaylistDetails => CanEditPlaylist || IsOnlineEditable;
+    public bool CanEditMembership => CanInteract && IsLibrary && SelectedPlaylist is { } playlist &&
+                                     _host.Get<PlaylistSyncService>().CanEditMembership(playlist.Id);
     public bool CanEditPlaylistArtwork => CanInteract && HasSelectedPlaylist && !_host.Get<PlaylistService>()
         .IsArtworkReadOnly(SelectedPlaylist!.Id);
     public ArtworkService ArtworkLoader => _host.Get<ArtworkService>();
@@ -102,7 +107,7 @@ public sealed class LibraryViewModel : TrackListViewModel
                                 SelectedTrack.PlaylistItemId is not null &&
                                 !_host.Get<PlaylistService>().IsReadOnly(SelectedTrack.PlaylistId.Value);
 
-    public bool CanRemoveTracks => CanEditPlaylist && HasActionTracks;
+    public bool CanRemoveTracks => CanEditMembership && HasActionTracks;
     public TrackSort Sort { get; private set; }
     public bool IsSorted => Sort != TrackSort.Manual;
     public string? ReorderHint => CanReorderTracks ? _text[LanguageManager.Keys.DragTracksToReorder] : null;
@@ -221,6 +226,15 @@ public sealed class LibraryViewModel : TrackListViewModel
         {
             var playlists = _host.Get<PlaylistService>();
             var library = _host.Get<LibraryService>();
+            var sync = _host.Get<PlaylistSyncService>();
+            if (sync.IsOnlineEditable(playlist.Id))
+            {
+                if (!ReferenceEquals(Context.Playlists.FirstOrDefault(item => item.Id == playlist.Id), playlist)) return;
+                var outcome = await sync.UpdateOnlinePlaylistAsync(playlist.Id, name, description, ct);
+                Context.RefreshLibrary();
+                NotifyOutcome(outcome);
+                return;
+            }
             using var lease = await _host.Get<PlaylistSyncService>().AcquireLibraryChangeAsync(ct);
             if (!ReferenceEquals(playlists.GetRequired(playlist.Id), playlist) || playlists.IsArtworkReadOnly(playlist.Id))
                 return;
@@ -247,8 +261,17 @@ public sealed class LibraryViewModel : TrackListViewModel
     {
         return ExecuteAsync(async ct =>
         {
-            _host.Get<PlaylistService>().Delete(id);
-            await _host.Get<LibraryService>().SaveAsync(ct);
+            var sync = _host.Get<PlaylistSyncService>();
+            if (sync.IsOnlineEditable(id))
+            {
+                var outcome = await sync.DeleteOnlinePlaylistAsync(id, ct);
+                if (!outcome.Succeeded) return;
+            }
+            else
+            {
+                _host.Get<PlaylistService>().Delete(id);
+                await _host.Get<LibraryService>().SaveAsync(ct);
+            }
             if (ReferenceEquals(Navigation.Current, this) && _playlistId == id)
                 await Navigation.NavigateAsync(DesktopRoutes.Library);
             Context.RefreshLibrary();
@@ -256,9 +279,21 @@ public sealed class LibraryViewModel : TrackListViewModel
         });
     }
 
-    public string GetDeletePlaylistPrompt(string name)
+    public string GetDeletePlaylistPrompt(Guid id, string name)
     {
-        return _text.Format(LanguageManager.Keys.DeletePlaylistPrompt, name);
+        return _text.Format(_host.Get<PlaylistSyncService>().IsOnlineEditable(id)
+            ? LanguageManager.Keys.DeleteOnlinePlaylistPrompt : LanguageManager.Keys.DeletePlaylistPrompt, name);
+    }
+
+    private void NotifyOutcome(PlaylistEditOutcome outcome)
+    {
+        if (outcome.LocalRefreshed)
+        {
+            Notify(NotificationLevel.Success, LanguageManager.Keys.LibrarySaved);
+            return;
+        }
+        Notify(NotificationLevel.Warning, LanguageManager.Keys.OnlinePlaylistEditPending,
+            SelectedPlaylist?.Name ?? "", outcome.Error ?? _text[LanguageManager.Keys.PlaylistRefreshDelayed]);
     }
 
     public Task RemoveSelectedTrackAsync()
@@ -270,7 +305,7 @@ public sealed class LibraryViewModel : TrackListViewModel
 
     internal bool CanRemoveTrack(TrackRow row) => CanInteract &&
         (IsQueue && row.QueueItemId is not null ||
-         CanEditPlaylist && row.PlaylistItemId is not null && row.PlaylistId == SelectedPlaylist?.Id);
+         CanEditMembership && row.PlaylistItemId is not null && row.PlaylistId == SelectedPlaylist?.Id);
 
     internal Task RemoveTrackAsync(TrackRow row)
     {
@@ -284,6 +319,13 @@ public sealed class LibraryViewModel : TrackListViewModel
     {
         return ExecuteAsync(async ct =>
         {
+            if (_host.Get<PlaylistSyncService>().GetMirror(playlistId) is not null)
+            {
+                var outcome = await _host.Get<PlaylistSyncService>().RemoveItemsAsync(playlistId, ids.ToArray(), ct);
+                Context.RefreshLibrary();
+                NotifyOutcome(outcome);
+                return;
+            }
             var playlists = _host.Get<PlaylistService>();
             foreach (var id in ids) playlists.Remove(playlistId, id);
             await _host.Get<LibraryService>().SaveAsync(ct);
@@ -389,6 +431,7 @@ public sealed class LibraryViewModel : TrackListViewModel
                  {
                      nameof(PlayLabel), nameof(HasNarrowScope), nameof(CanEditPlaylist), nameof(CanEditTrack), nameof(CanMoveUp), nameof(CanMoveDown),
                      nameof(HasSelectedPlaylist), nameof(CanEditPlaylistArtwork), nameof(PlaylistArtworkUri),
+                     nameof(IsOnlineEditable), nameof(CanEditPlaylistDetails), nameof(CanEditMembership),
                      nameof(SelectedPlaylist), nameof(EmptyTitle), nameof(EmptyDescription), nameof(CanRemoveTracks),
                      nameof(CanReorderTracks), nameof(ReorderHint), nameof(IsMirrored), nameof(SyncPauseLabel), nameof(SyncDescription),
                      nameof(SyncDetails), nameof(CanMatchPlaylist)
