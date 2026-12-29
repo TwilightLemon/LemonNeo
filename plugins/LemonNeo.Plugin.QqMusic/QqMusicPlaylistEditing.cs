@@ -162,7 +162,7 @@ internal sealed partial class QqMusicApiClient
         var owned = await EditablePlaylistAsync(session, playlistId, ct, membership: true);
         if (owned.Summary.IsFavorites)
         {
-            await ChangeFavoritesAsync(session, tracks, add, ct);
+            await ChangeFavoritesAsync(session, owned, tracks, add, ct);
             return;
         }
 

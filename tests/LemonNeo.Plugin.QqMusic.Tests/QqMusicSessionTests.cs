@@ -69,11 +69,22 @@ public sealed class QqMusicSessionTests
     }
 
     [Fact]
+    public void OldSessionsAndPastedCookiesDoNotClaimAMobileDevice()
+    {
+        var legacy = JsonSerializer.Deserialize<QqMusicCredentials>(
+            """{"Cookie":"uin=1234; qm_keyst=web-test","UserId":"1234","Gtk":353397744}""")!;
+        Assert.Null(legacy.MobileUid);
+        Assert.Equal(legacy, QqMusicUserPlugin.ParseCookie(legacy.Cookie));
+        Assert.Equal("web-test", QqMusicUserPlugin.MobileLogin(legacy).Key);
+    }
+
+    [Fact]
     public void SsoTicketAloneIsNotAMusicLogin()
     {
         const string sso = "uin=1234; p_skey=sso-test";
         Assert.Equal(940276519, QqMusicUserPlugin.RpcGtk(sso));
         Assert.Throws<ProviderException>(() => QqMusicUserPlugin.ParseCookie(sso));
         Assert.Throws<ProviderException>(() => QqMusicUserPlugin.FeedbackLogin(new(sso, "1234", 5381)));
+        Assert.Throws<ProviderException>(() => QqMusicUserPlugin.MobileLogin(new(sso, "1234", 5381)));
     }
 }

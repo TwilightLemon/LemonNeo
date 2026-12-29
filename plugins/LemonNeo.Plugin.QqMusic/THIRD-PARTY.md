@@ -1,6 +1,6 @@
 # qmweb-sign
 
-The QQ Music favorites request format in QqMusicWebProtocol.cs is adapted from
+The QQ Music login request signature in QqMusicWebProtocol.cs is adapted from
 [qmweb-sign](https://github.com/jixunmoe/qmweb-sign/tree/15305a3cc39f80eb1646ab2bae46468231765736).
 
 MIT License
@@ -24,3 +24,8 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+# Personal-Kanade
+
+The mobile login and favorites request parameters follow the protocol used by
+[Personal-Kanade](https://github.com/Hollowden/Personal-Kanade/tree/1c649bce6b455a92aeac795573de48f76e3b59aa/rust/src/qq).

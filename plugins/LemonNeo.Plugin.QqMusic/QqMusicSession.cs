@@ -47,22 +47,9 @@ public sealed partial class QqMusicUserPlugin
         if (query.GetValueOrDefault("login_type") != (wechat ? "2" : "1"))
             throw new ProviderException("QQ Music returned an unexpected sign-in method.");
 
-        var cookies = new CookieContainer();
-        foreach (var cookie in request.Cookies)
-        {
-            // The QQ SSO page may set cookies for other QQ products. Keep the music origin's cookies.
-            if (cookie.Domain.TrimStart('.').ToLowerInvariant() is not ("qq.com" or "y.qq.com" or "u.y.qq.com")) continue;
-            try { cookies.Add(cookie); }
-            catch (CookieException) { }
-        }
-        var cookieHeader = cookies.GetCookieHeader(QqMusicApiClient.RpcUri);
-        var updates = new CookieContainer();
-        var rpc = wechat
-            ? await Required(_api).CallAsync("music.login.LoginServer", "Login", new { strAppid = WechatAppId, code },
-                cancellationToken, cookieHeader, loginType: 1, responseCookies: updates)
-            : await Required(_api).CallAsync("QQConnectLogin.LoginServer", "QQLogin", new { code },
-                cancellationToken, cookieHeader, responseCookies: updates);
-        var authentication = ReadSession(rpc, cookieHeader, updates, wechat ? 1 : 2, expectedUserId: null);
+        // Exchange the one-time code without carrying browser or previous account cookies into the login.
+        var authentication = await Required(_api).MobileLoginAsync(wechat ? 1 : 2,
+            wechat ? new { code, strAppid = WechatAppId } : new { code }, cancellationToken);
         return await SaveLoginAsync(authentication, cancellationToken);
     }
 
@@ -170,10 +157,18 @@ public sealed partial class QqMusicUserPlugin
                     common["expired_in"] = long.TryParse(Get(cookies, "psrf_access_token_expiresAt"), out var expires) ? expires : 0L;
                 }
 
-                var updates = new CookieContainer();
-                var result = await Required(_api).CallAsync("music.login.LoginServer", "Login", common, ct,
-                    current.Cookie, current.UserId, loginType, responseCookies: updates);
-                var refreshed = ReadSession(result, current.Cookie, updates, loginType, current.UserId);
+                QqMusicCredentials refreshed;
+                if (current.MobileUid is not null)
+                {
+                    refreshed = await Required(_api).MobileLoginAsync(loginType, common, ct, current);
+                }
+                else
+                {
+                    var updates = new CookieContainer();
+                    var result = await Required(_api).CallAsync("music.login.LoginServer", "Login", common, ct,
+                        current.Cookie, current.UserId, loginType, responseCookies: updates);
+                    refreshed = ReadSession(result, current.Cookie, updates, loginType, current.UserId);
+                }
                 await SaveSessionAsync(refreshed,
                     new AccountSettings(State.UserId, State.AccountName, State.AvatarUri?.AbsoluteUri), CancellationToken.None);
                 return refreshed;
@@ -253,7 +248,7 @@ public sealed partial class QqMusicUserPlugin
                     (expectedUserId is null ? Get(cookies, "wxuin", "uin", "musicid", "qqmusic_uin") : expectedUserId);
         // A refresh must never pair a new RPC key with a previous session's web ticket.
         string? Issued(string name) => Get(issued, name) ?? ReadField(result, name);
-        var music = Issued("musickey");
+        var music = ReadField(result, "musickey") ?? Get(issued, "musickey");
         var web = Issued("qm_keyst");
         var qq = Issued("qqmusic_key");
         var key = music ?? qq ?? web ?? (expectedUserId is null ? MusicKey(cookies) : null);

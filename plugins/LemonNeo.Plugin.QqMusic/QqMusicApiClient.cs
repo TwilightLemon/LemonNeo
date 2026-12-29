@@ -6,7 +6,11 @@ using LemonNeo.Core.Music;
 
 namespace LemonNeo.Plugin.QqMusic;
 
-internal sealed record QqMusicCredentials(string Cookie, string UserId, long Gtk);
+internal sealed record QqMusicCredentials(string Cookie, string UserId, long Gtk)
+{
+    // Only sessions issued by the mobile login RPC have a device uid.
+    public string? MobileUid { get; init; }
+}
 
 internal sealed record QqMusicProfile(
     string UserId,
