@@ -3,7 +3,6 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
-using LemonNeo.Application.Library;
 using LemonNeo.Core.Music;
 using LemonNeo.Desktop.Services;
 using LemonNeo.Desktop.ViewModels.Shell;
@@ -26,7 +25,6 @@ public partial class PlaylistPickerDialog : Window
             Search.PlaceholderText = text[LanguageManager.Keys.PlaylistSearch];
         }
         var preferences = shell.Preferences;
-        var incoming = new TrackIdentity.Index(tracks);
         var selected = new HashSet<PlaylistTarget>();
         var isLoading = moveFrom is null;
         var linking = false;
@@ -50,9 +48,7 @@ public partial class PlaylistPickerDialog : Window
         }
         void AddRow(PlaylistTarget target)
         {
-            var count = target.Playlist is { } existing
-                ? existing.Items.Count(item => incoming.Contains(item.Track))
-                : 0;
+            var count = shell.CountInTarget(target, tracks);
             var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto,Auto"), ColumnSpacing = 2 };
             var check = new CheckBox { MinWidth = 24, IsVisible = moveFrom is null };
             AutomationProperties.SetName(check, target.Name);

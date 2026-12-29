@@ -4,6 +4,7 @@ using LemonNeo.Application.Playback;
 using LemonNeo.Core.Library;
 using LemonNeo.Core.Music;
 using LemonNeo.Core.Playback;
+using LemonNeo.Desktop.Config;
 using LemonNeo.Desktop.Services;
 using LemonNeo.Desktop.ViewModels.Playback;
 using LemonNeo.Desktop.ViewModels.Shared;
@@ -272,6 +273,11 @@ public sealed class LibraryViewModel : TrackListViewModel
                 _host.Get<PlaylistService>().Delete(id);
                 await _host.Get<LibraryService>().SaveAsync(ct);
             }
+            if (Context.Settings.Get<LibraryPreferences>().FavoritePlaylistId == id)
+            {
+                Context.Settings.Apply<LibraryPreferences>(p => p with { FavoritePlaylistId = null });
+                await _host.Settings.SaveAsync(ct);
+            }
             if (ReferenceEquals(Navigation.Current, this) && _playlistId == id)
                 await Navigation.NavigateAsync(DesktopRoutes.Library);
             Context.RefreshLibrary();
@@ -319,18 +325,9 @@ public sealed class LibraryViewModel : TrackListViewModel
     {
         return ExecuteAsync(async ct =>
         {
-            if (_host.Get<PlaylistSyncService>().GetMirror(playlistId) is not null)
-            {
-                var outcome = await _host.Get<PlaylistSyncService>().RemoveItemsAsync(playlistId, ids.ToArray(), ct);
-                Context.RefreshLibrary();
-                NotifyOutcome(outcome);
-                return;
-            }
-            var playlists = _host.Get<PlaylistService>();
-            foreach (var id in ids) playlists.Remove(playlistId, id);
-            await _host.Get<LibraryService>().SaveAsync(ct);
+            var outcome = await _host.Get<PlaylistEditingService>().RemoveItemsAsync(playlistId, ids, ct);
             Context.RefreshLibrary();
-            Notify(NotificationLevel.Success, LanguageManager.Keys.LibrarySaved);
+            NotifyOutcome(outcome);
         });
     }
 

@@ -254,6 +254,7 @@ public sealed partial class MainViewModel : PageViewModel
     protected override void RaiseInteractionProperties()
     {
         base.RaiseInteractionProperties();
+        OnPropertyChanged(nameof(CanToggleFavorite));
         OnPropertyChanged(nameof(CanSearch));
         SearchCommand.NotifyCanExecuteChanged();
     }

@@ -8,6 +8,13 @@ namespace LemonNeo.Plugin.Kugou;
 
 public sealed partial class KugouUserPlugin
 {
+    public IReadOnlyList<MusicIdScheme> AcceptedPlaylistIdSchemes { get; } =
+        [new(ProviderId, "song-id"), new(ProviderId, "audio-hash")];
+
+    public ExternalMusicId? GetNativePlaylistId(string remoteId) =>
+        KugouTrackMapper.ValidHash(remoteId) ? new(ProviderId, remoteId, "audio-hash") :
+        KugouTrackMapper.ValidId(remoteId) ? new(ProviderId, remoteId, "song-id") : null;
+
     public Task<IReadOnlyList<RemotePlaylistSummary>> GetEditablePlaylistsAsync(string userId,
         CancellationToken cancellationToken = default) =>
         WithSessionAsync(async (session, ct) =>
@@ -96,21 +103,19 @@ public sealed partial class KugouUserPlugin
             return true;
         }, cancellationToken);
 
-    public Task AddTracksAsync(string userId, string playlistId, IReadOnlyList<Track> tracks,
+    public Task AddTracksAsync(string userId, string playlistId, IReadOnlyList<ExternalMusicIdentity> recordings,
         CancellationToken cancellationToken = default)
     {
-        if (tracks.Count == 0) return Task.CompletedTask;
+        if (recordings.Count == 0) return Task.CompletedTask;
         return WithSessionAsync(async (session, ct) =>
         {
             if (session.UserId != userId) throw new ProviderException("Kugou account changed.");
             var entry = await EditableEntryAsync(session, playlistId, ct, membership: true);
-            // Cross-platform matches can supply a MixSongID without the hash required by the cloud API.
-            var missing = tracks.Where(track => Recording(track) is null)
-                .Select(track => track.Id.RemoteId).ToArray();
-            if (missing.Any(id => !KugouTrackMapper.ValidId(id) && !KugouTrackMapper.ValidHash(id)))
-                throw new ProviderException("Invalid Kugou recording ID.");
-            var details = await GetDetailsAsync(missing, ct);
-            var songs = tracks.Select(track => SongPayload(details.GetValueOrDefault(track.Id.RemoteId) ?? track)).ToArray();
+            // Fetch the selected recording's metadata, never the source track's title or an alternative edition.
+            var ids = recordings.Select(RecordingId).ToArray();
+            var details = await GetDetailsAsync(ids, ct);
+            var songs = recordings.Select((recording, i) =>
+                SongPayload(recording, details.GetValueOrDefault(ids[i]))).ToArray();
             var nativeId = entry.Summary.Id["cloud:".Length..];
             var time = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
             var result = await Api.RequestAsync("cloudlist.service/v6/add_song", ct, query: new Dictionary<string, string>
@@ -132,18 +137,18 @@ public sealed partial class KugouUserPlugin
         }, cancellationToken);
     }
 
-    public Task RemoveTracksAsync(string userId, string playlistId, IReadOnlyList<Track> tracks,
+    public Task RemoveTracksAsync(string userId, string playlistId, IReadOnlyList<ExternalMusicIdentity> recordings,
         CancellationToken cancellationToken = default)
     {
-        if (tracks.Count == 0) return Task.CompletedTask;
+        if (recordings.Count == 0) return Task.CompletedTask;
         return WithSessionAsync(async (session, ct) =>
         {
             if (session.UserId != userId) throw new ProviderException("Kugou account changed.");
             var entry = await EditableEntryAsync(session, playlistId, ct, membership: true);
             var index = await ReadPlaylistIndexAsync(session, entry, ct);
             var files = new List<long>();
-            foreach (var track in tracks)
-                if (index.Find(track) is { } file && !files.Contains(file)) files.Add(file);
+            foreach (var recording in recordings)
+                if (index.Find(recording) is { } file && !files.Contains(file)) files.Add(file);
             if (files.Count == 0) return true;
             _ = long.TryParse(entry.Version, NumberStyles.Integer, CultureInfo.InvariantCulture, out var version);
             var result = await Api.RequestAsync("v4/delete_songs", ct, CloudRouter, body: new Dictionary<string, object>
@@ -194,8 +199,17 @@ public sealed partial class KugouUserPlugin
         private readonly HashSet<long> _files = [];
         private readonly Dictionary<string, long> _songs = [];
         private readonly Dictionary<string, long> _hashes = new(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, long> _hashOnly = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _hashOnly = new(StringComparer.OrdinalIgnoreCase);
         private bool _hasMissingHashes;
+
+        private static void IndexFile(Dictionary<string, long> index, string key, long file)
+        {
+            // File IDs are positive. A repeated key cannot address a single occurrence safely.
+            if (!index.TryAdd(key, file)) index[key] = 0;
+        }
+
+        private static long UniqueFile(long file) => file > 0 ? file :
+            throw new ProviderException("More than one Kugou playlist entry matches this recording.");
         public int Count => _files.Count;
 
         public void Add(JsonElement row)
@@ -205,18 +219,16 @@ public sealed partial class KugouUserPlugin
             var song = KugouTrackMapper.SongId(row);
             var hash = KugouTrackMapper.Hash(row);
             if (song is null && hash is null) throw new ProviderException("Missing Kugou recording identity.");
-            if (song is not null) _songs.TryAdd(song, file);
-            if (hash is not null) _hashes.TryAdd(hash, file);
+            if (song is not null) IndexFile(_songs, song, file);
+            if (hash is not null) IndexFile(_hashes, hash, file);
             else _hasMissingHashes = true;
-            if (song is null && hash is not null) _hashOnly.TryAdd(hash, file);
+            if (song is null && hash is not null) _hashOnly.Add(hash);
         }
 
-        public long? Find(Track track)
+        public long? Find(ExternalMusicIdentity recording)
         {
-            var id = track.Id.RemoteId;
-            if (track.Id.ProviderId != ProviderId || !KugouTrackMapper.ValidId(id) && !KugouTrackMapper.ValidHash(id))
-                throw new ProviderException("Invalid Kugou recording.");
-            if (_songs.TryGetValue(id, out var file) || _hashes.TryGetValue(id, out file)) return file;
+            var id = RecordingId(recording);
+            if (_songs.TryGetValue(id, out var file) || _hashes.TryGetValue(id, out file)) return UniqueFile(file);
             if (KugouTrackMapper.ValidHash(id))
             {
                 if (_hasMissingHashes) throw new ProviderException("Kugou did not return all recording hashes.");
@@ -224,10 +236,9 @@ public sealed partial class KugouUserPlugin
             }
             // A different MixSongID with the same hash can denote a different edition.
             if (_hashOnly.Count == 0) return null;
-            var identity = track.ExternalIdentities.FirstOrDefault(i => i.Namespace == ProviderId && i.GetValue("song-id") == id);
-            var hash = identity?.GetValue("audio-hash");
+            var hash = recording.GetValue("audio-hash");
             if (!KugouTrackMapper.ValidHash(hash)) throw new ProviderException("Cannot verify this Kugou recording.");
-            return _hashOnly.TryGetValue(hash!, out file) ? file : null;
+            return _hashOnly.Contains(hash!) && _hashes.TryGetValue(hash!, out file) ? UniqueFile(file) : null;
         }
     }
 
@@ -268,18 +279,27 @@ public sealed partial class KugouUserPlugin
         }
     }
 
-    private static ExternalMusicIdentity? Recording(Track track) =>
-        track.ExternalIdentities.FirstOrDefault(identity =>
-            identity.Namespace.Equals(ProviderId, StringComparison.OrdinalIgnoreCase) &&
-            (identity.GetValue("song-id") == track.Id.RemoteId ||
-             string.Equals(identity.GetValue("audio-hash"), track.Id.RemoteId, StringComparison.OrdinalIgnoreCase)) &&
-            KugouTrackMapper.ValidHash(identity.GetValue("audio-hash")));
-
-    private static Dictionary<string, object> SongPayload(Track track)
+    private static string RecordingId(ExternalMusicIdentity recording)
     {
-        var identity = Recording(track);
+        var song = recording.GetValue("song-id");
+        var hash = recording.GetValue("audio-hash");
+        if (!recording.Namespace.Equals(ProviderId, StringComparison.OrdinalIgnoreCase) ||
+            song is not null && !KugouTrackMapper.ValidId(song) ||
+            hash is not null && !KugouTrackMapper.ValidHash(hash))
+            throw new ProviderException("Invalid Kugou recording.");
+        return song ?? hash ?? throw new ProviderException("Missing Kugou recording ID.");
+    }
+
+    private static Dictionary<string, object> SongPayload(ExternalMusicIdentity recording, Track? track)
+    {
+        var identity = track?.ExternalIdentities.FirstOrDefault(group =>
+            group.Namespace == ProviderId &&
+            (recording.GetValue("song-id") is not { } song || group.GetValue("song-id") == song) &&
+            (recording.GetValue("audio-hash") is not { } audioHash ||
+             string.Equals(group.GetValue("audio-hash"), audioHash, StringComparison.OrdinalIgnoreCase)));
         var hash = identity?.GetValue("audio-hash");
-        if (!KugouTrackMapper.ValidHash(hash)) throw new ProviderException("Missing Kugou recording hash.");
+        if (track is null || !KugouTrackMapper.ValidHash(hash))
+            throw new ProviderException("Could not verify the selected Kugou recording.");
         _ = long.TryParse(identity?.GetValue("song-id"), NumberStyles.None, CultureInfo.InvariantCulture, out var songId);
         var albumId = 0L;
         if (track.Album?.Id is { } album && album.ProviderId == ProviderId)

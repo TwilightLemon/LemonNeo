@@ -55,6 +55,13 @@ the complete playlist to confirm membership and refresh the local copy.
   `GetSectionAsync`. Radio and personal mix sections supply successive batches in playback order.
   Raise `SessionExpired` after confirmed sign-out due to expiry. The host cancels requests and
   removes that login's pages from the navigation history.
+- **Online playlist membership** (`IEditablePlaylistProvider`). Declare accepted recording schemes in
+  `AcceptedPlaylistIdSchemes`. Classify one native catalogue ID in `GetNativePlaylistId` without network
+  access. Return null for unsupported IDs. The host chooses one `ExternalMusicIdentity` per recording
+  and passes those groups to `AddTracksAsync` and `RemoveTracksAsync`. Each group contains identifiers
+  for a single catalogue entry. Reject foreign namespaces, conflicting identifiers and unauthorized
+  targets. Exact lookup may supply required metadata, but must preserve the selected recording.
+  Rebuild providers that used the previous `Track`-based membership interface.
 - **Account feedback**. Implement only supported capabilities on the signed-in discovery provider.
   Check the expected user ID for each operation, including after credential renewal. Use native
   recording IDs. Never resolve a write by title or by a playlist's display name alone.

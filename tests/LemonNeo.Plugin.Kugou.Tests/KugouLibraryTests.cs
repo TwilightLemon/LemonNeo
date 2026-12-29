@@ -35,6 +35,25 @@ public sealed class KugouLibraryTests
     }
 
     [Fact]
+    public async Task HashOnlyRemovalCannotChooseBetweenReleases()
+    {
+        const string hash = "1234567890abcdef1234567890abcdef";
+        var plugin = await CreateAsync(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/v7/get_all_list" => """
+                {"data":{"info":[{"listid":2,"list_create_userid":42,"name":"我喜欢","list_ver":17,"count":2}]}}
+                """,
+            "/v4/get_list_all_file_v3" => $$$"""
+                {"data":{"total":2,"list_ver":17,"info":[{"mixsongid":4,"fileid":10,"hash":"{{{hash}}}"},
+                    {"mixsongid":5,"fileid":11,"hash":"{{{hash}}}"}]}}
+                """,
+            _ => throw new InvalidOperationException("No delete should be made.")
+        });
+        var recording = new ExternalMusicIdentity([new("kugou", hash, "audio-hash")]);
+        await Assert.ThrowsAsync<ProviderException>(() => plugin.RemoveTracksAsync("42", "cloud:2", [recording]));
+    }
+
+    [Fact]
     public async Task PlaylistRemovalChecksAllPagesAndPreservesRecordingIdentity()
     {
         var pages = 0;
@@ -51,7 +70,7 @@ public sealed class KugouLibraryTests
         });
         var edition = new Track { Title = "Song", Id = new("kugou", "5"), ExternalIds = [new("kugou", "5", "song-id"),
             new("kugou", "1234567890abcdef1234567890abcdef", "audio-hash")] };
-        await plugin.RemoveTracksAsync("42", "cloud:2", [edition], default);
+        await plugin.RemoveTracksAsync("42", "cloud:2", edition.ExternalIdentities, default);
         Assert.Equal(2, pages);
     }
 
@@ -63,7 +82,7 @@ public sealed class KugouLibraryTests
         var plugin = await CreateAsync(request => request.RequestUri!.AbsolutePath == "/v7/get_all_list"
             ? """{"data":{"info":[{"listid":2,"list_create_userid":42,"name":"我喜欢","count":1}]}}"""
             : $$$"""{"data":{"total":1,"info":[{{{row}}}]}}""");
-        var song = new Track { Id = new("kugou", id), Title = "Song" };
+        var song = new ExternalMusicIdentity([plugin.GetNativePlaylistId(id)!]);
         await Assert.ThrowsAsync<ProviderException>(() => plugin.RemoveTracksAsync("42", "cloud:2", [song], default));
     }
 
@@ -79,7 +98,7 @@ public sealed class KugouLibraryTests
             ? $$$"""{"data":{"info":[{"listid":2,"list_create_userid":42,"name":"我喜欢","list_ver":17,"count":{{{count}}}}]}}"""
             : page);
         await Assert.ThrowsAsync<ProviderException>(() => plugin.RemoveTracksAsync("42", "cloud:2",
-            [new Track { Id = new("kugou", "4"), Title = "Song" }], default));
+            [new([new("kugou", "4", "song-id")])], default));
     }
 
     [Fact]
@@ -103,7 +122,7 @@ public sealed class KugouLibraryTests
                 default: throw new InvalidOperationException();
             }
         });
-        var track = new Track { Id = new("kugou", "4"), Title = "Song" };
+        var track = new ExternalMusicIdentity([new("kugou", "4", "song-id")]);
         await plugin.RemoveTracksAsync("42", "cloud:2", [track], default);
         using var delete = JsonDocument.Parse(await removal!);
         Assert.Equal("2", delete.RootElement.GetProperty("listid").GetString());
@@ -124,7 +143,7 @@ public sealed class KugouLibraryTests
             Assert.Equal("/v7/get_all_list", request.RequestUri!.AbsolutePath);
             return """{"data":{"info":[{"listid":13,"list_create_userid":42,"name":"我喜欢","count":0}]}}""";
         });
-        var track = new Track { Id = new("kugou", "4"), Title = "Song" };
+        var track = new ExternalMusicIdentity([new("kugou", "4", "song-id")]);
         await Assert.ThrowsAsync<ProviderException>(() => plugin.AddTracksAsync("42", "cloud:13", [track], default));
         await Assert.ThrowsAsync<ProviderException>(() => plugin.RemoveTracksAsync("43", "cloud:13", [track], default));
     }
@@ -472,7 +491,8 @@ public sealed class KugouLibraryTests
                         return JsonSerializer.Serialize(new { data = new { listid = 2, list_ver = 7 + writes, info = rows } });
                     }
                 case "/kmr/v2/audio":
-                    return """{"data":[]}""";
+                    return JsonSerializer.Serialize(new { data = new[] { new { mixsongid = originalCount + 1,
+                        hash = (originalCount + 1).ToString("x32"), filename = "Artist - Song", timelen = 120000 } } });
                 case "/cloudlist.service/v6/add_song":
                     using (var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync().Result))
                     {
@@ -506,7 +526,8 @@ public sealed class KugouLibraryTests
         Assert.Equal(originalCount, linked.Items.Count);
         Assert.Equal(TimeSpan.FromMinutes(2), linked.Items[0].Track.Duration);
         Assert.Null(linked.Items[1].Track.Duration);
-        var result = await sync.AddTracksAsync(linked.Id, [SongAt(originalCount + 1)]);
+        var editing = new PlaylistEditingService(sync, library, playlists, new PlaylistRecordingResolver());
+        var result = await editing.AddTracksAsync(linked.Id, [SongAt(originalCount + 1)]);
         Assert.True(result.LocalRefreshed);
         Assert.Equal(1, result.Modified);
         Assert.Equal(originalCount + 1, linked.Items.Count);

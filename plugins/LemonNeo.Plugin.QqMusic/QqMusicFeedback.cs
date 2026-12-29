@@ -22,14 +22,7 @@ public sealed partial class QqMusicUserPlugin : IListeningHistoryProvider
         {
             if (session.UserId != userId || !account.IsAuthenticated || !ReferenceEquals(State, account))
                 throw new ProviderException("QQ Music account changed.");
-            try { return await send(session, ct); }
-            catch (QqSessionExpiredException)
-            {
-                // A valid web login can lack access to the write endpoint.
-                if (await VerifySavedSessionAsync(session, ct))
-                    throw new ProviderException("QQ Music feedback is unavailable for this session.");
-                throw;
-            }
+            return await send(session, ct);
         }, cancellationToken);
     }
 
@@ -43,10 +36,7 @@ public sealed partial class QqMusicUserPlugin : IListeningHistoryProvider
     internal static (string Key, int Type) FeedbackLogin(QqMusicCredentials session)
     {
         var cookies = ReadCookies(session.Cookie);
-        var key = MusicKey(cookies);
-        if (string.IsNullOrEmpty(key)) throw new ProviderException("QQ Music requires a music login.");
-        var type = Get(cookies, "tmeLoginType") == "1" || key.StartsWith("W_X", StringComparison.Ordinal) ? 1 : 2;
-        return (key, type);
+        return (cookies["qm_keyst"], cookies["tmeLoginType"] == "1" ? 1 : 2);
     }
 }
 
@@ -54,7 +44,7 @@ internal sealed partial class QqMusicApiClient
 {
     private async Task<long> ResolveSongIdAsync(QqMusicCredentials session, ExternalMusicIdentity identity, CancellationToken ct)
     {
-        if (identity.Namespace != ProviderId) throw new ProviderException("Not a QQ Music recording.");
+        if (!identity.Namespace.Equals(ProviderId, StringComparison.OrdinalIgnoreCase)) throw new ProviderException("Not a QQ Music recording.");
         var value = identity.GetValue("song-id");
         if (value is null && identity.GetValue("song-mid") is { } mid)
         {
@@ -63,15 +53,6 @@ internal sealed partial class QqMusicApiClient
         }
         return long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var songId) && songId > 0
             ? songId : throw new ProviderException("Missing QQ Music song ID.");
-    }
-
-    private static ExternalMusicIdentity NativeIdentity(Track track)
-    {
-        if (track.Id.ProviderId != ProviderId) throw new ProviderException("Not a QQ Music song.");
-        return track.ExternalIdentities.FirstOrDefault(i => i.Namespace == ProviderId &&
-            (i.GetValue("song-mid") == track.Id.RemoteId || i.GetValue("song-id") == track.Id.RemoteId))
-            ?? new ExternalMusicIdentity([new(ProviderId, track.Id.RemoteId,
-                track.Id.RemoteId.All(char.IsAsciiDigit) ? "song-id" : "song-mid")]);
     }
 
     internal async Task SendListeningAsync(QqMusicCredentials session, ListeningRecord record, CancellationToken ct)

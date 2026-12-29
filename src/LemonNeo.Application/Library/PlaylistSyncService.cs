@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using LemonNeo.Abstractions.Providers;
-using LemonNeo.Application.Providers;
 using LemonNeo.Core.Library;
 using LemonNeo.Core.Music;
 
@@ -20,8 +19,7 @@ public sealed partial class PlaylistSyncService(
     PlaylistService playlists,
     ImportService importer,
     FolderImportService folders,
-    IProviderRegistry registry,
-    MetadataService? metadata = null)
+    IProviderRegistry registry)
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
     private long _pauseVersion;

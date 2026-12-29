@@ -108,6 +108,7 @@
   "QuickFavorite": "Save to favorites",
   "RemoveFavorite": "Remove from favorites",
   "FavoriteRemoved": "Removed the track from “{0}”",
+  "ChooseFavoriteMember": "Multiple matches. Choose one entry to remove.",
   "ChooseFavorite": "Set as favorite destination",
   "FavoriteName": "My favorites",
   "RecentlyUsed": "Recent",

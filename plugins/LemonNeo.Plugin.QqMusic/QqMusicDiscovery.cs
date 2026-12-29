@@ -16,20 +16,7 @@ public sealed partial class QqMusicUserPlugin
         ]);
 
     public Task<DiscoveryResult> GetSectionAsync(DiscoverySection section, CancellationToken cancellationToken = default) =>
-        WithSessionAsync(async (session, ct) =>
-        {
-            try
-            {
-                return await Required(_api).GetDiscoveryAsync(section, session, ct);
-            }
-            catch (QqSessionExpiredException)
-            {
-                // A specific recommendation endpoint may reject an otherwise valid web login.
-                if (await VerifySavedSessionAsync(session, ct))
-                    throw new ProviderException("QQ Music recommendations are unavailable for this session.");
-                throw;
-            }
-        }, cancellationToken);
+        WithSessionAsync((session, ct) => Required(_api).GetDiscoveryAsync(section, session, ct), cancellationToken);
 }
 
 internal sealed partial class QqMusicApiClient

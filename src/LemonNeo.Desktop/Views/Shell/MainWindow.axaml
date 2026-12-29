@@ -627,7 +627,7 @@
                             <Path Classes="icon transport" Data="{StaticResource Icon.Playback.Next}" />
                         </Button>
                         <Button Classes="ghost icon compact favorite" Classes.active="{Binding IsFavorite}" Click="OnQuickFavorite"
-                                IsEnabled="{Binding Playback.HasCurrentTrack}"
+                                IsEnabled="{Binding CanToggleFavorite}"
                                 AutomationProperties.Name="{Binding QuickFavoriteLabel}"
                                 ToolTip.Tip="{Binding QuickFavoriteLabel}">
                             <Path Classes="icon" Data="{StaticResource Icon.Heart}" />

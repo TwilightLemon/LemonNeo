@@ -1,6 +1,8 @@
 using LemonNeo.Abstractions.Providers;
 using LemonNeo.Abstractions.Storage;
 using LemonNeo.Application.Library;
+using LemonNeo.Application.Playback;
+using LemonNeo.Core.Playback;
 using LemonNeo.Application.Providers;
 using LemonNeo.Audio;
 using LemonNeo.Core.Exceptions;
@@ -28,7 +30,7 @@ public sealed class PlaylistEditingTests
 
         var source = NeteaseSource() with { ExternalIdentities = [.. NeteaseSource().ExternalIdentities,
             native.ExternalIdentities[0]] };
-        var added = await fixture.Sync.AddTracksAsync(mirrorId, [source]);
+        var added = await fixture.Editing.AddTracksAsync(mirrorId, [source]);
         Assert.True(added.Succeeded);
         Assert.True(added.LocalRefreshed);
         Assert.Equal(["m0", "m1"], mirror.Items.Select(item => item.Track.Id.RemoteId));
@@ -37,7 +39,7 @@ public sealed class PlaylistEditingTests
         Assert.True(TrackIdentity.Contains(mirror, source));
 
         var itemId = mirror.Items[^1].Id;
-        var removed = await fixture.Sync.RemoveItemsAsync(mirrorId, [itemId]);
+        var removed = await fixture.Editing.RemoveItemsAsync(mirrorId, [itemId]);
         Assert.True(removed.Succeeded);
         Assert.Equal("m0", Assert.Single(mirror.Items).Track.Id.RemoteId);
         Assert.Equal("m1", Assert.Single(fixture.Provider.Removed).Id.RemoteId);
@@ -65,7 +67,7 @@ public sealed class PlaylistEditingTests
         fixture.Provider.AddRemote("p1", "Trips");
         var mirror = await fixture.Sync.LinkEditableAsync(fixture.Provider.Id, "p1");
         var source = NeteaseSource();
-        var outcome = await fixture.Sync.AddTracksAsync(mirror.Id, [source]);
+        var outcome = await fixture.Editing.AddTracksAsync(mirror.Id, [source]);
         Assert.True(outcome.Succeeded);
         Assert.Equal("m1", Assert.Single(fixture.Provider.Added).Id.RemoteId);
         var stored = Assert.Single(mirror.Items).Track;
@@ -73,7 +75,7 @@ public sealed class PlaylistEditingTests
         Assert.True(TrackIdentity.Matches(stored, source));
 
         var other = new Track { Id = new("local", "unmatched"), Title = "Different song" };
-        await Assert.ThrowsAsync<ProviderException>(() => fixture.Sync.AddTracksAsync(mirror.Id, [other]));
+        await Assert.ThrowsAsync<ProviderException>(() => fixture.Editing.AddTracksAsync(mirror.Id, [other]));
         Assert.Single(fixture.Provider.Added);
     }
 
@@ -95,7 +97,7 @@ public sealed class PlaylistEditingTests
         provider.Catalog.Add(Vocal());
         var playlist = await fixture.Sync.LinkEditableAsync(provider.Id, "p1");
         var source = LocalSong() with { Title = title };
-        var outcome = await fixture.Sync.AddTracksAsync(playlist.Id, [source]);
+        var outcome = await fixture.Editing.AddTracksAsync(playlist.Id, [source]);
         Assert.Equal(1, outcome.Modified);
         Assert.True(outcome.LocalRefreshed);
         Assert.Equal(Vocal().Id, Assert.Single(provider.Added).Id);
@@ -120,12 +122,12 @@ public sealed class PlaylistEditingTests
         var playlist = await fixture.Sync.LinkEditableAsync(provider.Id, "p1");
         if (hasCredit)
         {
-            await fixture.Sync.AddTracksAsync(playlist.Id, [source]);
+            await fixture.Editing.AddTracksAsync(playlist.Id, [source]);
             Assert.Equal("m1", Assert.Single(provider.Added).Id.RemoteId);
         }
         else
         {
-            await Assert.ThrowsAsync<ProviderException>(() => fixture.Sync.AddTracksAsync(playlist.Id, [source]));
+            await Assert.ThrowsAsync<ProviderException>(() => fixture.Editing.AddTracksAsync(playlist.Id, [source]));
             Assert.Empty(provider.Added);
         }
     }
@@ -137,7 +139,7 @@ public sealed class PlaylistEditingTests
         var provider = fixture.Provider;
         provider.AddRemote("p1", "Likes", Vocal());
         var playlist = await fixture.Sync.LinkEditableAsync(provider.Id, "p1");
-        var result = await fixture.Sync.AddTracksAsync(playlist.Id, [LocalSong()]);
+        var result = await fixture.Editing.AddTracksAsync(playlist.Id, [LocalSong()]);
         Assert.Equal(0, result.Modified);
         Assert.Empty(provider.Searches);
         Assert.Empty(provider.Added);
@@ -168,7 +170,7 @@ public sealed class PlaylistEditingTests
         });
         if (reason == "ambiguous") provider.Catalog.Add(Vocal() with { Id = new(provider.Id, "other") });
         var playlist = await fixture.Sync.LinkEditableAsync(provider.Id, "p1");
-        await Assert.ThrowsAsync<ProviderException>(() => fixture.Sync.AddTracksAsync(playlist.Id, [source]));
+        await Assert.ThrowsAsync<ProviderException>(() => fixture.Editing.AddTracksAsync(playlist.Id, [source]));
         Assert.Empty(provider.Added);
         Assert.Empty(playlist.Items);
         Assert.InRange(provider.Searches.Count, 1, 2);
@@ -206,7 +208,7 @@ public sealed class PlaylistEditingTests
         fixture.Provider.State = new AuthenticationState(true, "Other", "other");
         Assert.False(fixture.Sync.IsOnlineEditable(created.Id));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            fixture.Sync.AddTracksAsync(created.Id, [Native("m3")]));
+            fixture.Editing.AddTracksAsync(created.Id, [Native("m3")]));
         Assert.Empty(fixture.Provider.Added);
     }
 
@@ -218,7 +220,7 @@ public sealed class PlaylistEditingTests
         var mirror = await fixture.Sync.LinkEditableAsync(fixture.Provider.Id, "p1");
         fixture.Provider.FailAdd = true;
         await Assert.ThrowsAsync<ProviderException>(() =>
-            fixture.Sync.AddTracksAsync(mirror.Id, [Native("m2")]));
+            fixture.Editing.AddTracksAsync(mirror.Id, [Native("m2")]));
         Assert.Single(mirror.Items);
         Assert.Equal("m1", Assert.Single(fixture.Provider.Remotes["p1"].Tracks).Id.RemoteId);
 
@@ -244,15 +246,15 @@ public sealed class PlaylistEditingTests
             expectedAccountId: target.AccountId));
         Assert.True(fixture.Sync.CanEditMembership(mirror.Id));
         Assert.False(fixture.Sync.IsOnlineEditable(mirror.Id));
-        var result = await fixture.Sync.AddTracksAsync(mirror.Id, [Native("a"), Native("a")]);
+        var result = await fixture.Editing.AddTracksAsync(mirror.Id, [Native("a"), Native("a")]);
         Assert.Equal(1, result.Modified);
         Assert.True(result.LocalRefreshed);
-        Assert.Equal(0, (await fixture.Sync.AddTracksAsync(mirror.Id, [Native("a")])).Modified);
+        Assert.Equal(0, (await fixture.Editing.AddTracksAsync(mirror.Id, [Native("a")])).Modified);
         Assert.Single(fixture.Provider.Added);
         await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Sync.DeleteOnlinePlaylistAsync(mirror.Id));
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             fixture.Sync.UpdateOnlinePlaylistAsync(mirror.Id, "Renamed", null));
-        await fixture.Sync.RemoveItemsAsync(mirror.Id, [Assert.Single(mirror.Items).Id]);
+        await fixture.Editing.RemoveItemsAsync(mirror.Id, [Assert.Single(mirror.Items).Id]);
         Assert.Empty(mirror.Items);
         Assert.Empty(fixture.Provider.Remotes["likes"].Tracks);
     }
@@ -277,9 +279,9 @@ public sealed class PlaylistEditingTests
         fixture.Provider.AddRemote("p1", "Trips", Native("old"));
         var playlist = await fixture.Sync.LinkEditableAsync(fixture.Provider.Id, "p1");
         fixture.Provider.IgnoreWrite = true;
-        var added = await fixture.Sync.AddTracksAsync(playlist.Id, [Native("new")]);
+        var added = await fixture.Editing.AddTracksAsync(playlist.Id, [Native("new")]);
         Assert.False(added.LocalRefreshed);
-        var removed = await fixture.Sync.RemoveItemsAsync(playlist.Id, [Assert.Single(playlist.Items).Id]);
+        var removed = await fixture.Editing.RemoveItemsAsync(playlist.Id, [Assert.Single(playlist.Items).Id]);
         Assert.False(removed.LocalRefreshed);
         Assert.Equal("old", Assert.Single(playlist.Items).Track.Id.RemoteId);
     }
@@ -296,6 +298,153 @@ public sealed class PlaylistEditingTests
         var index = new TrackIdentity.Index([Edition("1")]);
         Assert.False(index.Contains(Edition("2")));
         Assert.True(index.Contains(Edition("1")));
+    }
+
+    private static readonly ExternalMusicIdentity A = new([new("qqmusic", "A", "song-mid"), new("qqmusic", "101", "song-id")]);
+    private static readonly ExternalMusicIdentity B = new([new("qqmusic", "B", "song-mid"), new("qqmusic", "102", "song-id")]);
+    private static Track Alternatives() => NeteaseSource() with { ExternalIdentities = [A, B] };
+
+    [Theory]
+    [InlineData("B", "B")]
+    [InlineData("unrelated", "A")]
+    [InlineData(null, "A")]
+    public async Task PlayingSourceSelectsOneCompleteGroupWithoutMixingIds(string? playing, string expected)
+    {
+        using var fixture = new Fixture();
+        fixture.Provider.AddRemote("p1", "Likes");
+        var mirror = await fixture.Sync.LinkEditableAsync("qqmusic", "p1");
+        var track = Alternatives();
+        var preferred = playing switch
+        {
+            "B" => B,
+            null => null,
+            _ => NeteaseSource().ExternalIdentities[0]
+        };
+        var state = fixture.Favorites.Inspect(mirror.Id, track);
+        Assert.Equal(FavoriteStatus.NotFavorite, state.Status);
+        var change = await fixture.Favorites.ChangeAsync(state, new(track, preferred), null, "Local", false, null, null, default);
+        Assert.True(change!.Outcome.LocalRefreshed);
+        var added = Assert.Single(fixture.Provider.Added);
+        Assert.Equal(expected == "B" ? B : A, Assert.Single(added.ExternalIdentities));
+        Assert.Equal(FavoriteStatus.Favorite, fixture.Favorites.Inspect(mirror.Id, track).Status);
+    }
+
+    [Fact]
+    public async Task CachedPlaybackOverridesNativeDefaultOnlyWhenItMatchesTheCurrentSong()
+    {
+        using var fixture = new Fixture();
+        var track = Native("A") with { ExternalIdentities = [B, A] };
+        var source = new PlaybackSourceDetails(new FilePlaybackSource("cached"), null, B.Ids[0], true) { Identity = B };
+        var snapshot = new PlaybackSessionSnapshot(PlaybackState.Playing, track, new(TimeSpan.Zero, null),
+            default, 0, 1, null, SourceDetails: source);
+        var request = FavoriteRequest.FromPlayback(snapshot)!;
+        Assert.Equal([A, B], PlaylistRecordingResolver.GetCandidates(fixture.Provider, track));
+        fixture.Provider.AddRemote("p1", "Likes");
+        var mirror = await fixture.Sync.LinkEditableAsync("qqmusic", "p1");
+        await fixture.Editing.AddTracksAsync(mirror.Id, [request.Track], preferred: request.Preferred);
+        Assert.Equal("B", Assert.Single(fixture.Provider.Added).Id.RemoteId);
+    }
+
+    [Fact]
+    public async Task DuplicateLinksTheActualSecondMemberAndRemovalUsesThatMember()
+    {
+        using var fixture = new Fixture();
+        fixture.Provider.AddRemote("p1", "Likes", Native("B") with { ExternalIdentities = [B] });
+        var mirror = await fixture.Sync.LinkEditableAsync("qqmusic", "p1");
+        var track = Alternatives();
+        var add = await fixture.Editing.AddTracksAsync(mirror.Id, [track]);
+        Assert.Equal(0, add.Modified);
+        Assert.Empty(fixture.Provider.Added);
+        Assert.True(TrackIdentity.Contains(mirror, NeteaseSource()));
+        var state = fixture.Favorites.Inspect(mirror.Id, track);
+        Assert.Single(state.Members);
+        await fixture.Favorites.ChangeAsync(state, new(track, A), null, "Local", false, null, null, default);
+        Assert.Equal("B", Assert.Single(fixture.Provider.Removed).Id.RemoteId);
+        Assert.Empty(mirror.Items);
+    }
+
+    [Fact]
+    public async Task AmbiguousRemovalRequiresExplicitSingleMemberAndRechecksTheAccount()
+    {
+        using var fixture = new Fixture();
+        fixture.Provider.AddRemote("p1", "Likes", Native("A") with { ExternalIdentities = [A] },
+            Native("B") with { ExternalIdentities = [B] });
+        var mirror = await fixture.Sync.LinkEditableAsync("qqmusic", "p1");
+        var track = Alternatives();
+        var state = fixture.Favorites.Inspect(mirror.Id, track);
+        Assert.Equal(FavoriteStatus.Ambiguous, state.Status);
+        Assert.Equal(2, state.Members.Count);
+        var selection = state.Members[1].Id;
+        Task<FavoriteChange?> Choose(Guid? selected) => fixture.Favorites.ChangeAsync(state, new(track, A),
+            null, "Local", false, _ => Task.FromResult(selected), null, default);
+        Assert.Null(await Choose(null));
+        Assert.Null(await Choose(Guid.NewGuid()));
+        var original = fixture.Provider.State;
+        fixture.Provider.State = new(true, "Other", "other");
+        Assert.Equal(FavoriteStatus.Unavailable, fixture.Favorites.Inspect(mirror.Id, track).Status);
+        Assert.Null(await Choose(selection));
+        Assert.Empty(fixture.Provider.Removed);
+        fixture.Provider.State = original;
+        Assert.True((await Choose(selection))!.Removed);
+        Assert.Equal("B", Assert.Single(fixture.Provider.Removed).Id.RemoteId);
+        Assert.Equal("A", Assert.Single(mirror.Items).Track.Id.RemoteId);
+        Assert.True(fixture.Favorites.Inspect(mirror.Id, track).IsFavorite);
+    }
+
+    [Fact]
+    public async Task FirstFavoriteKeepsTheOriginalTrackAndRemovingOneLocalOccurrenceLeavesTheOther()
+    {
+        using var fixture = new Fixture();
+        var track = Alternatives();
+        var request = new FavoriteRequest(track, B);
+        var first = await fixture.Favorites.ChangeAsync(fixture.Favorites.Inspect(null, track),
+            request, null, "Local", false, null, null, default);
+        var local = first!.Outcome.Playlist!;
+        Assert.True(first.Created);
+        Assert.Same(track, Assert.Single(local.Items).Track);
+        var second = fixture.Playlists.Add(local.Id, track);
+        var state = fixture.Favorites.Inspect(local.Id, track);
+        Assert.Equal(FavoriteStatus.Ambiguous, state.Status);
+        await fixture.Favorites.ChangeAsync(state, request, null, "Local", false,
+            _ => Task.FromResult<Guid?>(second.Id), null, default);
+        Assert.NotEqual(second.Id, Assert.Single(local.Items).Id);
+        Assert.Empty(fixture.Provider.Added);
+        Assert.Empty(fixture.Provider.Removed);
+    }
+
+    [Fact]
+    public async Task LegacyNativeAliasCanBeWrittenWithoutSearching()
+    {
+        using var fixture = new Fixture(withMetadata: true);
+        fixture.Provider.AddRemote("p1", "Likes");
+        var mirror = await fixture.Sync.LinkEditableAsync("qqmusic", "p1");
+        var track = NeteaseSource() with { ExternalIds = [new("qqmusic", "A", "track-id")] };
+        await fixture.Editing.AddTracksAsync(mirror.Id, [track]);
+        Assert.Equal("A", Assert.Single(fixture.Provider.Added).Id.RemoteId);
+        Assert.Empty(fixture.Provider.Searches);
+    }
+
+    [Fact]
+    public async Task AmbiguousRemoteOccurrenceCannotDeleteAnotherCopyOfTheSameId()
+    {
+        using var fixture = new Fixture();
+        fixture.Provider.AddRemote("p1", "Likes", Native("A"), Native("A"));
+        var mirror = await fixture.Sync.LinkEditableAsync("qqmusic", "p1");
+        await Assert.ThrowsAsync<ProviderException>(() =>
+            fixture.Editing.RemoveItemsAsync(mirror.Id, [mirror.Items[0].Id]));
+        Assert.Empty(fixture.Provider.Removed);
+    }
+
+    [Fact]
+    public async Task OnlyNonRecordingMetadataDoesNotPreventCatalogMatching()
+    {
+        using var fixture = new Fixture(withMetadata: true);
+        fixture.Provider.Catalog.Add(Native("found"));
+        fixture.Provider.AddRemote("p1", "Likes");
+        var mirror = await fixture.Sync.LinkEditableAsync("qqmusic", "p1");
+        var track = NeteaseSource() with { ExternalIds = [new("qqmusic", "album", "album-id")] };
+        await fixture.Editing.AddTracksAsync(mirror.Id, [track]);
+        Assert.Equal("found", Assert.Single(fixture.Provider.Added).Id.RemoteId);
     }
 
     private static Track NeteaseSource() => new()
@@ -319,6 +468,8 @@ public sealed class PlaylistEditingTests
         public LibraryService Library { get; }
         public PlaylistService Playlists { get; }
         public PlaylistSyncService Sync { get; }
+        public PlaylistEditingService Editing { get; }
+        public FavoriteService Favorites { get; }
 
         public Fixture(bool withMetadata = false)
         {
@@ -329,8 +480,9 @@ public sealed class PlaylistEditingTests
             var folders = new FolderImportService(AudioFormats.Extensions, Playlists, () => Root,
                 NullLogger<FolderImportService>.Instance);
             var metadata = withMetadata ? new MetadataService(registry, new TrackLookupService(registry)) : null;
-            Sync = new PlaylistSyncService(Library, Playlists, new ImportService(registry, Playlists), folders, registry,
-                metadata);
+            Sync = new PlaylistSyncService(Library, Playlists, new ImportService(registry, Playlists), folders, registry);
+            Editing = new(Sync, Library, Playlists, new PlaylistRecordingResolver(metadata));
+            Favorites = new(Library, Playlists, Sync, Editing);
         }
 
         public void Dispose() => Directory.Delete(Root, recursive: true);
@@ -357,6 +509,14 @@ public sealed class PlaylistEditingTests
         public ProviderDescriptor Descriptor => new("QQ Music", "Editing tests");
         public AuthenticationState State { get; set; } = new(true, "User", "account");
         public Dictionary<string, RemotePlaylist> Remotes { get; } = [];
+        public IReadOnlyList<MusicIdScheme> AcceptedPlaylistIdSchemes { get; } = [new("qqmusic", "song-mid"), new("qqmusic", "song-id")];
+        public ExternalMusicId GetNativePlaylistId(string remoteId) => new(Id, remoteId, "song-mid");
+        private Track AsTrack(ExternalMusicIdentity identity) => new()
+        {
+            Id = new(Id, identity.GetValue("song-mid") ?? identity.GetValue("song-id")!),
+            Title = "Song", ExternalIdentities = [identity]
+        };
+
         public List<Track> Added { get; } = [];
         public List<Track> Removed { get; } = [];
         public List<Track> Catalog { get; } = [];
@@ -418,23 +578,25 @@ public sealed class PlaylistEditingTests
             return Task.CompletedTask;
         }
 
-        public Task AddTracksAsync(string userId, string playlistId, IReadOnlyList<Track> tracks,
+        public Task AddTracksAsync(string userId, string playlistId, IReadOnlyList<ExternalMusicIdentity> recordings,
             CancellationToken cancellationToken = default)
         {
             if (Verify(userId) is { } error) return Task.FromException(error);
             if (FailAdd) return Task.FromException(new ProviderException("Rejected"));
             if (IgnoreWrite) return Task.CompletedTask;
+            var tracks = recordings.Select(AsTrack).ToArray();
             Added.AddRange(tracks);
             var playlist = Remotes[playlistId];
             Remotes[playlistId] = playlist with { Tracks = [.. playlist.Tracks, .. tracks] };
             return Task.CompletedTask;
         }
 
-        public Task RemoveTracksAsync(string userId, string playlistId, IReadOnlyList<Track> tracks,
+        public Task RemoveTracksAsync(string userId, string playlistId, IReadOnlyList<ExternalMusicIdentity> recordings,
             CancellationToken cancellationToken = default)
         {
             if (Verify(userId) is { } error) return Task.FromException(error);
             if (IgnoreWrite) return Task.CompletedTask;
+            var tracks = recordings.Select(AsTrack).ToArray();
             Removed.AddRange(tracks);
             var playlist = Remotes[playlistId];
             Remotes[playlistId] = playlist with

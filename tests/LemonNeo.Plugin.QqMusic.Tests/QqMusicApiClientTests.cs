@@ -11,15 +11,15 @@ namespace LemonNeo.Plugin.QqMusic.Tests;
 
 public sealed class QqMusicApiClientTests
 {
-    private static readonly QqMusicCredentials Authentication = new("test-cookie", "1234", 5381);
+    private static readonly QqMusicCredentials Authentication = new("test-cookie", "1234", 5381, "0123456789");
 
     private const string Favorites = """{"code":0,"req":{"code":0,"data":{"v_playlist":[{"tid":718,"dirId":201,"dirName":"我喜欢"}]}}}""";
     private const string Detail = """{"code":0,"req":{"code":0,"data":{"track_info":{"mid":"SongMid","id":377,"type":7}}}}""";
-    // Deliberately stale cached Gtk and three different tickets.
+    // Deliberately stale cached Gtk and distinct tickets.
     private static readonly QqMusicCredentials MusicSession = new(
-        "p_skey=sso-test; musickey=rpc-test; qqmusic_key=rpc-test; qm_keyst=web-test; uin=1234", "1234", 5381);
-    private static readonly Track FavoriteSong = new() { Id = new("qqmusic", "SongMid"), Title = "Song",
-        ExternalIds = [new("qqmusic", "SongMid", "song-mid"), new("qqmusic", "377", "song-id")] };
+        "tmeLoginType=2; musickey=rpc-test; qqmusic_key=rpc-test; qm_keyst=web-test; uin=1234", "1234", 5381, "0123456789");
+    private static readonly ExternalMusicIdentity FavoriteSong = new(
+        [new("qqmusic", "SongMid", "song-mid"), new("qqmusic", "377", "song-id")]);
 
     [Theory]
     [InlineData(true, "AddSonglist")]
@@ -111,7 +111,7 @@ public sealed class QqMusicApiClientTests
                 Assert.False(comm.TryGetProperty("authst", out _));
                 Assert.Equal("one-time", rpc.GetProperty("param").GetProperty("code").GetString());
                 uid = comm.GetProperty("uid").GetString();
-                Assert.Matches("^[0-9]{10}$", uid);
+                Assert.Equal("0123456789", uid);
                 var response = Json("""{"code":0,"req_0":{"code":0,"data":{"musicid":1234,"musickey":"rpc","refresh_key":"refresh"}}}""");
                 response.Headers.TryAddWithoutValidation("Set-Cookie", "qm_keyst=web; Domain=y.qq.com; Path=/; Secure");
                 return response;
@@ -127,12 +127,12 @@ public sealed class QqMusicApiClientTests
             return Json("""{"code":0,"req_0":{"code":0,"data":{"musicid":1234,"musickey":"rotated"}}}""");
         });
         var api = new QqMusicApiClient(http);
-        var first = await api.MobileLoginAsync(type, new { code = "one-time" }, default);
+        var first = await api.MobileLoginAsync(type, new { code = "one-time" }, "0123456789", default);
         Assert.Equal(uid, first.MobileUid);
         Assert.Contains("qm_keyst=web", first.Cookie);
         Assert.Contains("qm_refresh_key=refresh", first.Cookie);
         var restored = JsonSerializer.Deserialize<QqMusicCredentials>(JsonSerializer.Serialize(first))!;
-        var updated = await api.MobileLoginAsync(type, new { refresh_key = "refresh" }, default, restored);
+        var updated = await api.MobileLoginAsync(type, new { refresh_key = "refresh" }, restored.MobileUid, default, restored);
         Assert.Equal(uid, updated.MobileUid);
         Assert.Equal("rotated", QqMusicUserPlugin.MobileLogin(updated).Key);
         Assert.DoesNotContain("qm_keyst=web", updated.Cookie);
@@ -149,12 +149,11 @@ public sealed class QqMusicApiClientTests
         var count = 0;
         using var http = CreateClient(_ => { count++; return Json(response); });
         await Assert.ThrowsAsync<ProviderException>(() =>
-            new QqMusicApiClient(http).MobileLoginAsync(2, new { code = "one-time" }, default));
+            new QqMusicApiClient(http).MobileLoginAsync(2, new { code = "one-time" }, "0123456789", default));
         Assert.Equal(1, count);
     }
 
     [Theory]
-    [InlineData("""{"code":0,"req_0":{"code":1000}}""")]
     [InlineData("""{"code":80105}""")]
     [InlineData("""{"code":0,"req_0":{"code":80105,"data":{"retCode":0}}}""")]
     [InlineData("""{"code":0,"req_0":{"code":0,"data":{"retCode":4}}}""")]
@@ -171,7 +170,6 @@ public sealed class QqMusicApiClientTests
             var body = request.Content!.ReadAsStringAsync().Result;
             if (body.Contains("GetPlaylistByUin")) return Json(Favorites);
             if (body.Contains("get_song_detail_yqq")) return Json(Detail);
-            if (body.Contains("IsSongFanByMid")) return Json("""{"code":1000}""");
             writes++;
             return Json(response);
         });
@@ -182,37 +180,24 @@ public sealed class QqMusicApiClientTests
     }
 
     [Theory]
-    [InlineData("true", true)]
-    [InlineData("false", false)]
-    [InlineData("null", false)]
-    public async Task RejectedAddReadsOnlyTheRequestedMidAndNeverRepeatsTheWrite(string status, bool present)
+    [InlineData(true, "AddSonglist")]
+    [InlineData(false, "DelSonglist")]
+    public async Task RejectedFavoriteReportsOnlyTheOriginalError(bool add, string method)
     {
-        var reads = 0;
-        var writes = 0;
+        var requests = 0;
         using var http = CreateClient(request =>
         {
             var body = request.Content!.ReadAsStringAsync().Result;
+            requests++;
             if (body.Contains("GetPlaylistByUin")) return Json(Favorites);
             if (body.Contains("get_song_detail_yqq")) return Json(Detail);
-            if (body.Contains("IsSongFanByMid"))
-            {
-                reads++;
-                Assert.Contains("\"v_songMid\":[\"SongMid\"]", body);
-                Assert.Contains("\"authst\":\"rpc-test\"", body);
-                return Json("{\"code\":0,\"req_0\":{\"code\":0,\"data\":{\"m_fan\":{\"Other\":true,\"SongMid\":" + status + "}}}}");
-            }
-            writes++;
+            Assert.Contains(method, body);
             return Json("""{"code":0,"req_0":{"code":80105,"data":{"retCode":0}}}""");
         });
-        var task = new QqMusicApiClient(http).ChangePlaylistTracksAsync(MusicSession, "playlist:718", [FavoriteSong], true, default);
-        if (present) await task;
-        else
-        {
-            var error = await Assert.ThrowsAsync<ProviderException>(() => task);
-            Assert.Contains(status == "false" ? "未在" : "未能核实", error.Message);
-        }
-        Assert.Equal(1, reads);
-        Assert.Equal(1, writes);
+        var error = await Assert.ThrowsAsync<ProviderException>(() => new QqMusicApiClient(http)
+            .ChangePlaylistTracksAsync(MusicSession, "playlist:718", [FavoriteSong], add, default));
+        Assert.Equal($"QQ Music {method} API returned code 80105.", error.Message);
+        Assert.Equal(3, requests);
     }
 
     [Fact]
@@ -264,7 +249,7 @@ public sealed class QqMusicApiClientTests
         var record = new ListeningRecord(new([new("qqmusic", "377", "song-id")]),
             TimeSpan.FromSeconds(32.5), TimeSpan.FromSeconds(205), false);
         await Assert.ThrowsAsync<ProviderException>(() =>
-            api.SendListeningAsync(new("qm_keyst=test", "1234", 5381), record, default));
+            api.SendListeningAsync(new("qm_keyst=test; musickey=test; tmeLoginType=2", "1234", 5381, "0123456789"), record, default));
         using var content = new GZipStream(new MemoryStream(await payload!), CompressionMode.Decompress);
         var item = XElement.Load(content).Element("item")!;
         Assert.Equal("377", item.Attribute("songid")?.Value);
@@ -310,32 +295,15 @@ public sealed class QqMusicApiClientTests
     }
 
     [Fact]
-    public async Task ReadsNativeProfileCountsAndCoversWithoutFetchingDetails()
+    public async Task ReadsAccountDetailsFromProfile()
     {
-        var requests = 0;
-        using var http = CreateClient(_ =>
-        {
-            requests++;
-            return Json("""
-                {"code":0,"data":{
-                  "creator":{"nick":"Test user"},
-                  "mymusic":[{"type":1,"id":"100","title":"Liked","num0":788,"picurl":"//y.gtimg.cn/liked.jpg"}],
-                  "mydiss":{"list":[
-                    {"dissid":200,"title":"First","picurl":"http://y.gtimg.cn/created.jpg"},
-                    {"dissid":"300","title":"Second","songnum":0}
-                  ]}
-                }}
-                """);
-        });
-
+        using var http = CreateClient(_ => Json("""
+            {"code":0,"data":{"creator":{"nick":"Test user","headpic":"//y.gtimg.cn/avatar.jpg"}}}
+            """));
         var profile = await new QqMusicApiClient(http).GetProfileAsync(Authentication, default);
-
-        Assert.Equal(1, requests);
-        Assert.Equal(["playlist:100", "playlist:200", "playlist:300"], profile.CreatedPlaylists.Select(p => p.Id));
-        Assert.Equal([788, null, 0], profile.CreatedPlaylists.Select(p => p.TrackCount));
-        Assert.Equal("https://y.gtimg.cn/liked.jpg", profile.CreatedPlaylists[0].ArtworkUri?.AbsoluteUri);
-        Assert.Equal("https://y.gtimg.cn/created.jpg", profile.CreatedPlaylists[1].ArtworkUri?.AbsoluteUri);
-        Assert.Null(profile.CreatedPlaylists[2].ArtworkUri);
+        Assert.Equal("1234", profile.UserId);
+        Assert.Equal("Test user", profile.Nickname);
+        Assert.Equal("https://y.gtimg.cn/avatar.jpg", profile.AvatarUri?.AbsoluteUri);
     }
 
     [Fact]

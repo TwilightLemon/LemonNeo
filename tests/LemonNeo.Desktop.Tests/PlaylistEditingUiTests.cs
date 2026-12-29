@@ -110,6 +110,21 @@ public sealed class PlaylistEditingUiTests
                     Assert.True(button.Bounds.Width > 0);
                     Assert.True(button.IsEnabled);
 
+                    var matches = new[] { local.Items[0], host.Get<PlaylistService>().Add(local.Id, selected) };
+                    var conflict = new FavoriteMemberDialog(matches);
+                    var removal = conflict.ShowDialog<Guid?>(window);
+                    var removeButton = conflict.FindControl<Button>("RemoveButton")!;
+                    Assert.False(removeButton.IsEnabled);
+                    conflict.FindControl<ListBox>("Members")!.SelectedIndex = 1;
+                    Assert.True(removeButton.IsEnabled);
+                    removeButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                    Assert.Equal(matches[1].Id, await removal);
+                    var cancel = new FavoriteMemberDialog(matches);
+                    var cancelled = cancel.ShowDialog<Guid?>(window);
+                    cancel.FindControl<Button>("CancelButton")!.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                    Assert.Null(await cancelled);
+                    host.Get<PlaylistService>().Remove(local.Id, matches[1].Id);
+
                     var move = new PlaylistPickerDialog(shell, [track], local.Id);
                     move.Show(window);
                     Assert.Empty(move.FindControl<StackPanel>("Rows")!.Children);
@@ -154,6 +169,14 @@ public sealed class PlaylistEditingUiTests
         public string Id => "kugou";
         public ProviderDescriptor Descriptor => new("Kugou Music", "Editing test");
         public AuthenticationState State { get; } = new(true, "Tester", "42");
+        public IReadOnlyList<MusicIdScheme> AcceptedPlaylistIdSchemes { get; } = [new("kugou", "song-id")];
+        public ExternalMusicId GetNativePlaylistId(string remoteId) => new(Id, remoteId, "song-id");
+        private Track AsTrack(ExternalMusicIdentity identity) => new()
+        {
+            Id = new(Id, identity.GetValue("song-id") ?? identity.GetValue("song-id")!),
+            Title = "Song", ExternalIdentities = [identity]
+        };
+
         public List<Track> Added { get; } = [];
         public List<Track> Removed { get; } = [];
 
@@ -188,18 +211,20 @@ public sealed class PlaylistEditingUiTests
             return Task.CompletedTask;
         }
 
-        public Task AddTracksAsync(string userId, string playlistId, IReadOnlyList<Track> tracks,
+        public Task AddTracksAsync(string userId, string playlistId, IReadOnlyList<ExternalMusicIdentity> recordings,
             CancellationToken cancellationToken = default)
         {
+            var tracks = recordings.Select(AsTrack).ToArray();
             Added.AddRange(tracks);
             var remote = _remotes[playlistId];
             _remotes[playlistId] = remote with { Tracks = [.. remote.Tracks, .. tracks] };
             return Task.CompletedTask;
         }
 
-        public Task RemoveTracksAsync(string userId, string playlistId, IReadOnlyList<Track> tracks,
+        public Task RemoveTracksAsync(string userId, string playlistId, IReadOnlyList<ExternalMusicIdentity> recordings,
             CancellationToken cancellationToken = default)
         {
+            var tracks = recordings.Select(AsTrack).ToArray();
             Removed.AddRange(tracks);
             var remote = _remotes[playlistId];
             _remotes[playlistId] = remote with

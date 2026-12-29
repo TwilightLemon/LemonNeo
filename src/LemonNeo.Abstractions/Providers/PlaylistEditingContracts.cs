@@ -8,6 +8,12 @@ namespace LemonNeo.Abstractions.Providers;
 /// </summary>
 public interface IEditablePlaylistProvider : IPlaylistProvider, IMusicProvider, IAuthenticationProvider
 {
+    /// <summary>Recording ID schemes accepted by membership writes, in preferred order.</summary>
+    IReadOnlyList<MusicIdScheme> AcceptedPlaylistIdSchemes { get; }
+
+    /// <summary>Classify a native Track.Id.RemoteId without searching or selecting another recording.</summary>
+    ExternalMusicId? GetNativePlaylistId(string remoteId);
+
     /// <summary>Owned playlists that accept songs, including explicitly identified personal favorites.</summary>
     Task<IReadOnlyList<RemotePlaylistSummary>> GetEditablePlaylistsAsync(string userId, CancellationToken cancellationToken = default);
 
@@ -19,10 +25,12 @@ public interface IEditablePlaylistProvider : IPlaylistProvider, IMusicProvider, 
 
     Task DeletePlaylistAsync(string userId, string playlistId, CancellationToken cancellationToken = default);
 
-    /// <summary>Appends tracks the provider can identify natively. Ordering on the service is preserved when supported.</summary>
-    Task AddTracksAsync(string userId, string playlistId, IReadOnlyList<Track> tracks,
+    /// <summary>The host selects exactly one identity per recording. The plugin may complete its IDs by
+    /// exact lookup only. Never substitute a different recording.</summary>
+    Task AddTracksAsync(string userId, string playlistId, IReadOnlyList<ExternalMusicIdentity> recordings,
         CancellationToken cancellationToken = default);
 
-    Task RemoveTracksAsync(string userId, string playlistId, IReadOnlyList<Track> tracks,
+    /// <summary>Remove the identities of the actual remote playlist members selected by the host.</summary>
+    Task RemoveTracksAsync(string userId, string playlistId, IReadOnlyList<ExternalMusicIdentity> recordings,
         CancellationToken cancellationToken = default);
 }

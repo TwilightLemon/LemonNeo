@@ -1,4 +1,3 @@
-using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
@@ -28,7 +27,8 @@ public sealed partial class QqMusicUserPlugin
         Required(_api).GetArtistAsync(artistId, cancellationToken);
 }
 
-internal sealed class QqSessionExpiredException() : LemonNeoException("The QQ Music session has expired.");
+internal sealed class QqSessionExpiredException(string operation, long code)
+    : LemonNeoException($"QQ Music {operation} API returned code {code}.");
 
 internal sealed partial class QqMusicApiClient
 {
@@ -36,7 +36,7 @@ internal sealed partial class QqMusicApiClient
     private static readonly JsonSerializerOptions RpcJson = new() { TypeInfoResolver = new DefaultJsonTypeInfoResolver() };
 
     public async Task<JsonElement> CallAsync(string module, string method, object parameters, CancellationToken ct,
-        string? cookie = null, string userId = "0", int? loginType = null, CookieContainer? responseCookies = null,
+        string? cookie = null, string userId = "0", int? loginType = null,
         string responseKey = "req", string? musicKey = null)
     {
         var comm = new Dictionary<string, object>
@@ -90,18 +90,18 @@ internal sealed partial class QqMusicApiClient
         using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         if (!response.IsSuccessStatusCode)
             throw new ProviderException($"QQ Music returned HTTP {(int)response.StatusCode}.");
-        if (responseCookies is not null && response.Headers.TryGetValues("Set-Cookie", out var updates))
-            foreach (var update in updates)
-                responseCookies.SetCookies(RpcUri, update);
         await using var stream = await response.Content.ReadAsStreamAsync(ct);
         using var document = await ReadRpcJsonAsync(stream, ct);
-        EnsureApiSuccess(document.RootElement, method);
+        EnsureRpcStatus(document.RootElement, method, required: musicKey is not null);
         if (!TryGetObject(document.RootElement, out var result, responseKey))
             throw new ProviderException($"QQ Music returned no response for {method}.");
-        EnsureApiSuccess(result, method);
+        EnsureRpcStatus(result, method, required: musicKey is not null);
+        var hasData = TryGetObject(result, out var data, "data");
+        if (hasData && musicKey is not null)
+            EnsureRpcStatus(data, method, required: false);
         // Playlist writes can acknowledge the operation on either the request node or its data.
         if (musicKey is not null) return result.Clone();
-        return TryGetObject(result, out var data, "data") ? data.Clone() : default;
+        return hasData ? data.Clone() : default;
     }
 
     private static async Task<JsonDocument> ReadRpcJsonAsync(Stream stream, CancellationToken cancellationToken)

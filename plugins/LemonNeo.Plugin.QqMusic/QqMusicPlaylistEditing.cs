@@ -10,6 +10,13 @@ internal sealed record QqOwnedPlaylist(RemotePlaylistSummary Summary, string Dir
 
 public sealed partial class QqMusicUserPlugin
 {
+    public IReadOnlyList<MusicIdScheme> AcceptedPlaylistIdSchemes { get; } =
+        [new(ProviderId, "song-mid"), new(ProviderId, "song-id")];
+
+    public ExternalMusicId? GetNativePlaylistId(string remoteId) =>
+        string.IsNullOrWhiteSpace(remoteId) ? null :
+            new(ProviderId, remoteId, remoteId.All(char.IsAsciiDigit) ? "song-id" : "song-mid");
+
     public Task<IReadOnlyList<RemotePlaylistSummary>> GetEditablePlaylistsAsync(string userId,
         CancellationToken cancellationToken = default) =>
         OwnedAccountAsync(userId, async (api, session, ct) => (IReadOnlyList<RemotePlaylistSummary>)
@@ -48,21 +55,21 @@ public sealed partial class QqMusicUserPlugin
             return true;
         }, cancellationToken);
 
-    public Task AddTracksAsync(string userId, string playlistId, IReadOnlyList<Track> tracks,
+    public Task AddTracksAsync(string userId, string playlistId, IReadOnlyList<ExternalMusicIdentity> recordings,
         CancellationToken cancellationToken = default) =>
-        ChangeTracksAsync(userId, playlistId, tracks, add: true, cancellationToken);
+        ChangeTracksAsync(userId, playlistId, recordings, add: true, cancellationToken);
 
-    public Task RemoveTracksAsync(string userId, string playlistId, IReadOnlyList<Track> tracks,
+    public Task RemoveTracksAsync(string userId, string playlistId, IReadOnlyList<ExternalMusicIdentity> recordings,
         CancellationToken cancellationToken = default) =>
-        ChangeTracksAsync(userId, playlistId, tracks, add: false, cancellationToken);
+        ChangeTracksAsync(userId, playlistId, recordings, add: false, cancellationToken);
 
-    private Task ChangeTracksAsync(string userId, string playlistId, IReadOnlyList<Track> tracks, bool add,
+    private Task ChangeTracksAsync(string userId, string playlistId, IReadOnlyList<ExternalMusicIdentity> recordings, bool add,
         CancellationToken cancellationToken)
     {
-        if (tracks.Count == 0) return Task.CompletedTask;
+        if (recordings.Count == 0) return Task.CompletedTask;
         return OwnedAccountAsync(userId, async (api, session, ct) =>
         {
-            await api.ChangePlaylistTracksAsync(session, playlistId, tracks, add, ct);
+            await api.ChangePlaylistTracksAsync(session, playlistId, recordings, add, ct);
             return true;
         }, cancellationToken);
     }
@@ -82,7 +89,6 @@ public sealed partial class QqMusicUserPlugin
 
 internal sealed partial class QqMusicApiClient
 {
-    private const string PlaylistEditFailed = "QQ Music rejected the playlist change.";
     private static bool IsFavoritesName(string name) => name is "我喜欢" or "我喜欢的音乐" or "喜欢的音乐";
 
     // The asset API, unlike the web profile, returns the directory id required by playlist writes.
@@ -91,6 +97,7 @@ internal sealed partial class QqMusicApiClient
     {
         var data = await CallAsync("music.musicasset.PlaylistBaseRead", "GetPlaylistByUin",
             new { uin = session.UserId }, ct, session.Cookie, session.UserId);
+        EnsureRpcStatus(data, "GetPlaylistByUin", required: false);
         if (!TryGetArray(data, out var rows, "v_playlist") &&
             !(TryGetObject(data, out var nested, "data") && TryGetArray(nested, out rows, "v_playlist")))
             throw new ProviderException("QQ Music returned no created playlist collection.");
@@ -157,20 +164,20 @@ internal sealed partial class QqMusicApiClient
     }
 
     internal async Task ChangePlaylistTracksAsync(QqMusicCredentials session, string playlistId,
-        IReadOnlyList<Track> tracks, bool add, CancellationToken ct)
+        IReadOnlyList<ExternalMusicIdentity> recordings, bool add, CancellationToken ct)
     {
         var owned = await EditablePlaylistAsync(session, playlistId, ct, membership: true);
         if (owned.Summary.IsFavorites)
         {
-            await ChangeFavoritesAsync(session, owned, tracks, add, ct);
+            await ChangeFavoritesAsync(session, owned, recordings, add, ct);
             return;
         }
 
         var tid = long.Parse(owned.Summary.Id["playlist:".Length..], CultureInfo.InvariantCulture);
-        var infos = new List<object>(tracks.Count);
-        foreach (var track in tracks)
+        var infos = new List<object>(recordings.Count);
+        foreach (var recording in recordings)
         {
-            var songId = await ResolveSongIdAsync(session, NativeIdentity(track), ct);
+            var songId = await ResolveSongIdAsync(session, recording, ct);
             infos.Add(new { songId, songType = 0 });
         }
         await WritePlaylistAsync(session, "music.musicasset.PlaylistDetailWrite",
@@ -196,16 +203,11 @@ internal sealed partial class QqMusicApiClient
         return owned;
     }
 
-    private async Task<JsonElement> WritePlaylistAsync(QqMusicCredentials session, string module, string method,
+    private Task<JsonElement> WritePlaylistAsync(QqMusicCredentials session, string module, string method,
         object parameters, CancellationToken ct)
     {
         var (key, type) = QqMusicUserPlugin.FeedbackLogin(session);
-        var result = await CallAsync(module, method, parameters, ct, session.Cookie, session.UserId, type,
+        return CallAsync(module, method, parameters, ct, session.Cookie, session.UserId, type,
             responseKey: "req_0", musicKey: key);
-        var status = TryGetObject(result, out var data, "data") ? ReadInt32(data, "retCode") : null;
-        status ??= ReadInt32(result, "retCode");
-        if (ReadInt32(result, "code") != 0 || status is not (null or 0))
-            throw new ProviderException(PlaylistEditFailed);
-        return result;
     }
 }

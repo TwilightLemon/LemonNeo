@@ -1,5 +1,6 @@
 using LemonNeo.Application.Library;
 using LemonNeo.Core.Music;
+using LemonNeo.Core.Library;
 using LemonNeo.Desktop.ViewModels.Shared;
 using LemonNeo.Desktop.ViewModels.Shell;
 using LemonNeo.Desktop.Views.Library;
@@ -8,13 +9,16 @@ namespace LemonNeo.Desktop.Views.Shell;
 
 public partial class MainWindow
 {
-    internal async Task PickPlaylistsAsync(Track[] tracks)
+    internal async Task PickPlaylistsAsync(Track[] tracks, ExternalMusicIdentity? preferred = null)
     {
         if (DataContext is not MainViewModel { CanInteract: true } shell || tracks.Length == 0) return;
+        if (preferred is null && tracks.Length == 1 &&
+            FavoriteRequest.FromPlayback(shell.Playback.Snapshot) is { } current && current.Track.Id == tracks[0].Id)
+            preferred = current.Preferred;
         var choice = await new PlaylistPickerDialog(shell, tracks).ShowDialog<PlaylistChoice?>(this);
         if (choice is not null)
             await shell.AddToTargetsAsync(tracks, choice.Targets, choice.Create, choice.AtStart,
-                (name, existing, batch) => ReviewIncomingAsync(shell, name, existing, batch));
+                (name, existing, batch) => ReviewIncomingAsync(shell, name, existing, batch), preferred);
     }
 
     private async Task<Track[]?> ReviewIncomingAsync(MainViewModel shell, string name, Track[] existing, Track[] incoming)
@@ -42,9 +46,12 @@ public partial class MainWindow
         await shell.MoveEntriesAsync(source, target, ids, choice.AtStart);
     }
 
+    private Task<Guid?> ChooseFavoriteMemberAsync(IReadOnlyList<PlaylistItem> members) =>
+        new FavoriteMemberDialog(members).ShowDialog<Guid?>(this);
+
     private async void OnQuickFavorite(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
     {
         if (DataContext is not MainViewModel shell) return;
-        await shell.ToggleQuickFavoriteAsync((name, existing, batch) => ReviewIncomingAsync(shell, name, existing, batch));
+        await shell.ToggleQuickFavoriteAsync((name, existing, batch) => ReviewIncomingAsync(shell, name, existing, batch), ChooseFavoriteMemberAsync);
     }
 }

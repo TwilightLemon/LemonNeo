@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using LemonNeo.Abstractions.Plugins;
 using LemonNeo.Abstractions.Providers;
-using LemonNeo.Abstractions.Settings;
 using LemonNeo.Abstractions.Storage;
 using LemonNeo.Core.Exceptions;
 using LemonNeo.Core.Music;
@@ -25,15 +24,11 @@ public sealed partial class QqMusicUserPlugin :
     ICatalogProvider
 {
     private const string ProviderId = "qqmusic";
-    private const string CookieKey = "y-qq-cookie";
-    private const string GtkKey = "g-tk";
     private QqMusicApiClient? _api;
     private QqMusicCredentials? _authentication;
     private ICredentialVault? _credentials;
     private ILogger<QqMusicUserPlugin>? _logger;
     private QqMusicPlaybackProvider? _playbackProvider;
-
-    private ISettingsScope? _settings;
 
     public AuthenticationState State { get; private set; } = new(false);
 
@@ -41,30 +36,20 @@ public sealed partial class QqMusicUserPlugin :
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult<IReadOnlyList<AuthMethod>>([AuthMethod.Browser, AuthMethod.Cookie]);
+        return Task.FromResult<IReadOnlyList<AuthMethod>>([AuthMethod.Browser]);
     }
 
-    public async Task<AuthenticationState> AuthenticateAsync(
+    public Task<AuthenticationState> AuthenticateAsync(
         AuthenticationRequest request,
-        CancellationToken cancellationToken = default)
-    {
-        if (request.Method != AuthMethod.Cookie ||
-            !request.Parameters.TryGetValue("cookie", out var rawCookie))
-            throw new ProviderException("QQ Music login requires a complete y.qq.com cookie string.");
-
-        return await SaveLoginAsync(ParseCookie(rawCookie), cancellationToken);
-    }
+        CancellationToken cancellationToken = default) =>
+        throw new ProviderException("Unsupported QQ Music authentication method.");
 
     public async Task SignOutAsync(CancellationToken cancellationToken = default)
     {
         await _sessionGate.WaitAsync(cancellationToken);
         try
         {
-            var credentials = Required(_credentials);
-            await credentials.DeleteSecretAsync(CookieKey, cancellationToken);
-            await credentials.DeleteSecretAsync(GtkKey, cancellationToken);
-            await credentials.DeleteSecretAsync(SessionKey, cancellationToken);
-            Required(_settings).Apply<AccountSettings>(_ => new AccountSettings());
+            await Required(_credentials).DeleteSecretAsync(SessionKey, cancellationToken);
             _authentication = null;
             State = new AuthenticationState(false);
         }
@@ -81,23 +66,18 @@ public sealed partial class QqMusicUserPlugin :
 
     public async ValueTask InitializeAsync(IPluginContext context, CancellationToken cancellationToken)
     {
-        _settings = context.Settings;
-        await _settings.RegisterAsync(nameof(AccountSettings), new AccountSettings(),
-            cancellationToken: cancellationToken);
-        _credentials = context.Credentials;
         _http = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false })
         {
             Timeout = TimeSpan.FromSeconds(15)
         };
-        _api = new QqMusicApiClient(_http);
         _logger = context.LoggerFactory.CreateLogger<QqMusicUserPlugin>();
 
-        await RestoreSessionAsync(cancellationToken);
+        await InitializeSessionAsync(context.Credentials, new QqMusicApiClient(_http), cancellationToken);
         var playbackClient = context.HttpClientFactory.CreateClient("LemonNeo.Plugin.QqMusic.Playback");
         playbackClient.Timeout = TimeSpan.FromSeconds(20);
         _playbackProvider = new QqMusicPlaybackProvider(
             playbackClient,
-            EnsureSessionAsync,
+            this,
             context.LoggerFactory.CreateLogger<QqMusicPlaybackProvider>());
         context.RegisterProvider(this);
         context.RegisterProvider(_playbackProvider);
@@ -112,7 +92,6 @@ public sealed partial class QqMusicUserPlugin :
         _http?.Dispose();
         _http = null;
         _playbackProvider = null;
-        _settings = null;
         _credentials = null;
         _logger = null;
         return ValueTask.CompletedTask;
@@ -128,31 +107,11 @@ public sealed partial class QqMusicUserPlugin :
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var api = Required(_api);
-        var (profile, created) = await WithSessionAsync(async (session, ct) =>
-        {
-            var profile = await api.GetProfileAsync(session, ct);
-            IReadOnlyList<RemotePlaylistSummary> created;
-            try
-            {
-                created = (await api.GetOwnedPlaylistsAsync(session, ct)).Select(item => item.Summary).ToArray();
-            }
-            catch (ProviderException)
-            {
-                // Editing needs the directory ids from the asset API, but browsing can still use the web profile.
-                created = profile.CreatedPlaylists.Select(item => item with { IsEditable = true }).ToArray();
-            }
-            if (profile.Favorites is { } favorites)
-                created = created.Select(item => item with
-                {
-                    IsFavorites = item.Id == favorites.Id,
-                    IsEditable = item.IsEditable && item.Id != favorites.Id
-                }).ToArray();
-            return (profile, created);
-        }, cancellationToken);
+        var created = await WithSessionAsync(api.GetOwnedPlaylistsAsync, cancellationToken);
         yield return new RemotePlaylistCollection(
             "created",
             "我创建的歌单",
-            created);
+            created.Select(item => item.Summary).ToArray());
 
         var followed = await WithSessionAsync(api.GetFollowedPlaylistsAsync, cancellationToken);
         yield return new RemotePlaylistCollection(
@@ -196,34 +155,21 @@ public sealed partial class QqMusicUserPlugin :
             {
                 var remote = await api.GetPlaylistAsync(session, remoteId, ct);
                 if (remote is null) return null;
-                try
+                var owned = (await api.GetOwnedPlaylistsAsync(session, ct))
+                    .FirstOrDefault(item => item.Summary.Id == remote.Id);
+                return owned is null ? remote : remote with
                 {
-                    var owned = (await api.GetOwnedPlaylistsAsync(session, ct))
-                        .FirstOrDefault(item => item.Summary.Id == remote.Id);
-                    if (owned is not null)
-                        remote = remote with
-                        {
-                            IsEditable = owned.Summary.IsEditable && !owned.Summary.IsFavorites,
-                            IsFavorites = owned.Summary.IsFavorites
-                        };
-                }
-                catch (ProviderException)
-                {
-                    // A readable playlist stays readable when ownership lookup is temporarily unavailable.
-                }
-                return remote;
+                    IsEditable = owned.Summary.IsEditable && !owned.Summary.IsFavorites,
+                    IsFavorites = owned.Summary.IsFavorites
+                };
             }, cancellationToken),
             "album" => WithSessionAsync((session, ct) => api.GetAlbumAsync(session, remoteId, ct), cancellationToken),
             _ => throw new ProviderException($"Unsupported QQ Music collection type '{kind}'.")
         };
     }
 
-    public Task<Track?> GetTrackAsync(
-        string trackId,
-        CancellationToken cancellationToken = default)
-    {
-        return Required(_api).GetTrackAsync(_authentication, trackId, cancellationToken);
-    }
+    public async Task<Track?> GetTrackAsync(string trackId, CancellationToken cancellationToken = default) =>
+        await Required(_api).GetTrackAsync(await EnsureSessionAsync(cancellationToken), trackId, cancellationToken);
 
     public static long CalculateGtk(string qqmusicKey)
     {
@@ -235,34 +181,6 @@ public sealed partial class QqMusicUserPlugin :
         }
 
         return hash & 0x7fffffff;
-    }
-
-    internal static QqMusicCredentials ParseCookie(string value)
-    {
-        var cookie = value.Trim();
-        if (cookie.StartsWith("Cookie:", StringComparison.OrdinalIgnoreCase))
-            cookie = cookie["Cookie:".Length..].Trim();
-
-        if (cookie.Length == 0 || cookie.Length > 65536 || cookie.IndexOfAny(['\r', '\n']) >= 0)
-            throw new ProviderException("The QQ Music cookie is empty or malformed.");
-
-        var values = ReadCookies(cookie);
-
-        var qqmusicKey = MusicKey(values) ??
-                         throw new ProviderException("The QQ Music cookie does not contain a music login.");
-
-        string? userId = null;
-        foreach (var cookieName in new[] { "uin", "wxuin" })
-            if (values.TryGetValue(cookieName, out var rawUserId) &&
-                TryNormalizeUserId(rawUserId, out var candidate))
-            {
-                userId = candidate;
-                break;
-            }
-
-        if (userId is null) throw new ProviderException("The QQ Music cookie does not contain a valid uin or wxuin.");
-
-        return new QqMusicCredentials(cookie, userId, CalculateGtk(qqmusicKey));
     }
 
     private static bool TryNormalizeUserId(string value, out string userId)

@@ -83,6 +83,9 @@ public sealed class KugouPlaylistEditingTests
             "/v7/get_all_list" => """
                 {"data":{"info":[{"listid":7,"list_create_userid":42,"name":"Mine","count":0}]}}
                 """,
+            "/kmr/v2/audio" => """
+                {"data":[{"mixsongid":4,"filename":"Artist - Song.mp3","hash":"1234567890abcdef1234567890abcdef","timelen":200000}]}
+                """,
             "/cloudlist.service/v6/add_song" => Capture(request, value => payload = value, """{"status":1}"""),
             _ => throw new InvalidOperationException()
         });
@@ -91,7 +94,7 @@ public sealed class KugouPlaylistEditingTests
             Id = new("kugou", "4"), Title = "Song", Duration = TimeSpan.FromSeconds(200),
             ExternalIds = [new("kugou", "4", "song-id"), new("kugou", "1234567890abcdef1234567890abcdef", "audio-hash")]
         };
-        await plugin.AddTracksAsync("42", "cloud:7", [track], default);
+        await plugin.AddTracksAsync("42", "cloud:7", track.ExternalIdentities, default);
         using var requestBody = JsonDocument.Parse(await payload!);
         var root = requestBody.RootElement;
         Assert.Equal("7", root.GetProperty("listid").GetString());
@@ -99,7 +102,23 @@ public sealed class KugouPlaylistEditingTests
         Assert.Equal("1234567890abcdef1234567890abcdef", song.GetProperty("hash").GetString());
         Assert.Equal(4, song.GetProperty("mixsongid").GetInt32());
         Assert.Equal(200000, song.GetProperty("timelen").GetInt32());
-        await Assert.ThrowsAsync<ProviderException>(() => plugin.AddTracksAsync("43", "cloud:7", [track], default));
+        await Assert.ThrowsAsync<ProviderException>(() => plugin.AddTracksAsync("43", "cloud:7", track.ExternalIdentities, default));
+    }
+
+    [Fact]
+    public async Task CannotReplaceTheChosenHashWithAnotherRecording()
+    {
+        var plugin = await CreateAsync(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/v7/get_all_list" => Lists,
+            "/kmr/v2/audio" => """
+                {"data":[{"mixsongid":4,"filename":"Artist - Song.mp3","hash":"1234567890abcdef1234567890abcdef"}]}
+                """,
+            _ => throw new InvalidOperationException("No write should be made.")
+        });
+        var recording = new ExternalMusicIdentity([new("kugou", "4", "song-id"),
+            new("kugou", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "audio-hash")]);
+        await Assert.ThrowsAsync<ProviderException>(() => plugin.AddTracksAsync("42", "cloud:3", [recording]));
     }
 
     [Fact]
@@ -121,7 +140,7 @@ public sealed class KugouPlaylistEditingTests
             ExternalIdentities = [new([new("kugou", "4", "song-id")]),
                 new([new("kugou", "5", "song-id"), new("kugou", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "audio-hash")])]
         };
-        await plugin.AddTracksAsync("42", "cloud:3", [song]);
+        await plugin.AddTracksAsync("42", "cloud:3", [song.ExternalIdentities[0]]);
         using var requestBody = JsonDocument.Parse(await payload!);
         Assert.Equal("3", requestBody.RootElement.GetProperty("listid").GetString());
         var added = requestBody.RootElement.GetProperty("data")[0];

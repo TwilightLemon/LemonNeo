@@ -11,26 +11,32 @@ public sealed partial class MainViewModel
 {
     internal LibraryPreferences Preferences => Context.Settings.Get<LibraryPreferences>();
 
-    private Playlist? FavoritePlaylist
+    private FavoriteService Favorites => _host.Get<FavoriteService>();
+    private Playlist? FavoritePlaylist => Favorites.Target(Preferences.FavoritePlaylistId);
+
+    public bool CanToggleFavorite => CanInteract && Playback.HasCurrentTrack;
+
+    public bool IsFavorite => Playback.Snapshot.CurrentTrack is { } track &&
+        Favorites.Inspect(Preferences.FavoritePlaylistId, track).IsFavorite;
+
+    public string QuickFavoriteLabel
     {
         get
         {
-            var id = Preferences.FavoritePlaylistId;
-            return Context.Playlists.FirstOrDefault(p => p.Id == id && _host.Get<PlaylistSyncService>().CanEditMembership(p.Id));
+            if (Playback.Snapshot.CurrentTrack is not { } track) return _text[LanguageManager.Keys.QuickFavorite];
+            var state = Favorites.Inspect(Preferences.FavoritePlaylistId, track);
+            if (state.Status == FavoriteStatus.Unavailable) return _text[LanguageManager.Keys.FavoriteTargetUnavailable];
+            if (state.Status == FavoriteStatus.Ambiguous) return _text[LanguageManager.Keys.ChooseFavoriteMember];
+            return state.Target is { } target && _host.Get<PlaylistSyncService>().GetMirror(target.Id) is { } mirror
+                ? _text.Format(state.IsFavorite ? LanguageManager.Keys.RemoveFromTarget : LanguageManager.Keys.SaveToTarget,
+                    target.Name, ProviderName(mirror.ProviderId))
+                : _text[state.IsFavorite ? LanguageManager.Keys.RemoveFavorite : LanguageManager.Keys.QuickFavorite];
         }
     }
 
-    public bool IsFavorite => Playback.Snapshot.CurrentTrack is { } track &&
-        FavoritePlaylist is { } playlist && TrackIdentity.Contains(playlist, track);
-
-    public string QuickFavoriteLabel => FavoritePlaylist is { } target &&
-        _host.Get<PlaylistSyncService>().GetMirror(target.Id) is { } mirror
-        ? _text.Format(IsFavorite ? LanguageManager.Keys.RemoveFromTarget : LanguageManager.Keys.SaveToTarget,
-            target.Name, ProviderName(mirror.ProviderId))
-        : _text[IsFavorite ? LanguageManager.Keys.RemoveFavorite : LanguageManager.Keys.QuickFavorite];
-
     private void RefreshFavorite(object? sender, EventArgs e)
     {
+        OnPropertyChanged(nameof(CanToggleFavorite));
         OnPropertyChanged(nameof(IsFavorite));
         OnPropertyChanged(nameof(QuickFavoriteLabel));
     }
@@ -73,8 +79,11 @@ public sealed partial class MainViewModel
     internal string TargetSourceName(PlaylistTarget target) =>
         target.IsOnline && target.ProviderId is { } provider ? ProviderName(provider) : _text[LanguageManager.Keys.LocalLists];
 
+    internal int CountInTarget(PlaylistTarget target, Track[] tracks) =>
+        target.Playlist is { } playlist ? Favorites.CountMatches(playlist, tracks) : 0;
+
     internal bool TargetContains(PlaylistTarget target, Track track) =>
-        target.Playlist is { } playlist && TrackIdentity.Contains(playlist, track);
+        target.Playlist is { } playlist && Favorites.Inspect(playlist.Id, track).IsFavorite;
 
     internal string ProviderName(string providerId) =>
         _host.Get<IProviderRegistry>().Get(providerId)?.Descriptor.Name ?? providerId;
@@ -94,24 +103,14 @@ public sealed partial class MainViewModel
         return linked;
     }
 
-    internal Task ToggleQuickFavoriteAsync(Func<string, Track[], Track[], Task<Track[]?>> filter) =>
+    internal Task ToggleQuickFavoriteAsync(Func<string, Track[], Track[], Task<Track[]?>> filter,
+        Func<IReadOnlyList<PlaylistItem>, Task<Guid?>>? chooseMember = null) =>
         ExecuteAsync(async ct =>
         {
-            if (Playback.Snapshot.CurrentTrack is not { } track) return;
-            var target = FavoritePlaylist;
-            if (target is null)
-            {
-                if (Preferences.FavoritePlaylistId is { } id && _host.Get<PlaylistSyncService>().GetMirror(id) is not null)
-                {
-                    Notify(NotificationLevel.Warning, LanguageManager.Keys.FavoriteTargetUnavailable);
-                    return;
-                }
-                await AddToListsCoreAsync([track], [], _text[LanguageManager.Keys.FavoriteName],
-                    Preferences.InsertAtStart, filter, true, ct);
-                return;
-            }
-
-            await SetTrackMembershipAsync(target, track, !TrackIdentity.Contains(target, track), filter, ct);
+            if (FavoriteRequest.FromPlayback(Playback.Snapshot) is not { } request) return;
+            await ChangeFavoriteAsync(Preferences.FavoritePlaylistId, request, null, chooseMember,
+                async (playlist, track) => await filter(playlist?.Name ?? _text[LanguageManager.Keys.FavoriteName],
+                    playlist?.Items.Select(item => item.Track).ToArray() ?? [], [track]) is { Length: > 0 }, ct);
         });
 
     internal Task SetFavoriteAsync(Playlist target) =>
@@ -129,38 +128,33 @@ public sealed partial class MainViewModel
     });
 
     // Use the track and intended action shown when the menu opened, even if playback advances.
-    internal Task SetPlaylistTrackAsync(Playlist target, Track track, bool add) =>
-        ExecuteAsync(ct => SetTrackMembershipAsync(target, track, add,
-            static (_, _, incoming) => Task.FromResult<Track[]?>(incoming), ct));
+    internal Task SetPlaylistTrackAsync(Playlist target, Track track, bool add,
+        Func<IReadOnlyList<PlaylistItem>, Task<Guid?>>? chooseMember = null, ExternalMusicIdentity? preferred = null) =>
+        ExecuteAsync(ct => ChangeFavoriteAsync(target.Id, new(track, preferred), add, chooseMember, null, ct));
 
-    private async Task SetTrackMembershipAsync(Playlist playlist, Track track, bool add,
-        Func<string, Track[], Track[], Task<Track[]?>> filter, CancellationToken ct)
+    private async Task ChangeFavoriteAsync(Guid? id, FavoriteRequest request, bool? add,
+        Func<IReadOnlyList<PlaylistItem>, Task<Guid?>>? chooseMember, Func<Playlist?, Track, Task<bool>>? confirmLocal,
+        CancellationToken ct)
     {
-        var sync = _host.Get<PlaylistSyncService>();
-        if (!Context.Playlists.Contains(playlist) || !sync.CanEditMembership(playlist.Id))
+        var state = Favorites.Inspect(id, request.Track);
+        if (state.Status == FavoriteStatus.Unavailable || add.HasValue && state.Target is null)
         {
             Notify(NotificationLevel.Warning, LanguageManager.Keys.FavoriteTargetUnavailable);
             return;
         }
-        var ids = playlist.Items.Where(item => TrackIdentity.Matches(item.Track, track))
-            .Select(item => item.Id).ToHashSet();
-        if (add == (ids.Count > 0)) return;
-        if (sync.GetMirror(playlist.Id) is not null)
+        var change = await Favorites.ChangeAsync(state, request, add, _text[LanguageManager.Keys.FavoriteName],
+            Preferences.InsertAtStart, chooseMember, confirmLocal, ct);
+        if (change?.Outcome.Playlist is not { } playlist) return;
+        if (change.Created || !change.Removed && _host.Get<PlaylistSyncService>().GetMirror(playlist.Id) is null)
         {
-            var outcome = add
-                ? await sync.AddTracksAsync(playlist.Id, [track], ct)
-                : await sync.RemoveItemsAsync(playlist.Id, ids, ct);
-            Context.RefreshLibrary();
-            NotifyOutcome(outcome, playlist.Name, removed: !add);
+            Context.Settings.Apply<LibraryPreferences>(p => p.Remember([playlist.Id]) with
+            {
+                FavoritePlaylistId = change.Created ? playlist.Id : p.FavoritePlaylistId
+            });
+            await _host.Settings.SaveAsync(ct);
         }
-        else if (add)
-            await AddToListsCoreAsync([track], [playlist], null, Preferences.InsertAtStart, filter, false, ct);
-        else
-        {
-            await _host.Get<PlaylistService>().RemoveItemsAsync(playlist.Id, ids, ct);
-            Context.RefreshLibrary();
-            Notify(NotificationLevel.Success, LanguageManager.Keys.FavoriteRemoved, playlist.Name);
-        }
+        Context.RefreshLibrary();
+        NotifyOutcome(change.Outcome, playlist.Name, change.Removed);
     }
 
     private void NotifyOutcome(PlaylistEditOutcome outcome, string name, bool removed)
@@ -188,7 +182,7 @@ public sealed partial class MainViewModel
     });
 
     private async Task<bool> AddToListsCoreAsync(Track[] tracks, Playlist[] targets, string? create, bool atStart,
-        Func<string, Track[], Track[], Task<Track[]?>> filter, bool favorite,
+        Func<string, Track[], Track[], Task<Track[]?>> filter,
         CancellationToken ct)
     {
         var service = _host.Get<PlaylistService>();
@@ -230,8 +224,7 @@ public sealed partial class MainViewModel
 
         Context.Settings.Apply<LibraryPreferences>(p => p.Remember(targets.Select(t => t.Id)) with
         {
-            InsertAtStart = atStart,
-            FavoritePlaylistId = favorite ? targets.Single().Id : p.FavoritePlaylistId
+            InsertAtStart = atStart
         });
         Context.RefreshLibrary();
         await _host.Settings.SaveAsync(ct);
@@ -243,15 +236,15 @@ public sealed partial class MainViewModel
 
     /// <summary>Adds tracks to local and owned online playlists. Remote writes are independent per target.</summary>
     internal Task AddToTargetsAsync(Track[] tracks, PlaylistTarget[] targets, string? create, bool atStart,
-        Func<string, Track[], Track[], Task<Track[]?>> filter) => ExecuteAsync(async ct =>
+        Func<string, Track[], Track[], Task<Track[]?>> filter, ExternalMusicIdentity? preferred = null) => ExecuteAsync(async ct =>
     {
         if (tracks.Length == 0) return;
         var local = targets.Where(target => target.Playlist is not null && !target.IsOnline)
             .Select(target => target.Playlist!).ToArray();
         var online = targets.Where(target => target.IsOnline).ToArray();
         if ((local.Length > 0 || create is not null) &&
-            !await AddToListsCoreAsync(tracks, local, create, atStart, filter, false, ct)) return;
-        var sync = _host.Get<PlaylistSyncService>();
+            !await AddToListsCoreAsync(tracks, local, create, atStart, filter, ct)) return;
+        var editing = _host.Get<PlaylistEditingService>();
         foreach (var target in online)
         {
             Playlist? linked = null;
@@ -259,7 +252,7 @@ public sealed partial class MainViewModel
             {
                 linked = await EnsureLinkedCoreAsync(target, ct);
                 if (linked is null) continue;
-                var outcome = await sync.AddTracksAsync(linked.Id, tracks, ct);
+                var outcome = await editing.AddTracksAsync(linked.Id, tracks, ct, preferred);
                 Context.RefreshLibrary();
                 Context.Settings.Apply<LibraryPreferences>(preferences =>
                     preferences.Remember([linked.Id]) with { InsertAtStart = atStart });

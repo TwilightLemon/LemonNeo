@@ -9,7 +9,7 @@ namespace LemonNeo.Plugin.QqMusic.Tests;
 
 public sealed class QqMusicPlaylistEditingTests
 {
-    private static readonly QqMusicCredentials Session = new("qm_keyst=test", "1234", 5381);
+    private static readonly QqMusicCredentials Session = new("qm_keyst=test; musickey=test; tmeLoginType=2", "1234", 5381, "0123456789");
 
     [Fact]
     public async Task OwnedDirectoryIdsComeFromTheAssetReadApi()
@@ -94,8 +94,8 @@ public sealed class QqMusicPlaylistEditingTests
             Id = new("qqmusic", "SongMid"), Title = "Song",
             ExternalIds = [new("qqmusic", "SongMid", "song-mid"), new("qqmusic", "377", "song-id")]
         };
-        await api.ChangePlaylistTracksAsync(Session, "playlist:718", [track], add: true, default);
-        await api.ChangePlaylistTracksAsync(Session, "playlist:718", [track], add: false, default);
+        await api.ChangePlaylistTracksAsync(Session, "playlist:718", track.ExternalIdentities, add: true, default);
+        await api.ChangePlaylistTracksAsync(Session, "playlist:718", track.ExternalIdentities, add: false, default);
         Assert.Equal(["AddSonglist", "DelSonglist"], writes.Select(item => item.Method));
         foreach (var (_, param) in writes)
         {
@@ -122,18 +122,22 @@ public sealed class QqMusicPlaylistEditingTests
         Assert.True(lists[1].Summary.IsFavorites);
     }
 
-    [Fact]
-    public async Task RejectedWriteIsReported()
+    [Theory]
+    [InlineData("""{"code":0,"retCode":4,"req_0":{"code":0}}""")]
+    [InlineData("""{"code":0,"req_0":{"code":0,"retCode":4,"data":{"retCode":0}}}""")]
+    [InlineData("""{"code":0,"req_0":{"code":0,"data":{"retCode":4}}}""")]
+    public async Task RejectedWriteIsReported(string response)
     {
         using var http = CreateClient(request =>
         {
             var body = request.Content!.ReadAsStringAsync().Result;
             return body.Contains("GetPlaylistByUin", StringComparison.Ordinal)
                 ? Json("""{"code":0,"req":{"code":0,"data":{"v_playlist":[{"tid":718,"dirId":901,"dirName":"Trip"}]}}}""")
-                : Json("""{"code":0,"req_0":{"code":0,"data":{"retCode":4}}}""");
+                : Json(response);
         });
-        await Assert.ThrowsAsync<ProviderException>(() =>
+        var error = await Assert.ThrowsAsync<ProviderException>(() =>
             new QqMusicApiClient(http).DeletePlaylistAsync(Session, "playlist:718", default));
+        Assert.Equal("QQ Music DelPlaylist returned retCode 4.", error.Message);
     }
 
     private static HttpClient CreateClient(Func<HttpRequestMessage, HttpResponseMessage> respond) =>

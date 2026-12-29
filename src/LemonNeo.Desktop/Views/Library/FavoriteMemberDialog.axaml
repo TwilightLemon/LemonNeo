@@ -1,0 +1,16 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:i18n="using:LemonNeo.Desktop.Services"
+        x:Class="LemonNeo.Desktop.Views.Library.FavoriteMemberDialog"
+        Classes="acrylicDialog" Width="540" Height="360" MinWidth="380" MinHeight="250"
+        Title="{Translate {x:Static i18n:LanguageManager+Keys.ChooseFavoriteMember}}" WindowStartupLocation="CenterOwner">
+    <Grid RowDefinitions="Auto,*,Auto" RowSpacing="16" Margin="24">
+        <TextBlock Classes="section" TextWrapping="Wrap"
+                   Text="{Translate {x:Static i18n:LanguageManager+Keys.ChooseFavoriteMember}}" />
+        <ListBox Grid.Row="1" Name="Members" SelectionMode="Single" />
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+            <Button Name="CancelButton" IsCancel="True" Content="{Translate {x:Static i18n:LanguageManager+Keys.Cancel}}" />
+            <Button Name="RemoveButton" Classes="primary" IsEnabled="False"
+                    Content="{Translate {x:Static i18n:LanguageManager+Keys.RemoveSelectedTracks}}" />
+        </StackPanel>
+    </Grid>
+</Window>

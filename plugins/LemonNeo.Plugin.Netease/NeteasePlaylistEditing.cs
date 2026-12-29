@@ -9,6 +9,12 @@ namespace LemonNeo.Plugin.Netease;
 
 public sealed partial class NeteaseUserPlugin
 {
+    public IReadOnlyList<MusicIdScheme> AcceptedPlaylistIdSchemes { get; } =
+        [new(ProviderId, "song-id")];
+
+    public ExternalMusicId? GetNativePlaylistId(string remoteId) =>
+        remoteId.Length > 0 && remoteId.All(char.IsAsciiDigit) ? new(ProviderId, remoteId, "song-id") : null;
+
     private const string PlaylistEditFailed = "Netease rejected the playlist change.";
 
     public async Task<IReadOnlyList<RemotePlaylistSummary>> GetEditablePlaylistsAsync(string userId,
@@ -58,13 +64,13 @@ public sealed partial class NeteaseUserPlugin
             new Dictionary<string, object> { ["ids"] = "[" + playlistId + "]" }, cancellationToken);
     }
 
-    public Task AddTracksAsync(string userId, string playlistId, IReadOnlyList<Track> tracks,
+    public Task AddTracksAsync(string userId, string playlistId, IReadOnlyList<ExternalMusicIdentity> recordings,
         CancellationToken cancellationToken = default) =>
-        ChangeTracksAsync(userId, playlistId, tracks, "add", cancellationToken);
+        ChangeTracksAsync(userId, playlistId, recordings, "add", cancellationToken);
 
-    public Task RemoveTracksAsync(string userId, string playlistId, IReadOnlyList<Track> tracks,
+    public Task RemoveTracksAsync(string userId, string playlistId, IReadOnlyList<ExternalMusicIdentity> recordings,
         CancellationToken cancellationToken = default) =>
-        ChangeTracksAsync(userId, playlistId, tracks, "del", cancellationToken);
+        ChangeTracksAsync(userId, playlistId, recordings, "del", cancellationToken);
 
     private async Task<RemotePlaylistSummary> RequireOwnedPlaylistAsync(string userId, string playlistId,
         CancellationToken cancellationToken, bool membership = false)
@@ -75,12 +81,12 @@ public sealed partial class NeteaseUserPlugin
                ?? throw new ProviderException("This Netease playlist cannot be edited.");
     }
 
-    private async Task ChangeTracksAsync(string userId, string playlistId, IReadOnlyList<Track> tracks, string operation,
+    private async Task ChangeTracksAsync(string userId, string playlistId, IReadOnlyList<ExternalMusicIdentity> recordings, string operation,
         CancellationToken cancellationToken)
     {
-        if (tracks.Count == 0) return;
+        if (recordings.Count == 0) return;
         var list = await RequireOwnedPlaylistAsync(userId, playlistId, cancellationToken, membership: true);
-        var ids = tracks.Select(SongIdForWrite).Distinct(StringComparer.Ordinal).ToArray();
+        var ids = recordings.Select(SongIdForWrite).Distinct(StringComparer.Ordinal).ToArray();
         if (list.IsFavorites)
         {
             foreach (var id in ids)
@@ -128,17 +134,11 @@ public sealed partial class NeteaseUserPlugin
             throw new ProviderException("A Netease playlist id must contain only digits.");
     }
 
-    private static string SongIdForWrite(Track track)
+    private static string SongIdForWrite(ExternalMusicIdentity recording)
     {
-        if (track.Id.ProviderId == ProviderId && track.Id.RemoteId.All(char.IsAsciiDigit) &&
-            track.Id.RemoteId.Length > 0) return track.Id.RemoteId;
-        var value = track.ExternalIdentities
-            .Where(identity => identity.Namespace.Equals(ProviderId, StringComparison.OrdinalIgnoreCase))
-            .Select(identity => identity.GetValue("song-id") ??
-                identity.Ids.FirstOrDefault(id => id.Namespace.Equals(ProviderId, StringComparison.OrdinalIgnoreCase) &&
-                    id.Value.All(char.IsAsciiDigit))?.Value)
-            .FirstOrDefault(id => !string.IsNullOrWhiteSpace(id));
-        return value is { Length: > 0 } && value.All(char.IsAsciiDigit)
+        var value = recording.GetValue("song-id");
+        return recording.Namespace.Equals(ProviderId, StringComparison.OrdinalIgnoreCase) &&
+               value is { Length: > 0 } && value.All(char.IsAsciiDigit)
             ? value : throw new ProviderException("Missing Netease song ID for the playlist change.");
     }
 }

@@ -1,34 +1,61 @@
+using LemonNeo.Abstractions.Providers;
 using LemonNeo.Core.Library;
 using LemonNeo.Core.Music;
 
 namespace LemonNeo.Application.Library;
 
-/// <summary>Recognises the same recording across provider namespaces without comparing titles.</summary>
+/// <summary>Membership is recording-wide. A match identifies an occurrence, not a command to remove every alias.</summary>
 public static class TrackIdentity
 {
-    public static bool Matches(Track first, Track second) =>
-        first.Id == second.Id || Keys(first).Any(key => Keys(second).Contains(key));
+    public static bool Matches(Track first, Track second) => new Index([first]).Contains(second);
 
-    public static bool Contains(Playlist playlist, Track track)
+    public static bool Contains(Playlist playlist, Track track) => FindMembers(playlist, track).Count != 0;
+
+    public static IReadOnlyList<PlaylistItem> FindMembers(Playlist playlist, Track track,
+        IEditablePlaylistProvider? provider = null)
     {
-        var index = new Index([track]);
-        return playlist.Items.Any(item => index.Contains(item.Track));
+        var index = new Index([track], provider);
+        return playlist.Items.Where(item => index.Contains(item.Track)).ToArray();
     }
 
     private readonly record struct Key(string Provider, string Value, string Kind);
 
-    /// <summary>Index the smaller batch once when comparing many tracks to many playlist entries.</summary>
+    /// <summary>Multiple ID kinds may refer to the same member. Keep its actual native ID for alias updates.</summary>
     public sealed class Index
+    {
+        private readonly Dictionary<Key, List<MusicItemId>> _entries = [];
+        private readonly IEditablePlaylistProvider? _provider;
+
+        public Index(IEnumerable<Track> tracks, IEditablePlaylistProvider? provider = null)
+        {
+            _provider = provider;
+            foreach (var track in tracks)
+            foreach (var key in Keys(track, provider).Distinct())
+            {
+                if (!_entries.TryGetValue(key, out var ids)) _entries[key] = ids = [];
+                ids.Add(track.Id);
+            }
+        }
+
+        public bool Contains(Track track) => Keys(track, _provider).Any(_entries.ContainsKey);
+        internal IEnumerable<MusicItemId> Find(Track track) => Find(Keys(track, _provider));
+        internal IEnumerable<MusicItemId> Find(ExternalMusicIdentity recording) => Find(Keys(recording, _provider));
+
+        private IEnumerable<MusicItemId> Find(IEnumerable<Key> keys) =>
+            keys.SelectMany(key => _entries.GetValueOrDefault(key) ?? []).Distinct();
+    }
+
+    internal sealed class PendingRecordings(IEditablePlaylistProvider provider)
     {
         private readonly HashSet<Key> _keys = [];
 
-        public Index(IEnumerable<Track> tracks)
+        public bool TryAdd(ExternalMusicIdentity recording)
         {
-            foreach (var track in tracks) Add(track);
+            var keys = Keys(recording, provider).ToArray();
+            if (keys.Any(_keys.Contains)) return false;
+            _keys.UnionWith(keys);
+            return true;
         }
-
-        public bool Contains(Track track) => Keys(track).Any(_keys.Contains);
-        public void Add(Track track) => _keys.UnionWith(Keys(track));
     }
 
     internal static IEnumerable<ExternalMusicIdentity> Aliases(Track source)
@@ -39,46 +66,44 @@ public static class TrackIdentity
                 yield return group;
     }
 
-    /// <summary>Builds a provider-native view of a track from one already matched identity group.</summary>
-    internal static Track? NativeCandidate(string providerId, Track track)
+    private static IEnumerable<Key> Keys(Track track, IEditablePlaylistProvider? target)
     {
-        var group = track.ExternalIdentities.FirstOrDefault(identity =>
-            identity.Namespace.Equals(providerId, StringComparison.OrdinalIgnoreCase) &&
-            identity.Ids.Any(id => id.Kind is "song-id" or "song-mid" or "audio-hash" or null));
-        if (group is null) return null;
-        var remoteId = providerId.ToLowerInvariant() switch
-        {
-            "qqmusic" => group.GetValue("song-mid") ?? group.GetValue("song-id"),
-            "kugou" => group.GetValue("song-id") ?? group.GetValue("audio-hash"),
-            _ => group.GetValue("song-id") ?? group.Ids.FirstOrDefault(id => id.Kind is null or "song-id")?.Value
-        };
-        if (string.IsNullOrWhiteSpace(remoteId)) return null;
-        return track with { Id = new MusicItemId(providerId, remoteId), ExternalIdentities = [group] };
+        foreach (var key in Keys(MusicCacheIdentity.FromTrackId(track.Id), target)) yield return key;
+        foreach (var group in track.ExternalIdentities)
+        foreach (var key in Keys(group, target))
+            yield return key;
     }
 
-    private static IEnumerable<Key> Keys(Track track)
+    private static IEnumerable<Key> Keys(ExternalMusicIdentity group, IEditablePlaylistProvider? target)
     {
-        var provider = track.Id.ProviderId.ToLowerInvariant();
-        var id = track.Id.RemoteId;
-        yield return new(provider, id, "track-id");
-        if (provider == "netease" || provider == "kugou" && id.All(char.IsAsciiDigit))
-            yield return new(provider, id, "song-id");
-        else if (provider == "qqmusic")
-            yield return new(provider, id, id.All(char.IsAsciiDigit) ? "song-id" : "song-mid");
-
-        foreach (var group in track.ExternalIdentities)
+        foreach (var id in group.Ids)
         {
-            var ns = group.Namespace.ToLowerInvariant();
-            foreach (var external in group.Ids)
-            {
-                var kind = external.Kind?.ToLowerInvariant();
-                if (string.IsNullOrWhiteSpace(external.Value) ||
-                    kind is not ("track-id" or "song-id" or "song-mid" or "audio-hash" or null)) continue;
-                // A shared hash is not sufficient to merge distinct Kugou releases with different MixSongIDs.
-                if (kind == "audio-hash" && ns == "kugou" && group.GetValue("song-id") is not null) continue;
-                var value = kind == "audio-hash" ? external.Value.ToLowerInvariant() : external.Value;
-                yield return new(ns, value, kind ?? "track-id");
-            }
+            // A shared audio hash does not identify a release when a song ID is known.
+            if (string.Equals(id.Kind, "audio-hash", StringComparison.OrdinalIgnoreCase) &&
+                group.GetValue("song-id") is not null) continue;
+            foreach (var key in Keys(id, target)) yield return key;
+        }
+    }
+
+    private static IEnumerable<Key> Keys(ExternalMusicId id, IEditablePlaylistProvider? target)
+    {
+        if (string.IsNullOrWhiteSpace(id.Value)) yield break;
+        var ns = id.Namespace.ToLowerInvariant();
+        var kind = id.Kind?.ToLowerInvariant() ?? "track-id";
+        if (kind is not ("track-id" or "song-id" or "song-mid" or "audio-hash") &&
+            target?.AcceptedPlaylistIdSchemes.Any(s => s.Accepts(id)) != true) yield break;
+        yield return new(ns, kind == "audio-hash" ? id.Value.ToLowerInvariant() : id.Value, kind);
+
+        if (target is null || !target.Id.Equals(ns, StringComparison.OrdinalIgnoreCase))
+        {
+            // Standalone local entries may only have their catalogue's native ID.
+            if (kind is "song-id" or "song-mid") yield return new(ns, id.Value, "track-id");
+            yield break;
+        }
+        if (kind == "track-id" && target.GetNativePlaylistId(id.Value) is { Kind: { } scheme } native)
+        {
+            var typed = scheme.ToLowerInvariant();
+            yield return new(ns, typed == "audio-hash" ? native.Value.ToLowerInvariant() : native.Value, typed);
         }
     }
 }

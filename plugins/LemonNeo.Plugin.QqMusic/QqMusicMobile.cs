@@ -8,13 +8,21 @@ namespace LemonNeo.Plugin.QqMusic;
 
 public sealed partial class QqMusicUserPlugin
 {
+    private static bool HasMobileLogin(QqMusicCredentials session)
+    {
+        var fields = ReadCookies(session.Cookie);
+        return Get(fields, "musickey") is { } key && IsCookieValue(key) &&
+               Get(fields, "qm_keyst") is { } web && IsCookieValue(web) &&
+               Get(fields, "tmeLoginType") is "1" or "2" &&
+               TryNormalizeUserId(session.UserId, out var id) && id == session.UserId;
+    }
+
     internal static (string Key, string Type, string Cookie) MobileLogin(QqMusicCredentials session)
     {
         var fields = ReadCookies(session.Cookie);
-        var key = Get(fields, "musickey", "qm_keyst", "qqmusic_key");
-        if (key is null || !IsCookieValue(key) || !TryNormalizeUserId(session.UserId, out var id))
-            throw new ProviderException("QQ Music requires a music login.");
-        var type = Get(fields, "tmeLoginType") == "1" || key.StartsWith("W_X", StringComparison.Ordinal) ? "1" : "2";
+        var key = fields["musickey"];
+        var type = fields["tmeLoginType"];
+        var id = session.UserId;
         var cookie = $"uin={id}; qqmusic_uin={id}; qqmusic_key={key}; qm_keyst={key}; tmeLoginType={type}";
         if (type == "1") cookie += $"; wxuin={id}";
         return (key, type, cookie);
@@ -26,11 +34,9 @@ internal sealed partial class QqMusicApiClient
     private static readonly JsonSerializerOptions MobileJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     // Personal-Kanade uses different client versions for signed login and unsigned asset operations.
-    // A web ticket can read the library but return 80105 on the same mobile write.
-    internal async Task<QqMusicCredentials> MobileLoginAsync(int loginType, object parameters, CancellationToken ct,
-        QqMusicCredentials? current = null)
+    internal async Task<QqMusicCredentials> MobileLoginAsync(int loginType, object parameters, string uid,
+        CancellationToken ct, QqMusicCredentials? current = null)
     {
-        var uid = current?.MobileUid ?? Random.Shared.NextInt64(10_000_000_000L).ToString("D10", CultureInfo.InvariantCulture);
         var comm = new Dictionary<string, object>
         {
             ["ct"] = 11, ["cv"] = 13020508, ["format"] = "json", ["inCharset"] = "utf-8",
@@ -52,8 +58,7 @@ internal sealed partial class QqMusicApiClient
         var updates = new CookieContainer();
         var root = await SendMobileRpcAsync(comm, module, method, parameters, cookie, ct, updates);
         var data = ReadMobileData(root, method);
-        var session = QqMusicUserPlugin.ReadSession(data, current?.Cookie ?? "", updates, loginType, current?.UserId);
-        return session with { MobileUid = uid };
+        return QqMusicUserPlugin.ReadSession(data, current?.Cookie ?? "", updates, loginType, current?.UserId, uid);
     }
 
     private Task<JsonElement> SendAssetRpcAsync(QqMusicCredentials session, string module, string method,
@@ -109,10 +114,10 @@ internal sealed partial class QqMusicApiClient
 
     private static JsonElement ReadMobileResult(JsonElement root, string method)
     {
-        EnsureMobileStatus(root, method, required: true);
+        EnsureRpcStatus(root, method, required: true);
         if (!TryGetObject(root, out var result, "req_0"))
             throw new ProviderException($"QQ Music returned no {method} result.");
-        EnsureMobileStatus(result, method, required: true);
+        EnsureRpcStatus(result, method, required: true);
         return result;
     }
 
@@ -121,11 +126,11 @@ internal sealed partial class QqMusicApiClient
         var result = ReadMobileResult(root, method);
         if (!TryGetObject(result, out var data, "data"))
             throw new ProviderException($"QQ Music returned no {method} data.");
-        EnsureMobileStatus(data, method, required: false);
+        EnsureRpcStatus(data, method, required: false);
         return data;
     }
 
-    private static void EnsureMobileStatus(JsonElement node, string method, bool required)
+    private static void EnsureRpcStatus(JsonElement node, string method, bool required)
     {
         if (node.ValueKind != JsonValueKind.Object) throw new ProviderException($"QQ Music returned an invalid {method} response.");
         EnsureApiSuccess(node, method);
