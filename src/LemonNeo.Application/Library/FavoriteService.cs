@@ -55,15 +55,14 @@ public sealed class FavoriteService(LibraryService library, PlaylistService play
         }, target, matches);
     }
 
-    public async Task<FavoriteChange?> ChangeAsync(FavoriteState state, FavoriteRequest request, bool? add,
+    public async Task<FavoriteChange?> ToggleAsync(FavoriteState state, FavoriteRequest request,
         string defaultName, bool insertAtStart, Func<IReadOnlyList<PlaylistItem>, Task<Guid?>>? chooseMember,
         Func<Playlist?, Track, Task<bool>>? confirmLocalAdd, CancellationToken ct)
     {
-        if (state.Status == FavoriteStatus.Unavailable || add == state.IsFavorite) return null;
+        if (state.Status == FavoriteStatus.Unavailable) return null;
         var target = state.Target;
         if (target is null)
         {
-            if (add.HasValue) return null; // A menu action must never create a new target.
             if (confirmLocalAdd is not null && !await confirmLocalAdd(null, request.Track)) return null;
             using var lease = await sync.AcquireLibraryChangeAsync(ct);
             var created = playlists.Create(defaultName);

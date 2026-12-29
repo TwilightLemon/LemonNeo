@@ -626,7 +626,7 @@
                             ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.Next}}">
                             <Path Classes="icon transport" Data="{StaticResource Icon.Playback.Next}" />
                         </Button>
-                        <Button Classes="ghost icon compact favorite" Classes.active="{Binding IsFavorite}" Click="OnQuickFavorite"
+                        <Button Name="QuickFavoriteButton" Classes="ghost icon compact favorite" Classes.active="{Binding IsFavorite}" Click="OnQuickFavorite"
                                 IsEnabled="{Binding CanToggleFavorite}"
                                 AutomationProperties.Name="{Binding QuickFavoriteLabel}"
                                 ToolTip.Tip="{Binding QuickFavoriteLabel}">
@@ -675,7 +675,7 @@
                         Name="NowPlaying"
                         RowDefinitions="50,12">
                         <Grid ClipToBounds="True">
-                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="3,2,3,0" Name="TrackInfo">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="3,2,3,0" Name="TrackInfo">
                                 <Button
                                     AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.Lyrics}}"
                                     Classes="ghost"
@@ -726,6 +726,17 @@
                                         TextTrimming="CharacterEllipsis"
                                         ToolTip.Tip="{Binding Playback.NowSubtitle}" />
                                 </StackPanel>
+                                <Button
+                                    AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.NowPlayingMore}}"
+                                    Classes="ghost icon compact"
+                                    Click="OnNowPlayingMore"
+                                    Grid.Column="2"
+                                    IsEnabled="{Binding Playback.HasCurrentTrack}"
+                                    Name="NowPlayingMoreButton"
+                                    ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.NowPlayingMore}}"
+                                    VerticalAlignment="Center">
+                                    <Path Classes="icon" Data="{StaticResource Icon.More}" />
+                                </Button>
                             </Grid>
                         </Grid>
                         <Grid
@@ -759,18 +770,6 @@
                             MinHeight="0" />
                     </Grid>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
-                        <Button
-                            AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.SaveToPlaylistMenu}}"
-                            Classes="ghost compact"
-                            Click="OnOpenPlaylistSaveMenu"
-                            IsEnabled="{Binding Playback.HasCurrentTrack}"
-                            Name="PlaylistSaveMenuButton"
-                            ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.SaveToPlaylistMenu}}">
-                            <StackPanel Orientation="Horizontal" Spacing="3">
-                                <Path Classes="icon" Data="{StaticResource Icon.AddToPlaylist}" />
-                                <TextBlock FontSize="10" Opacity="0.8" Text="▾" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
                         <Button
                             AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.DecoderControls}}"
                             Classes="ghost icon compact"

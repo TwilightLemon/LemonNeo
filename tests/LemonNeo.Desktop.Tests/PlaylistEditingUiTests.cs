@@ -1,5 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Media;
+using CommunityToolkit.Mvvm.Input;
 using LemonNeo.Abstractions.Providers;
 using LemonNeo.Abstractions.Settings;
 using LemonNeo.Application.Library;
@@ -9,6 +11,7 @@ using LemonNeo.Core.Music;
 using LemonNeo.Desktop.Config;
 using LemonNeo.Desktop.Services;
 using LemonNeo.Desktop.ViewModels.Library;
+using LemonNeo.Desktop.ViewModels.Metadata;
 using LemonNeo.Desktop.ViewModels.Shell;
 using LemonNeo.Desktop.Views.Library;
 using LemonNeo.Desktop.Views.Shell;
@@ -33,7 +36,7 @@ public sealed class PlaylistEditingUiTests
     }
 
     [Fact]
-    public async Task HeartCanUseEditableOnlinePlaylistAndPlayerBarHasPlaylistMenu()
+    public async Task HeartCanUseEditableOnlinePlaylistAndPlayerBarOffersThreeTrackActions()
     {
         using var paths = new TestPaths();
         var proxy = HttpClient.DefaultProxy;
@@ -92,8 +95,7 @@ public sealed class PlaylistEditingUiTests
                 Assert.Empty(local.Items);
 
                 var selected = track with { Id = new("kugou", "2"), ExternalIds = [new("kugou", "2", "song-id")] };
-                await shell.SetPlaylistTrackAsync(local, selected, add: true);
-                await shell.SetPlaylistTrackAsync(local, selected, add: true);
+                host.Get<PlaylistService>().Add(local.Id, selected);
                 Assert.Equal(selected.Id, Assert.Single(local.Items).Track.Id);
                 Assert.False(shell.IsFavorite);
 
@@ -104,11 +106,27 @@ public sealed class PlaylistEditingUiTests
                 try
                 {
                     window.UpdateLayout();
-                    var button = window.FindControl<Button>("PlaylistSaveMenuButton");
+                    Assert.Null(window.FindControl<Button>("PlaylistSaveMenuButton"));
+                    var button = window.FindControl<Button>("NowPlayingMoreButton");
                     Assert.NotNull(button);
                     Assert.True(button.IsEffectivelyVisible);
                     Assert.True(button.Bounds.Width > 0);
                     Assert.True(button.IsEnabled);
+                    Assert.Same(window.FindControl<Grid>("TrackInfo"), button.Parent);
+                    Assert.Equal(2, Grid.GetColumn(button));
+                    button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                    var menu = Assert.IsType<ContextMenu>(button.ContextMenu);
+                    Assert.True(menu.IsOpen);
+                    Assert.Equal([text["AddToPlaylist"], text["TrackDetails"], text["ExportTracks"]],
+                        menu.Items.Cast<MenuItem>().Select(item => item.Header));
+                    Assert.All(menu.Items.Cast<MenuItem>(), item => Assert.NotNull(item.Icon));
+                    var commands = menu.Items.Cast<MenuItem>()
+                        .Select(item => Assert.IsAssignableFrom<IAsyncRelayCommand>(item.Command)).ToArray();
+                    menu.Close();
+
+                    var heart = Assert.IsType<Avalonia.Controls.Shapes.Path>(
+                        window.FindControl<Button>("QuickFavoriteButton")!.Content);
+                    Assert.Null(heart.Fill);
 
                     var matches = new[] { local.Items[0], host.Get<PlaylistService>().Add(local.Id, selected) };
                     var conflict = new FavoriteMemberDialog(matches);
@@ -131,8 +149,8 @@ public sealed class PlaylistEditingUiTests
                     Assert.True(move.FindControl<ToggleSwitch>("AtStart")!.IsEnabled);
                     move.Close();
 
-                    var picker = new PlaylistPickerDialog(shell, [track]);
-                    var choice = picker.ShowDialog<PlaylistChoice?>(window);
+                    var choice = commands[0].ExecuteAsync(null);
+                    var picker = Assert.IsType<PlaylistPickerDialog>(Assert.Single(window.OwnedWindows));
                     var rows = picker.FindControl<StackPanel>("Rows")!.Children.OfType<Grid>().ToArray();
                     Assert.Equal(2, rows.Length);
                     foreach (var row in rows)
@@ -143,13 +161,20 @@ public sealed class PlaylistEditingUiTests
                     var confirm = picker.FindControl<Button>("Confirm")!;
                     Assert.True(confirm.IsEnabled);
                     confirm.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
-                    var picked = Assert.IsType<PlaylistChoice>(await choice.WaitAsync(TimeSpan.FromSeconds(2)));
-                    Assert.Equal(2, picked.Targets.Length);
-                    await shell.AddToTargetsAsync([track], picked.Targets, null, false,
-                        (_, _, incoming) => Task.FromResult<Track[]?>(incoming));
+                    await choice.WaitAsync(TimeSpan.FromSeconds(2));
                     Assert.True(shell.IsFavorite);
+                    window.UpdateLayout();
+                    var pink = Color.Parse("#FF5288");
+                    Assert.Equal(pink, Assert.IsAssignableFrom<ISolidColorBrush>(heart.Fill).Color);
+                    Assert.Equal(pink, Assert.IsAssignableFrom<ISolidColorBrush>(heart.Stroke).Color);
                     Assert.Equal(track.Id, Assert.Single(mirror.Items).Track.Id);
                     Assert.Contains(local.Items, item => item.Track.Id == track.Id);
+
+                    var export = commands[2].ExecuteAsync(null);
+                    Assert.IsType<TrackExportDialog>(Assert.Single(window.OwnedWindows)).Close();
+                    await export.WaitAsync(TimeSpan.FromSeconds(2));
+                    await commands[1].ExecuteAsync(null);
+                    Assert.IsType<TrackEditorPageViewModel>(shell.Navigation.Current);
                 }
                 finally { window.Close(); }
                 return true;

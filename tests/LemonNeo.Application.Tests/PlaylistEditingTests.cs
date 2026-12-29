@@ -322,7 +322,7 @@ public sealed class PlaylistEditingTests
         };
         var state = fixture.Favorites.Inspect(mirror.Id, track);
         Assert.Equal(FavoriteStatus.NotFavorite, state.Status);
-        var change = await fixture.Favorites.ChangeAsync(state, new(track, preferred), null, "Local", false, null, null, default);
+        var change = await fixture.Favorites.ToggleAsync(state, new(track, preferred), "Local", false, null, null, default);
         Assert.True(change!.Outcome.LocalRefreshed);
         var added = Assert.Single(fixture.Provider.Added);
         Assert.Equal(expected == "B" ? B : A, Assert.Single(added.ExternalIdentities));
@@ -358,7 +358,7 @@ public sealed class PlaylistEditingTests
         Assert.True(TrackIdentity.Contains(mirror, NeteaseSource()));
         var state = fixture.Favorites.Inspect(mirror.Id, track);
         Assert.Single(state.Members);
-        await fixture.Favorites.ChangeAsync(state, new(track, A), null, "Local", false, null, null, default);
+        await fixture.Favorites.ToggleAsync(state, new(track, A), "Local", false, null, null, default);
         Assert.Equal("B", Assert.Single(fixture.Provider.Removed).Id.RemoteId);
         Assert.Empty(mirror.Items);
     }
@@ -375,8 +375,8 @@ public sealed class PlaylistEditingTests
         Assert.Equal(FavoriteStatus.Ambiguous, state.Status);
         Assert.Equal(2, state.Members.Count);
         var selection = state.Members[1].Id;
-        Task<FavoriteChange?> Choose(Guid? selected) => fixture.Favorites.ChangeAsync(state, new(track, A),
-            null, "Local", false, _ => Task.FromResult(selected), null, default);
+        Task<FavoriteChange?> Choose(Guid? selected) => fixture.Favorites.ToggleAsync(state, new(track, A),
+            "Local", false, _ => Task.FromResult(selected), null, default);
         Assert.Null(await Choose(null));
         Assert.Null(await Choose(Guid.NewGuid()));
         var original = fixture.Provider.State;
@@ -397,15 +397,15 @@ public sealed class PlaylistEditingTests
         using var fixture = new Fixture();
         var track = Alternatives();
         var request = new FavoriteRequest(track, B);
-        var first = await fixture.Favorites.ChangeAsync(fixture.Favorites.Inspect(null, track),
-            request, null, "Local", false, null, null, default);
+        var first = await fixture.Favorites.ToggleAsync(fixture.Favorites.Inspect(null, track),
+            request, "Local", false, null, null, default);
         var local = first!.Outcome.Playlist!;
         Assert.True(first.Created);
         Assert.Same(track, Assert.Single(local.Items).Track);
         var second = fixture.Playlists.Add(local.Id, track);
         var state = fixture.Favorites.Inspect(local.Id, track);
         Assert.Equal(FavoriteStatus.Ambiguous, state.Status);
-        await fixture.Favorites.ChangeAsync(state, request, null, "Local", false,
+        await fixture.Favorites.ToggleAsync(state, request, "Local", false,
             _ => Task.FromResult<Guid?>(second.Id), null, default);
         Assert.NotEqual(second.Id, Assert.Single(local.Items).Id);
         Assert.Empty(fixture.Provider.Added);

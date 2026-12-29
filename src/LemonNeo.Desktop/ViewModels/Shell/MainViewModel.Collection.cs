@@ -82,9 +82,6 @@ public sealed partial class MainViewModel
     internal int CountInTarget(PlaylistTarget target, Track[] tracks) =>
         target.Playlist is { } playlist ? Favorites.CountMatches(playlist, tracks) : 0;
 
-    internal bool TargetContains(PlaylistTarget target, Track track) =>
-        target.Playlist is { } playlist && Favorites.Inspect(playlist.Id, track).IsFavorite;
-
     internal string ProviderName(string providerId) =>
         _host.Get<IProviderRegistry>().Get(providerId)?.Descriptor.Name ?? providerId;
 
@@ -108,7 +105,7 @@ public sealed partial class MainViewModel
         ExecuteAsync(async ct =>
         {
             if (FavoriteRequest.FromPlayback(Playback.Snapshot) is not { } request) return;
-            await ChangeFavoriteAsync(Preferences.FavoritePlaylistId, request, null, chooseMember,
+            await ChangeFavoriteAsync(request, chooseMember,
                 async (playlist, track) => await filter(playlist?.Name ?? _text[LanguageManager.Keys.FavoriteName],
                     playlist?.Items.Select(item => item.Track).ToArray() ?? [], [track]) is { Length: > 0 }, ct);
         });
@@ -127,22 +124,17 @@ public sealed partial class MainViewModel
         Notify(NotificationLevel.Success, LanguageManager.Keys.FavoriteSet, playlist.Name);
     });
 
-    // Use the track and intended action shown when the menu opened, even if playback advances.
-    internal Task SetPlaylistTrackAsync(Playlist target, Track track, bool add,
-        Func<IReadOnlyList<PlaylistItem>, Task<Guid?>>? chooseMember = null, ExternalMusicIdentity? preferred = null) =>
-        ExecuteAsync(ct => ChangeFavoriteAsync(target.Id, new(track, preferred), add, chooseMember, null, ct));
-
-    private async Task ChangeFavoriteAsync(Guid? id, FavoriteRequest request, bool? add,
+    private async Task ChangeFavoriteAsync(FavoriteRequest request,
         Func<IReadOnlyList<PlaylistItem>, Task<Guid?>>? chooseMember, Func<Playlist?, Track, Task<bool>>? confirmLocal,
         CancellationToken ct)
     {
-        var state = Favorites.Inspect(id, request.Track);
-        if (state.Status == FavoriteStatus.Unavailable || add.HasValue && state.Target is null)
+        var state = Favorites.Inspect(Preferences.FavoritePlaylistId, request.Track);
+        if (state.Status == FavoriteStatus.Unavailable)
         {
             Notify(NotificationLevel.Warning, LanguageManager.Keys.FavoriteTargetUnavailable);
             return;
         }
-        var change = await Favorites.ChangeAsync(state, request, add, _text[LanguageManager.Keys.FavoriteName],
+        var change = await Favorites.ToggleAsync(state, request, _text[LanguageManager.Keys.FavoriteName],
             Preferences.InsertAtStart, chooseMember, confirmLocal, ct);
         if (change?.Outcome.Playlist is not { } playlist) return;
         if (change.Created || !change.Removed && _host.Get<PlaylistSyncService>().GetMirror(playlist.Id) is null)

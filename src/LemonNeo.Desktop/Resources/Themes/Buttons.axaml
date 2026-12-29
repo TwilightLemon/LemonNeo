@@ -1,6 +1,9 @@
 <Styles
     xmlns="https://github.com/avaloniaui"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Styles.Resources>
+        <SolidColorBrush x:Key="Brush.Favorite" Color="#FF5288" />
+    </Styles.Resources>
     <Style Selector="Button">
         <Setter Property="Theme" Value="{StaticResource LemonButton}" />
     </Style>
@@ -152,7 +155,8 @@
         <Setter Property="Stroke" Value="{DynamicResource Brush.AccentText}" />
     </Style>
     <Style Selector="Button.favorite.active Path.icon">
-        <Setter Property="Fill" Value="{DynamicResource Brush.AccentText}" />
+        <Setter Property="Stroke" Value="{StaticResource Brush.Favorite}" />
+        <Setter Property="Fill" Value="{StaticResource Brush.Favorite}" />
     </Style>
     <Style Selector="Button.danger Path.icon">
         <Setter Property="Stroke" Value="{DynamicResource Brush.Danger}" />

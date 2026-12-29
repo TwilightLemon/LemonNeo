@@ -1,3 +1,6 @@
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using LemonNeo.Desktop.Controls.Shared;
 using LemonNeo.Application.Library;
 using LemonNeo.Core.Music;
 using LemonNeo.Core.Library;
@@ -9,6 +12,15 @@ namespace LemonNeo.Desktop.Views.Shell;
 
 public partial class MainWindow
 {
+    private void OnNowPlayingMore(object? sender, RoutedEventArgs args)
+    {
+        if (sender is not Button button || DataContext is not MainViewModel shell) return;
+        var snapshot = shell.Playback.Snapshot;
+        if (FavoriteRequest.FromPlayback(snapshot) is not { } current) return;
+        var row = new TrackRow(current.Track, snapshot.CurrentIndex + 1, shell.SharedContext.Text);
+        TrackContextMenu.OpenNowPlaying(button, this, row, () => shell.Navigation.OpenEditorAsync(row), current.Preferred);
+    }
+
     internal async Task PickPlaylistsAsync(Track[] tracks, ExternalMusicIdentity? preferred = null)
     {
         if (DataContext is not MainViewModel { CanInteract: true } shell || tracks.Length == 0) return;
@@ -49,7 +61,7 @@ public partial class MainWindow
     private Task<Guid?> ChooseFavoriteMemberAsync(IReadOnlyList<PlaylistItem> members) =>
         new FavoriteMemberDialog(members).ShowDialog<Guid?>(this);
 
-    private async void OnQuickFavorite(object? sender, Avalonia.Interactivity.RoutedEventArgs args)
+    private async void OnQuickFavorite(object? sender, RoutedEventArgs args)
     {
         if (DataContext is not MainViewModel shell) return;
         await shell.ToggleQuickFavoriteAsync((name, existing, batch) => ReviewIncomingAsync(shell, name, existing, batch), ChooseFavoriteMemberAsync);
