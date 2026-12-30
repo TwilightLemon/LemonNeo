@@ -14,7 +14,7 @@
                                     RenderOptions.BitmapInterpolationMode="HighQuality"
                                     SourceUri="{Binding Artwork}" Loader="{Binding Loader}" />
                 </Viewbox>
-                <TextBlock FontWeight="SemiBold" Text="{Binding Name}" TextTrimming="CharacterEllipsis"
+                <TextBlock FontWeight="Medium" Text="{Binding Name}" TextTrimming="CharacterEllipsis"
                            MaxLines="2" TextWrapping="Wrap" />
                 <TextBlock Classes="caption" Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis"
                            IsVisible="{Binding Subtitle, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}" />
@@ -28,53 +28,30 @@
                 <shared:Artwork DeferOffscreen="True" Width="48" Height="48" CornerRadius="7"
                                 SourceUri="{Binding Artwork}" Loader="{Binding Loader}" />
                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
-                    <TextBlock FontWeight="SemiBold" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock FontWeight="Medium" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
                     <TextBlock Classes="caption" Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
             </Grid>
         </Button>
     </DataTemplate>
 
-    <DataTemplate x:Key="DiscoveryTile" x:DataType="vm:DiscoveryShelf">
-        <Button Classes="feature" Command="{Binding OpenCommand}" Margin="5,0" ToolTip.Tip="{Binding Title}">
-            <Border Background="{Binding Background}" ClipToBounds="True" CornerRadius="14" Height="162">
-                <Grid>
-                    <Grid Width="115" Height="115" VerticalAlignment="Bottom" HorizontalAlignment="Right"
-                          Margin="0,0,5,-22" IsHitTestVisible="False">
-                        <Border Background="#45FFFFFF" CornerRadius="9" RenderTransform="translate(-14px, 10px) rotate(-13deg)" />
-                        <Border Background="#78FFFFFF" CornerRadius="9" RenderTransform="translate(-8px, 4px) rotate(-6deg)" />
-                        <shared:Artwork CornerRadius="9" DecodeWidth="256" RenderOptions.BitmapInterpolationMode="HighQuality"
-                                        Loader="{Binding Loader}" SourceUri="{Binding Cover}" />
-                    </Grid>
-                    <StackPanel Margin="13,12,10,0" Spacing="4">
-                        <TextBlock Text="{Binding Title}" Foreground="White" FontWeight="Bold" FontSize="18"
-                                   TextTrimming="CharacterEllipsis" />
-                        <TextBlock Text="{Binding Subtitle}" Foreground="White" FontSize="12" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.DiscoveryEmpty}}"
-                                   Foreground="White" FontSize="12" IsVisible="{Binding IsEmpty}" TextTrimming="CharacterEllipsis" />
-                        <Path Classes="icon small onDark" HorizontalAlignment="Left" IsVisible="{Binding HasFailed}"
-                              Data="{StaticResource Icon.Warning}" />
-                    </StackPanel>
-                    <ProgressBar IsVisible="{Binding IsLoading}" IsIndeterminate="True" VerticalAlignment="Bottom" />
-                </Grid>
-            </Border>
-        </Button>
-    </DataTemplate>
     <DataTemplate x:Key="DiscoveryBanner" x:DataType="vm:DiscoveryShelf">
-        <Border Background="{Binding Background}" CornerRadius="16" ClipToBounds="True" Height="166" Margin="5,0">
+        <Border Background="{DynamicResource Brush.AccentSoft}" CornerRadius="{DynamicResource Radius.Card}" ClipToBounds="True" Classes="discoveryBanner" Margin="5,0">
             <Grid>
+                <Border Background="{DynamicResource Brush.SurfaceRaised}" IsVisible="{Binding IsRadio}" />
+                <Border Background="{DynamicResource Brush.PlaybackRow}" />
                 <Button Classes="feature" Command="{Binding OpenCommand}" ToolTip.Tip="{Binding Title}">
                     <Grid ColumnDefinitions="*,0.92*" Margin="18,12,10,12">
-                        <StackPanel VerticalAlignment="Center" Margin="0,0,8,38" Spacing="5">
-                            <TextBlock Text="{Binding Title}" FontSize="21" FontWeight="Bold" Foreground="White"
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,8,32" Spacing="5">
+                            <TextBlock Text="{Binding Title}" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource Brush.Text}"
                                        TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Text="{Binding Subtitle}" FontSize="13" Foreground="White" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding Subtitle}" Classes="caption" TextTrimming="CharacterEllipsis" />
                             <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.DiscoveryEmpty}}"
-                                       Foreground="White" IsVisible="{Binding IsEmpty}" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.Retry}}" Foreground="White"
+                                       Foreground="{DynamicResource Brush.Text}" IsVisible="{Binding IsEmpty}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.Retry}}" Foreground="{DynamicResource Brush.Text}"
                                        IsVisible="{Binding HasFailed}" />
                         </StackPanel>
-                        <Viewbox Grid.Column="1" Stretch="Uniform" VerticalAlignment="Center" MaxHeight="136">
+                        <Viewbox Grid.Column="1" Stretch="Uniform" VerticalAlignment="Center" MaxHeight="110">
                             <Grid Width="168" Height="134">
                                 <Grid Width="128" Height="128" HorizontalAlignment="Right">
                                     <Ellipse Fill="#1C1C23" />
@@ -91,34 +68,14 @@
                         </Viewbox>
                     </Grid>
                 </Button>
-                <Button Classes="compact" CornerRadius="16" Background="White" BorderThickness="0" Width="50"
-                        HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="18,0,0,18"
+                <Button Classes="compact" CornerRadius="16" Background="{DynamicResource Brush.Text}" BorderThickness="0" Width="50"
+                        HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="18,0,0,14"
                         Command="{Binding PlayAllCommand}" IsVisible="{Binding HasTracks}"
                         AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.PlayAll}}">
-                    <Path Data="{StaticResource Icon.Playback.Play}" Stretch="Uniform" Width="14" Height="14" Fill="#172027" />
+                    <Path Data="{StaticResource Icon.Playback.Play}" Stretch="Uniform" Width="14" Height="14" Fill="{DynamicResource Brush.Canvas}" />
                 </Button>
                 <ProgressBar IsVisible="{Binding IsLoading}" IsIndeterminate="True" VerticalAlignment="Bottom" />
             </Grid>
         </Border>
-    </DataTemplate>
-    <DataTemplate x:Key="DiscoveryPoster" x:DataType="vm:DiscoveryCard">
-        <Button Classes="feature" Margin="5,0" ToolTip.Tip="{Binding Name}" Command="{Binding OpenCommand}">
-            <Border Height="166" CornerRadius="13" ClipToBounds="True">
-                <Grid>
-                    <shared:Artwork DecodeWidth="400" RenderOptions.BitmapInterpolationMode="HighQuality"
-                                    SourceUri="{Binding Artwork}" Loader="{Binding Loader}" />
-                    <Border>
-                        <Border.Background>
-                            <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
-                                <GradientStop Color="#00000000" Offset="0.32" />
-                                <GradientStop Color="#DC090B11" Offset="1" />
-                            </LinearGradientBrush>
-                        </Border.Background>
-                        <TextBlock VerticalAlignment="Bottom" Foreground="White" Text="{Binding Name}" Margin="11"
-                                   TextTrimming="CharacterEllipsis" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="2" />
-                    </Border>
-                </Grid>
-            </Border>
-        </Button>
     </DataTemplate>
 </ResourceDictionary>

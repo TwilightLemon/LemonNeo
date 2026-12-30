@@ -73,9 +73,9 @@ Import a folder and play local music with no plugins installed. Add online servi
 
 ### Recommendations
 
-Sign in under **Accounts**, then click **Music library** to reveal the recommendation pages for your signed-in services. Click a service to open its home page. Click **Music library** again to hide the list.
+Sign in under **Accounts**. Choose a service under **For you** in **Music library**. Lemon Neo remembers your selection. Switching services keeps the current queue playing.
 
-Select **Personal FM** on Kugou or Netease, or **Made for you** on QQ Music, to start listening. The queue fills automatically as you skip or finish tracks. Click **FM** on the playback bar to return to your regular playback mode.
+Open **Daily picks** to browse the full list or use its play button. **Personal FM** fills the queue as you skip or finish tracks. Click **FM** on the playback bar to return to your regular playback mode.
 
 Open **Save to playlist** on the right of the playback bar to add or remove the song. A checkmark indicates that a playlist already contains it. **More playlists…** lets you select several local and online targets before confirming. Choosing a signed-in account’s personal likes or a playlist you own links it to the library.
 

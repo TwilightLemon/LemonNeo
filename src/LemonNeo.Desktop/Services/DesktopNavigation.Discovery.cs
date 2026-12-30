@@ -12,18 +12,11 @@ public sealed partial class DesktopNavigation
 {
     private readonly Dictionary<IDiscoveryProvider, Action> _expiryHandlers = [];
     public ObservableCollection<DiscoveryAccount> DiscoveryAccounts => _context.DiscoveryAccounts;
-    [ObservableProperty] private bool _isDiscoveryExpanded;
+    public DiscoveryService Discovery { get; }
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowLoginReminder))]
     private DiscoveryAccount? _expiredAccount;
 
     public bool ShowLoginReminder => ExpiredAccount is not null && IsLibrary;
-
-    [RelayCommand]
-    private Task OpenLibraryAsync()
-    {
-        IsDiscoveryExpanded = !IsDiscoveryExpanded && DiscoveryAccounts.Count > 0;
-        return NavigateAsync(DesktopRoutes.Library);
-    }
 
     private void OnContextReady(object? sender, PropertyChangedEventArgs args)
     {
@@ -42,8 +35,9 @@ public sealed partial class DesktopNavigation
             });
             provider.SessionExpired += Expired;
             _expiryHandlers.Add(provider, Expired);
-            if (provider.State.IsAuthenticated) DiscoveryAccounts.Add(new DiscoveryAccount(provider, this, _context));
+            if (provider.State.IsAuthenticated) DiscoveryAccounts.Add(new DiscoveryAccount(provider, Discovery));
         }
+        Discovery.UpdateAccounts(_expiryHandlers.Count > 0);
     }
 
     private void OnLoginChanged(string id)
@@ -68,7 +62,8 @@ public sealed partial class DesktopNavigation
                 return;
             }
             if (ExpiredAccount?.Provider == provider) ExpiredAccount = null;
-            DiscoveryAccounts.Add(new DiscoveryAccount(provider, this, _context));
+            DiscoveryAccounts.Add(new DiscoveryAccount(provider, Discovery));
+            Discovery.UpdateAccounts(true);
         }
         finally { _gate.Release(); }
     }
@@ -77,24 +72,23 @@ public sealed partial class DesktopNavigation
     private void InvalidateAccount(DiscoveryAccount account, bool expired)
     {
         if (!DiscoveryAccounts.Remove(account)) return;
-        if (DiscoveryAccounts.Count == 0) IsDiscoveryExpanded = false;
+        if (expired && (Discovery.Current?.Account == account || _history.Current.Key.Account == account))
+            ExpiredAccount = account;
         account.Dispose();
         if (_history.Current.Key.Account == account)
         {
-            if (expired) ExpiredAccount = account;
             Present(NavigationDirection.New, _history.Visit(new(DesktopRoutes.Library))!);
         }
         _history.RemoveAccount(account);
-        for (var i = _cache.Count - 1; i >= 0; i--)
-            if (_cache[i].Key.Account == account) RemoveCachedPage(i);
+        if (!account.Provider.State.IsAuthenticated) Discovery.UpdateAccounts(true);
         RaiseNavigationProperties();
     }
 
-    internal Task OpenDiscoveryAsync(DiscoveryAccount account) => NavigateAsync(NavigationDirection.New,
-        () => _history.Visit(new(DesktopRoutes.Discovery, Account: account)));
+    private bool CanOpenDiscovery(DiscoveryAccount account) => account.IsValid &&
+        (IsLibrary ? Discovery.Current?.Account == account : _history.Current.Key.Account == account);
 
     internal Task OpenSectionAsync(DiscoveryAccount account, DiscoverySection section, DiscoveryResult? initial) =>
-        NavigateAsync(NavigationDirection.New, () => account.IsValid && _history.Current.Key.Account == account
+        NavigateAsync(NavigationDirection.New, () => CanOpenDiscovery(account)
             ? Transient(new DiscoveryDetailViewModel(_context, this, _playback, account, section, initial), account)
             : null);
 
@@ -107,7 +101,11 @@ public sealed partial class DesktopNavigation
     }
 
     [RelayCommand]
-    private void DismissLoginReminder() => ExpiredAccount = null;
+    private void DismissLoginReminder()
+    {
+        ExpiredAccount = null;
+        Discovery.Activate();
+    }
 
     private void DisposeDiscovery()
     {
@@ -115,6 +113,7 @@ public sealed partial class DesktopNavigation
         _context.AuthenticationChanged -= OnLoginChanged;
         foreach (var (provider, handler) in _expiryHandlers) provider.SessionExpired -= handler;
         foreach (var account in DiscoveryAccounts) account.Dispose();
+        _retiredPages.Add(Discovery.DisposeAsync().AsTask());
         _expiryHandlers.Clear();
         DiscoveryAccounts.Clear();
     }

@@ -1,6 +1,5 @@
 using CommunityToolkit.Mvvm.Input;
 using LemonNeo.Abstractions.Providers;
-using LemonNeo.Core.Music;
 using LemonNeo.Desktop.Services;
 using LemonNeo.Desktop.ViewModels.Playback;
 using LemonNeo.Desktop.ViewModels.Shared;
@@ -14,15 +13,10 @@ public sealed partial class DiscoveryViewModel : PageViewModel
     private DateOnly _loadedOn;
     public DiscoveryAccount Account { get; }
     public IReadOnlyList<DiscoveryShelf> Sections { get; private set; } = [];
-    private IReadOnlyList<DiscoveryShelf> Highlights { get; set; } = [];
+    public IReadOnlyList<DiscoveryShelf> Banners { get; private set; } = [];
     public IReadOnlyList<DiscoveryShelf> Rows { get; private set; } = [];
-    public bool IsKugou => Account.Provider.Id == MusicIdNamespaces.KugouMusic;
-    public bool IsQQ => Account.Provider.Id == MusicIdNamespaces.QQMusic;
-    public IReadOnlyList<DiscoveryShelf> Tiles => IsKugou ? Highlights : [];
-    public IReadOnlyList<DiscoveryShelf> Banners => IsKugou ? [] : Highlights;
-    public DiscoveryShelf? Mix => Sections.FirstOrDefault(s => s.Section.Kind == DiscoveryKind.PersonalMix);
-    public DiscoveryShelf? Playlists => Sections.FirstOrDefault(s => s.Section.Kind == DiscoveryKind.Playlists);
-    public bool ShowEmpty => !IsBusy && Sections.Count == 0;
+    public bool HasFailed { get; private set; }
+    public bool ShowEmpty => !IsBusy && !HasFailed && Sections.Count == 0;
 
     public DiscoveryViewModel(DesktopContext context, DesktopNavigation navigation, PlaybackViewModel playback,
         DiscoveryAccount account) : base(context, DesktopRoutes.Discovery)
@@ -32,7 +26,7 @@ public sealed partial class DiscoveryViewModel : PageViewModel
         _playback = playback;
     }
 
-    public override Task ActivateAsync() => Sections.Count == 0 || _loadedOn != DateOnly.FromDateTime(DateTime.Now)
+    public override Task ActivateAsync() => Account.IsValid && _loadedOn != DateOnly.FromDateTime(DateTime.Now)
         ? RefreshAsync() : Task.CompletedTask;
 
     [RelayCommand]
@@ -41,7 +35,18 @@ public sealed partial class DiscoveryViewModel : PageViewModel
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(Account.Token, ct);
         if (!Account.IsValid) return;
         var today = DateOnly.FromDateTime(DateTime.Now);
-        var sections = await Account.Provider.GetSectionsAsync(linked.Token);
+        IReadOnlyList<DiscoverySection> sections;
+        HasFailed = false;
+        OnPropertyChanged(nameof(HasFailed));
+        try { sections = await Account.Provider.GetSectionsAsync(linked.Token); }
+        catch (Exception error)
+        {
+            if (linked.IsCancellationRequested || !Account.IsValid) return;
+            System.Diagnostics.Trace.WriteLine($"Discovery {Account.Provider.Id}: {error.GetType().Name}");
+            HasFailed = true;
+            OnPropertyChanged(nameof(HasFailed));
+            return;
+        }
         if (linked.IsCancellationRequested || !Account.IsValid) return;
 
         // Leave displayed cards and in-flight section requests in place during a refresh.
@@ -56,15 +61,18 @@ public sealed partial class DiscoveryViewModel : PageViewModel
         var previous = Sections;
         Sections = sections.Select(section => previous.FirstOrDefault(s => s.Section == section) ??
             new DiscoveryShelf(Context, _navigation, _playback, Account, section, LifetimeToken, preview: true)).ToArray();
-        Highlights = Sections.Where(s => IsKugou ? s.Section.Kind != DiscoveryKind.NewAlbums :
-            s.Section.Kind is DiscoveryKind.Radio or DiscoveryKind.Daily).ToArray();
-        Rows = Sections.Where(s => s.Section.Kind switch
+        var ordered = Sections.OrderBy(s => s.Section.Kind switch
         {
-            DiscoveryKind.Radio or DiscoveryKind.PersonalMix => false,
-            DiscoveryKind.Daily or DiscoveryKind.Charts => !IsKugou,
-            _ => true
+            DiscoveryKind.Daily => 0,
+            DiscoveryKind.Radio => 1,
+            DiscoveryKind.NewSongs => 2,
+            DiscoveryKind.Playlists => 3,
+            DiscoveryKind.Charts => 4,
+            DiscoveryKind.NewAlbums => 5,
+            _ => 6
         }).ToArray();
-        if (IsQQ) Rows = Rows.OrderByDescending(s => s.Section.Kind == DiscoveryKind.NewSongs).ToArray();
+        Banners = ordered.Where(s => s.Section.Kind is DiscoveryKind.Daily or DiscoveryKind.Radio).ToArray();
+        Rows = ordered.Where(s => s.Section.Kind is not (DiscoveryKind.Daily or DiscoveryKind.Radio)).ToArray();
         OnPropertyChanged(string.Empty);
     }
 

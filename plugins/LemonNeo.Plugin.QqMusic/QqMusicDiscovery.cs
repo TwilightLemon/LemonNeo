@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using LemonNeo.Abstractions.Providers;
 using LemonNeo.Core.Exceptions;
@@ -11,7 +12,7 @@ public sealed partial class QqMusicUserPlugin
 
     public Task<IReadOnlyList<DiscoverySection>> GetSectionsAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<DiscoverySection>>([
-            new(DiscoveryKind.PersonalMix), new(DiscoveryKind.Playlists), new(DiscoveryKind.NewSongs),
+            new(DiscoveryKind.Daily), new(DiscoveryKind.Radio), new(DiscoveryKind.Playlists), new(DiscoveryKind.NewSongs),
             new(DiscoveryKind.Charts), new(DiscoveryKind.NewAlbums)
         ]);
 
@@ -31,23 +32,20 @@ internal sealed partial class QqMusicApiClient
         JsonElement data;
         switch (section.Kind)
         {
-            case DiscoveryKind.PersonalMix:
+            case DiscoveryKind.Radio:
                 data = await Request("music.radioProxy.MbTrackRadioSvr", "get_radio_track",
                     new { id = 99, num = 10, from = 0, scene = 0, song_ids = Array.Empty<int>() });
                 return new DiscoveryResult { Tracks = MapTrackArray(data, "tracks") };
+            case DiscoveryKind.Daily:
             case DiscoveryKind.Playlists:
-                data = await Request("playlist.HotRecommendServer", "get_new_hot_recommend",
-                    new { cmd = 0, page = 0, daily_page = 0, size = 1 });
-                // Personalized grids (including Daily 30 when available) carry real playlist ids.
-                var items = Rows(data, "modules").SelectMany(m => Rows(m, "grids")).Concat(Rows(data, "grids"));
-                return new DiscoveryResult
-                {
-                    Playlists = items.Select(item =>
-                        ReadInt64(item, "id") is > 0 and var id && ReadString(item, "title") is { Length: > 0 } title
-                            ? new RemotePlaylistSummary($"playlist:{id}", title, ReadTrackCount(item))
-                            { ArtworkUri = ParseHttpsUri(ReadString(item, "picurl")) } : null)
-                        .OfType<RemotePlaylistSummary>().DistinctBy(p => p.Id).ToArray()
-                };
+                // QQ returns the daily selection as the first grid, not as a separate radio station.
+                var grids = await RecommendedPlaylistsAsync(session, section.Kind, ct);
+                if (section.Kind == DiscoveryKind.Playlists)
+                    return new DiscoveryResult { Playlists = grids.Playlists };
+                if (grids.DailyId is null) return new DiscoveryResult();
+                var daily = await GetPlaylistAsync(session, grids.DailyId, ct)
+                    ?? throw new ProviderException("QQ Music daily playlist is unavailable.");
+                return new DiscoveryResult { Tracks = daily.Tracks };
             case DiscoveryKind.Charts when section.Id is null:
                 data = await Request(charts, "GetAll", new { });
                 return new DiscoveryResult
@@ -74,6 +72,73 @@ internal sealed partial class QqMusicApiClient
             default:
                 throw new ArgumentOutOfRangeException(nameof(section));
         }
+    }
+
+    // Pair the two home requests within one login. A second request for the same kind
+    // always starts a fresh load, even during the pairing window.
+    private static readonly TimeSpan PairWindow = TimeSpan.FromSeconds(2);
+    private readonly ConditionalWeakTable<QqMusicCredentials, GridRequest> _grids = new();
+
+    private sealed record Recommendations(string? DailyId, IReadOnlyList<RemotePlaylistSummary> Playlists);
+
+    private sealed class GridRequest
+    {
+        public Task<Recommendations>? Pending;
+        public DiscoveryKind Kind;
+        public long Started;
+    }
+
+    private async Task<Recommendations> RecommendedPlaylistsAsync(QqMusicCredentials session,
+        DiscoveryKind kind, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var pair = _grids.GetOrCreateValue(session);
+        Task<Recommendations> task;
+        lock (pair)
+        {
+            if (pair.Pending is { IsCanceled: false, IsFaulted: false } pending && pair.Kind != kind &&
+                Environment.TickCount64 - pair.Started < PairWindow.TotalMilliseconds)
+            {
+                pair.Pending = null;
+                task = pending;
+            }
+            else
+            {
+                pair.Started = Environment.TickCount64;
+                pair.Kind = kind;
+                task = pair.Pending = LoadGridsAsync(session, ct);
+            }
+        }
+        try { return await task.WaitAsync(ct); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && task.IsCanceled)
+        {
+            // A different section owned the cancelled request.
+            return await LoadGridsAsync(session, ct);
+        }
+    }
+
+    private async Task<Recommendations> LoadGridsAsync(QqMusicCredentials session, CancellationToken ct)
+    {
+        var data = await CallAsync("playlist.HotRecommendServer", "get_new_hot_recommend",
+            new { cmd = 0, page = 0, daily_page = 0, size = 1 }, ct, session.Cookie, session.UserId);
+        var items = Rows(data, "modules").SelectMany(m => Rows(m, "grids")).Concat(Rows(data, "grids"));
+        var seen = new HashSet<long>();
+        var playlists = new List<RemotePlaylistSummary>();
+        string? dailyId = null;
+        foreach (var item in items)
+        {
+            if (ReadInt64(item, "id") is not { } id || id <= 0 || !seen.Add(id)) continue;
+            // A missing display title must not promote an ordinary playlist into the daily slot.
+            if (dailyId is null)
+            {
+                dailyId = id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                continue;
+            }
+            if (ReadString(item, "title") is { Length: > 0 } title)
+                playlists.Add(new RemotePlaylistSummary($"playlist:{id}", title, ReadTrackCount(item))
+                    { ArtworkUri = ParseHttpsUri(ReadString(item, "picurl")) });
+        }
+        return new Recommendations(dailyId, playlists);
     }
 
     private static IEnumerable<JsonElement> Rows(JsonElement value, string key) =>

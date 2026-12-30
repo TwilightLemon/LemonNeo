@@ -1,7 +1,8 @@
 <UserControl
-    x:Class="LemonNeo.Desktop.Views.Discovery.DiscoveryView"
-    x:DataType="vm:DiscoveryViewModel"
+    x:Class="LemonNeo.Desktop.Views.Discovery.DiscoveryPanel"
+    x:DataType="i18n:DiscoveryService"
     xmlns="https://github.com/avaloniaui"
+    xmlns:converters="using:Avalonia.Data.Converters"
     xmlns:i18n="using:LemonNeo.Desktop.Services"
     xmlns:vm="using:LemonNeo.Desktop.ViewModels.Discovery"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
@@ -24,56 +25,71 @@
         <Style Selector="Button.feature:pointerover">
             <Setter Property="Opacity" Value="0.88" />
         </Style>
+        <Style Selector="Button.provider">
+            <Setter Property="Padding" Value="8,6" />
+            <Setter Property="Foreground" Value="{DynamicResource Brush.TextSecondary}" />
+        </Style>
+        <Style Selector="Button.provider.active">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
+        </Style>
     </UserControl.Styles>
-    <ScrollViewer Classes="pageScroll" Name="DiscoveryScroll">
-        <StackPanel Margin="0,0,10,8" MaxWidth="1260">
-            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14" Margin="0,0,0,16">
-                <TextBlock FontWeight="Bold" FontSize="{DynamicResource Font.Title}" VerticalAlignment="Center"
-                           Text="{Binding PageTitle}" />
-                <Border Grid.Column="1" Background="{Binding Account.Tint}" HorizontalAlignment="Left"
-                        Padding="10,4" CornerRadius="14" VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal" Spacing="7">
-                        <Ellipse Fill="{Binding Account.Accent}" Width="8" Height="8" />
-                        <TextBlock Text="{Binding Account.Name}" FontSize="13" FontWeight="SemiBold" />
-                    </StackPanel>
-                </Border>
-                <Button Classes="ghost compact" Grid.Column="2" Command="{Binding RefreshCommand}"
-                        Foreground="{DynamicResource Brush.AccentText}" IsEnabled="{Binding CanInteract}" IsVisible="{Binding !IsBusy}">
+    <StackPanel IsVisible="{Binding Available}" Spacing="10">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <WrapPanel VerticalAlignment="Center">
+                <TextBlock Classes="section" Margin="0,0,12,0" VerticalAlignment="Center"
+                           Text="{Translate {x:Static i18n:LanguageManager+Keys.Discovery}}" />
+                <TextBlock Classes="muted" IsVisible="{Binding ShowName}" VerticalAlignment="Center"
+                           Text="{Binding Current.Account.Name}" />
+                <ItemsControl ItemsSource="{Binding Accounts}" IsVisible="{Binding ShowSelector}" Name="DiscoveryPlatforms">
+                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="i18n:DiscoveryAccount">
+                            <Grid>
+                                <Button Classes="ghost provider" Classes.active="{Binding IsSelected}"
+                                        Command="{Binding SelectCommand}" Content="{Binding Name}" />
+                                <Border IsVisible="{Binding IsSelected}" Height="3" Width="22" CornerRadius="2"
+                                        Background="{DynamicResource Brush.Accent}" VerticalAlignment="Bottom"
+                                        HorizontalAlignment="Center" IsHitTestVisible="False" />
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </WrapPanel>
+            <Grid Grid.Column="1" DataContext="{Binding Current}" x:DataType="vm:DiscoveryViewModel"
+                  IsVisible="{Binding Converter={x:Static converters:ObjectConverters.IsNotNull}}">
+                <Button Classes="ghost compact" Command="{Binding RefreshCommand}" IsVisible="{Binding !IsBusy}">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <Path Classes="icon" Data="{StaticResource Icon.Reset}" />
                         <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.DiscoveryRefresh}}" />
                     </StackPanel>
                 </Button>
-                <ContentControl Grid.Column="2" Content="{Binding}" ContentTemplate="{StaticResource PageActivityTemplate}"
-                                IsVisible="{Binding IsBusy}" />
+                <ContentControl Content="{Binding}" ContentTemplate="{StaticResource PageActivityTemplate}" IsVisible="{Binding IsBusy}" />
             </Grid>
-            <ItemsControl ItemsSource="{Binding Tiles}" IsVisible="{Binding IsKugou}"
-                          ItemTemplate="{StaticResource DiscoveryTile}" Margin="-5,0">
+        </Grid>
+        <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding ShowSignIn}">
+            <TextBlock Classes="muted" VerticalAlignment="Center" TextWrapping="Wrap"
+                       Text="{Translate {x:Static i18n:LanguageManager+Keys.DiscoverySignIn}}" />
+            <Button Grid.Column="1" Classes="ghost compact" Command="{Binding SignInCommand}"
+                    Content="{Translate {x:Static i18n:LanguageManager+Keys.Login}}" />
+        </Grid>
+        <StackPanel DataContext="{Binding Current}" x:DataType="vm:DiscoveryViewModel"
+                    IsVisible="{Binding Converter={x:Static converters:ObjectConverters.IsNotNull}}">
+            <StackPanel Orientation="Horizontal" Spacing="12" IsVisible="{Binding HasFailed}">
+                <TextBlock Classes="muted" VerticalAlignment="Center"
+                           Text="{Translate {x:Static i18n:LanguageManager+Keys.DiscoveryUnavailable}}" />
+                <Button Classes="ghost compact" Command="{Binding RefreshCommand}"
+                        Content="{Translate {x:Static i18n:LanguageManager+Keys.Retry}}" />
+            </StackPanel>
+            <ItemsControl ItemsSource="{Binding Banners}" ItemTemplate="{StaticResource DiscoveryBanner}" Margin="-5,0">
                 <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
             </ItemsControl>
-            <ItemsControl ItemsSource="{Binding Banners}" IsVisible="{Binding !IsKugou}"
-                          ItemTemplate="{StaticResource DiscoveryBanner}" Margin="-5,0">
-                <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-            </ItemsControl>
-            <Grid ColumnDefinitions="2*,3*" Margin="-5,0" IsVisible="{Binding IsQQ}">
-                <ContentControl Content="{Binding Mix}" ContentTemplate="{StaticResource DiscoveryBanner}"
-                                HorizontalContentAlignment="Stretch" Classes.wide="{Binding !Playlists.HasCards}">
-                    <ContentControl.Styles>
-                        <Style Selector="ContentControl.wide">
-                            <Setter Property="Grid.ColumnSpan" Value="2" />
-                        </Style>
-                    </ContentControl.Styles>
-                </ContentControl>
-                <ItemsControl Grid.Column="1" ItemsSource="{Binding Playlists.Featured}" ItemTemplate="{StaticResource DiscoveryPoster}">
-                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                </ItemsControl>
-            </Grid>
             <TextBlock Classes="muted" Text="{Translate {x:Static i18n:LanguageManager+Keys.DiscoveryEmpty}}"
                        IsVisible="{Binding ShowEmpty}" Margin="0,40" HorizontalAlignment="Center" />
             <ItemsControl ItemsSource="{Binding Rows}">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:DiscoveryShelf">
-                        <StackPanel Margin="0,18,0,0" IsVisible="{Binding ShowRow}">
+                        <StackPanel Margin="0,18,0,0">
                             <Grid ColumnDefinitions="Auto,Auto,*,Auto" Margin="-6,0,0,4">
                                 <Button Classes="ghost" Padding="6,3" Command="{Binding OpenCommand}">
                                     <StackPanel Orientation="Horizontal" Spacing="9">
@@ -84,7 +100,7 @@
                                 <Button Grid.Column="1" Classes="ghost icon compact" Command="{Binding PlayAllCommand}"
                                         IsVisible="{Binding HasTracks}" ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.PlayAll}}"
                                         AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.PlayAll}}">
-                                    <Path Data="{StaticResource Icon.Playback.Play}" Fill="{Binding $parent[UserControl].((vm:DiscoveryViewModel)DataContext).Account.Accent}"
+                                    <Path Data="{StaticResource Icon.Playback.Play}" Fill="{DynamicResource Brush.AccentText}"
                                           Width="14" Height="14" Stretch="Uniform" />
                                 </Button>
                                 <Button Grid.Column="3" Classes="ghost compact icon" Command="{Binding RefreshCommand}"
@@ -113,5 +129,5 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
         </StackPanel>
-    </ScrollViewer>
+    </StackPanel>
 </UserControl>

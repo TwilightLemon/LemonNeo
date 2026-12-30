@@ -152,8 +152,8 @@ public sealed partial class NeteaseUserPlugin :
 
     public string Id => ProviderId;
 
-    ProviderDescriptor IMusicProvider.Descriptor { get; } = new(
-        "Netease Music",
+    ProviderDescriptor IMusicProvider.Descriptor => new(
+        CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? "网易云音乐" : "Netease Music",
         "Netease Music library, recommendations and account-authorized playback.");
 
     public async IAsyncEnumerable<RemotePlaylistSummary> GetUserPlaylistsAsync(

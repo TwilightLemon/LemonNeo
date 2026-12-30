@@ -39,6 +39,7 @@ public sealed partial class DesktopNavigation : ObservableObject, IAsyncDisposab
         _factory = factory;
         _context = context;
         _playback = playback;
+        Discovery = new DiscoveryService(context, this, playback);
         _history = new NavigationHistory(Retire);
         NavigateCommand = new AsyncRelayCommand<string>(route => NavigateAsync(route ?? DesktopRoutes.Library),
             AsyncRelayCommandOptions.AllowConcurrentExecutions);
@@ -125,7 +126,7 @@ public sealed partial class DesktopNavigation : ObservableObject, IAsyncDisposab
     internal Task OpenCatalogItemAsync(CatalogItem item, DiscoveryAccount? account) => NavigateAsync(NavigationDirection.New, () =>
     {
         account ??= _history.Current.Key.Account;
-        if (account is not null && (!account.IsValid || _history.Current.Key.Account != account)) return null;
+        if (account is not null && !CanOpenDiscovery(account)) return null;
         if (Current is CatalogDetailViewModel current && current.Item.Id == item.Id &&
             current.Item.Kind == item.Kind && (item.Id is not null ||
                 current.Item.Name == item.Name && current.Item.SourceTrackIds.SequenceEqual(item.SourceTrackIds)))
@@ -187,7 +188,6 @@ public sealed partial class DesktopNavigation : ObservableObject, IAsyncDisposab
         var viewState = _viewport.Capture();
         var model = destination.Transient ?? GetCachedPage(destination.Key);
         var view = PageViewFactory.Create(model);
-        destination.Key.Account?.Theme.Apply(view);
         var viewport = new PageViewport(view, destination.ViewState);
 
         Host.Child = view;
@@ -196,8 +196,6 @@ public sealed partial class DesktopNavigation : ObservableObject, IAsyncDisposab
         Current.SetNavigationActive(false);
         _history.Commit(direction, destination, modelState, viewState);
         Current = model;
-        if (!IsLibrary && destination.Key.Account is null) IsDiscoveryExpanded = false;
-        foreach (var account in DiscoveryAccounts) account.IsSelected = destination.Key.Account == account;
         RaiseNavigationProperties();
         model.SetNavigationActive(true);
         // Providers may continue loading while the page is visible.
@@ -217,9 +215,7 @@ public sealed partial class DesktopNavigation : ObservableObject, IAsyncDisposab
             return hit.Model;
         }
 
-        var model = key.Account is { } account
-            ? new DiscoveryViewModel(_context, this, _playback, account)
-            : _factory(key.Route, key.Playlist);
+        var model = _factory(key.Route, key.Playlist);
         if (_current is not null) model.SetNavigationActive(false);
         _cache.Add((key, model));
         Own(model);

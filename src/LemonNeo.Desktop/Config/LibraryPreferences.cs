@@ -4,6 +4,7 @@ public enum PlaylistGrouping { Manual, Source, Folder }
 
 public sealed record LibraryPreferences
 {
+    public string? PreferredDiscoveryProviderId { get; init; }
     public Guid[] PinnedPlaylists { get; init; } = [];
     public PlaylistGrouping Grouping { get; init; }
     public Dictionary<Guid, string> PlaylistFolders { get; init; } = [];

@@ -689,7 +689,8 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
         ResetRestoredState();
         PublishLocked(WithQueue(_snapshot with
         {
-            State = PlaybackState.Stopped, Error = null, SourceDetails = null,
+            // Stop also supersedes a pending radio start waiting for its first batch.
+            RequestId = ++_requestId, State = PlaybackState.Stopped, Error = null, SourceDetails = null,
             Quality = null, AudioInfo = null, RestoredStatus = null,
             Timeline = new PlaybackTimelineInfo(TimeSpan.Zero, _queue.CurrentItem?.Track.Duration)
         }));

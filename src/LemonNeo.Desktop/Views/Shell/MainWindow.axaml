@@ -222,34 +222,12 @@
                             Classes="nav"
                             Classes.active="{Binding Navigation.IsLibrary}"
                             Name="LibraryNavigationButton"
-                            Command="{Binding Navigation.OpenLibraryCommand}">
+                            Command="{Binding Navigation.NavigateCommand}" CommandParameter="Library">
                             <StackPanel Orientation="Horizontal" Spacing="12">
                                 <Path Classes="icon" Data="{StaticResource Icon.Library}" />
                                 <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.Library}}" />
                             </StackPanel>
                         </Button>
-                        <ItemsControl Name="DiscoveryPlatforms" IsVisible="{Binding Navigation.IsDiscoveryExpanded}"
-                                      ItemsSource="{Binding Navigation.DiscoveryAccounts}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="i18n:DiscoveryAccount">
-                                    <Button Classes="nav" Classes.selected="{Binding IsSelected}" Command="{Binding OpenCommand}"
-                                            Padding="32,6,12,6" Margin="0,1" MinHeight="34" HorizontalContentAlignment="Stretch">
-                                        <Button.Styles>
-                                            <Style Selector="Button.selected">
-                                                <Setter Property="Background" Value="{Binding Tint}" />
-                                            </Style>
-                                        </Button.Styles>
-                                        <Grid ColumnDefinitions="18,*" ColumnSpacing="10">
-                                            <Border Background="{Binding Accent}" CornerRadius="6" Height="18">
-                                                <Path Classes="icon small onDark" Data="{StaticResource Icon.MusicNote}" />
-                                            </Border>
-                                            <TextBlock Grid.Column="1" Text="{Binding Name}" TextTrimming="CharacterEllipsis"
-                                                       VerticalAlignment="Center" />
-                                        </Grid>
-                                    </Button>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
                         <Button
                             Classes="nav"
                             Classes.active="{Binding Navigation.IsAccounts}"

@@ -99,8 +99,8 @@ public sealed partial class QqMusicUserPlugin :
 
     public string Id => ProviderId;
 
-    ProviderDescriptor IMusicProvider.Descriptor { get; } = new(
-        "QQ Music",
+    ProviderDescriptor IMusicProvider.Descriptor => new(
+        CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? "QQ 音乐" : "QQ Music",
         "Imports the authenticated user's created and followed playlists, followed albums, and purchased QQ Music albums.");
 
     public async IAsyncEnumerable<RemotePlaylistCollection> GetUserPlaylistCollectionsAsync(

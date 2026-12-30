@@ -49,11 +49,13 @@ the complete playlist to confirm membership and refresh the local copy.
 
 ### How capabilities are combined at runtime
 
-- **Recommendations** (`IDiscoveryProvider`). A signed-in provider supplies ordered sections through
-  `GetSectionsAsync`. The desktop chooses a layout and loads each section independently.
+- **Recommendations** (`IDiscoveryProvider`). A signed-in provider declares available sections through
+  `GetSectionsAsync`. The library home page orders sections by kind and loads them independently.
   Return tracks or browsable collections from `GetSectionAsync`. Playlist and album cards use
   `IPlaylistProvider` and `ICatalogProvider` for details. Links carry opaque provider IDs back to
-  `GetSectionAsync`. Radio and personal mix sections supply successive batches in playback order.
+  `GetSectionAsync`. Return daily picks as tracks in `Daily`, even when the service exposes them as a playlist.
+  Use `Radio` for all continuous personalized stations. Each call supplies a new batch in playback order.
+  Plugins built with the former `PersonalMix` value should switch to `Radio` and rebuild.
   Raise `SessionExpired` after confirmed sign-out due to expiry. The host cancels requests and
   removes that login's pages from the navigation history.
 - **Online playlist membership** (`IEditablePlaylistProvider`). Declare accepted recording schemes in

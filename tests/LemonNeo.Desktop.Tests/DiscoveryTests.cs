@@ -18,6 +18,8 @@ using LemonNeo.Desktop.ViewModels.Accounts;
 using LemonNeo.Desktop.ViewModels.Catalog;
 using LemonNeo.Desktop.ViewModels.Discovery;
 using LemonNeo.Desktop.ViewModels.Shell;
+using LemonNeo.Desktop.ViewModels.Library;
+using LemonNeo.Desktop.Views.Discovery;
 using LemonNeo.Desktop.Views.Shell;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -28,122 +30,252 @@ namespace LemonNeo.Desktop.Tests;
 public sealed class DiscoveryTests(AvaloniaFixture fixture)
 {
     [Fact]
-    public Task PlatformsAreIndependentAndExpiryPurgesHistory() => WithShell(async (window, shell, providers) =>
+    public Task LibraryHostsAllProvidersWithoutAddingHistory() => WithShell(async (window, shell, providers) =>
     {
         var nav = shell.Navigation;
+        var library = Assert.IsType<LibraryHomeViewModel>(nav.Current);
+        Assert.Same(nav.Discovery, library.Discovery);
+        Assert.True(library.Discovery.ShowSignIn);
         Assert.Empty(nav.DiscoveryAccounts);
+        Assert.Same(nav.NavigateCommand, window.FindControl<Button>("LibraryNavigationButton")!.Command);
         foreach (var provider in providers)
         {
             provider.SignIn("42");
             shell.SharedContext.NotifyAuthenticationChanged(provider.Id);
         }
+        Assert.True(library.Discovery.ShowSelector);
+        Assert.False(library.Discovery.ShowSignIn);
         Assert.Equal(3, nav.DiscoveryAccounts.Count);
-        Assert.Equal(3, nav.DiscoveryAccounts.Select(a => a.Accent.Color).Distinct().Count());
-        var library = window.FindControl<Button>("LibraryNavigationButton")!;
-        var platforms = window.FindControl<ItemsControl>("DiscoveryPlatforms")!;
-        Assert.False(platforms.IsVisible);
-        Assert.Same(nav.OpenLibraryCommand, library.Command);
-        await nav.OpenLibraryCommand.ExecuteAsync(null);
+        Assert.Equal([1, 0, 0], providers.Select(p => p.NewSongCalls));
+        var playlists = shell.SharedContext.Host.Get<PlaylistService>();
+        for (var i = 0; i < 4; i++)
+            playlists.Add(playlists.Create($"Test {i}").Id, providers[0].Song(i));
+        shell.SharedContext.RefreshLibrary();
+        Assert.Equal(3, library.Playlists.Count);
+        library.ToggleAllCommand.Execute(null);
+        Assert.Equal(4, library.Playlists.Count);
+        library.ToggleAllCommand.Execute(null);
+        window.Width = window.MinWidth;
+        window.Height = window.MinHeight;
         window.UpdateLayout();
-        Assert.True(platforms.IsEffectivelyVisible);
-        var items = platforms.GetVisualDescendants().OfType<Button>().ToArray();
-        Assert.Equal(3, items.Length);
+        var panel = Assert.Single(nav.Host.GetVisualDescendants().OfType<DiscoveryPanel>());
+        Assert.Single(nav.Host.GetVisualDescendants().OfType<ScrollViewer>(), v => v.Classes.Contains("pageScroll"));
+        Assert.False(Assert.Single(nav.Host.GetVisualDescendants().OfType<Expander>()).IsExpanded);
+        var selector = panel.FindControl<ItemsControl>("DiscoveryPlatforms")!;
+        Assert.True(selector.IsEffectivelyVisible);
         foreach (var account in nav.DiscoveryAccounts)
         {
-            var entry = Assert.Single(items, button => button.DataContext == account);
-            Assert.Same(account.OpenCommand, entry.Command);
-            await account.OpenCommand.ExecuteAsync(null);
+            var button = Assert.Single(selector.GetVisualDescendants().OfType<Button>(), b => b.DataContext == account);
+            Assert.Same(account.SelectCommand, button.Command);
+            await account.SelectCommand.ExecuteAsync(null);
             window.UpdateLayout();
-            var page = Assert.IsType<DiscoveryViewModel>(nav.Current);
-            Assert.Same(account, page.Account);
-            Assert.True(account.IsSelected);
-            Assert.True(platforms.IsEffectivelyVisible);
-            Assert.Same(account, Assert.Single(nav.DiscoveryAccounts, item => item.IsSelected));
-            Assert.Contains("selected", entry.Classes);
-            Assert.All(page.Sections, section =>
+            Assert.Same(library, nav.Current);
+            Assert.False(nav.CanGoBack);
+            var feed = nav.Discovery.Current!;
+            Assert.Same(account, feed.Account);
+            Assert.Same(account, Assert.Single(nav.DiscoveryAccounts, a => a.IsSelected));
+            Assert.Contains("active", button.Classes);
+            Assert.Equal([DiscoveryKind.Daily, DiscoveryKind.Radio], feed.Banners.Select(s => s.Section.Kind));
+            Assert.Equal([DiscoveryKind.NewSongs, DiscoveryKind.Playlists, DiscoveryKind.Charts, DiscoveryKind.NewAlbums],
+                feed.Rows.Select(s => s.Section.Kind));
+            Assert.All(feed.Sections, section => Assert.True(section.HasCards && !section.HasFailed));
+            var features = panel.GetVisualDescendants().OfType<Button>()
+                .Where(b => b.IsEffectivelyVisible && b.Classes.Contains("feature")).ToArray();
+            Assert.Equal(2, features.Length);
+            foreach (var banner in feed.Banners)
             {
-                Assert.True(section.HasCards);
-                Assert.False(section.HasFailed);
-            });
-            Assert.Contains(nav.Host.GetVisualDescendants().OfType<TextBlock>(),
-                t => t.IsEffectivelyVisible && t.Text == account.Name);
-            if (account.Provider.Id == "qqmusic")
-                shell.SharedContext.Appearance.Colors.ApplyPreferences(new AppearancePreferences { Theme = ThemePreference.Dark }, false);
-            window.Width = window.MinWidth;
-            window.Height = window.MinHeight;
-            window.UpdateLayout();
-            var features = nav.Host.GetVisualDescendants().OfType<Button>()
-                .Where(button => button.IsEffectivelyVisible && button.Classes.Contains("feature")).ToArray();
-            Assert.Equal(account.Provider.Id switch { "kugou" => 5, "qqmusic" => 4, _ => 2 }, features.Length);
-            Assert.All(features, button =>
+                var play = Assert.Single(panel.GetVisualDescendants().OfType<Button>(), b =>
+                    b.Command == banner.PlayAllCommand && b.IsEffectivelyVisible && b.Classes.Contains("compact"));
+                Assert.True(play.TranslatePoint(new Point(0, play.Bounds.Height), window)!.Value.Y <
+                    window.Bounds.Height - 85);
+            }
+            Assert.All(features, b =>
             {
-                Assert.True(button.Bounds.Width > 0);
-                var position = button.TranslatePoint(default, nav.Host)!.Value;
-                Assert.InRange(position.X, 0, nav.Host.Bounds.Width - button.Bounds.Width);
+                Assert.True(b.Bounds.Width > 0);
+                Assert.InRange(b.TranslatePoint(default, nav.Host)!.Value.X, 0, nav.Host.Bounds.Width - b.Bounds.Width);
             });
-            window.Width = 1180;
-            window.Height = 790;
         }
-        var home = Assert.IsType<DiscoveryViewModel>(nav.Current);
-        Assert.Empty(home.Playlists!.Featured.Intersect(home.Playlists.PreviewCovers));
-        await home.Playlists.Cards[0].OpenCommand.ExecuteAsync(null);
-        var detail = Assert.IsType<CatalogDetailViewModel>(nav.Current);
-        Assert.Single(detail.Tracks);
+        var home = nav.Discovery.Current!;
+        await home.Rows.Single(s => s.Section.Kind == DiscoveryKind.Playlists).Cards[0].OpenCommand.ExecuteAsync(null);
+        Assert.Single(Assert.IsType<CatalogDetailViewModel>(nav.Current).Tracks);
         await nav.GoBackAsync();
-        Assert.Same(home, nav.Current);
-        await home.Sections.Single(s => s.Section.Kind == DiscoveryKind.NewSongs).OpenCommand.ExecuteAsync(null);
-        var tracks = Assert.IsType<DiscoveryDetailViewModel>(nav.Current);
-        Assert.Equal(9, tracks.Tracks.Count);
-        await home.Account.OpenCommand.ExecuteAsync(null);
-        Assert.Same(home, nav.Current);
-        await nav.GoBackAsync();
-        Assert.Same(tracks, nav.Current);
+        Assert.Same(library, nav.Current);
+        Assert.Same(home, nav.Discovery.Current);
+        await home.Banners[0].OpenCommand.ExecuteAsync(null);
+        Assert.Equal(9, Assert.IsType<DiscoveryDetailViewModel>(nav.Current).Tracks.Count);
         providers[2].Expire();
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         Assert.True(nav.IsLibrary);
         Assert.True(nav.ShowLoginReminder);
         Assert.Equal(2, nav.DiscoveryAccounts.Count);
         Assert.True(home.Account.Token.IsCancellationRequested);
-        await nav.GoBackAsync();
-        Assert.Same(providers[1], Assert.IsType<DiscoveryViewModel>(nav.Current).Account.Provider);
-        await nav.GoForwardAsync();
+        Assert.False(nav.CanGoForward);
+        Assert.False(nav.CanGoBack);
         await nav.SignInAgainCommand.ExecuteAsync(null);
         Assert.Equal(providers[2].Id, Assert.IsType<AccountsViewModel>(nav.Current).SelectedService?.Id);
     });
 
     [Fact]
-    public Task LibraryClickTogglesRestoredPlatformsWithoutCreatingHistory() =>
+    public Task ManualSelectionIsSavedAndAutomaticFallbackDoesNotOverwriteIt() =>
         WithShell(async (window, shell, providers) =>
         {
             var nav = shell.Navigation;
-            var platforms = window.FindControl<ItemsControl>("DiscoveryPlatforms")!;
-            Assert.False(platforms.IsVisible);
-            await nav.OpenLibraryCommand.ExecuteAsync(null);
-            Assert.True(platforms.IsVisible);
-            await nav.OpenLibraryCommand.ExecuteAsync(null);
-            Assert.False(platforms.IsVisible);
-            Assert.False(nav.CanGoBack);
-            await nav.OpenLibraryCommand.ExecuteAsync(null);
-            await Assert.Single(nav.DiscoveryAccounts).OpenCommand.ExecuteAsync(null);
+            var context = shell.SharedContext;
+            var service = nav.Discovery;
+            Assert.True(service.ShowName);
+            Assert.False(service.ShowSelector);
+            Assert.Null(context.Settings.Get<LibraryPreferences>().PreferredDiscoveryProviderId);
+            var first = service.Current;
+            providers[1].SignIn("43");
+            context.NotifyAuthenticationChanged(providers[1].Id);
+            await service.Accounts[1].SelectCommand.ExecuteAsync(null);
+            var second = service.Current!;
+            var path = context.Host.Paths.GetEntityConfigurationFile(PackageNames.Desktop, nameof(LibraryPreferences));
+            Assert.Contains(providers[1].Id, await File.ReadAllTextAsync(path));
             await nav.NavigateAsync(DesktopRoutes.Search);
-            Assert.False(platforms.IsVisible);
-            await nav.NavigateAsync(DesktopRoutes.Library);
-            Assert.False(platforms.IsVisible);
-            await nav.OpenLibraryCommand.ExecuteAsync(null);
-            Assert.True(platforms.IsVisible);
-            await providers[0].SignOutAsync(default);
-            shell.SharedContext.NotifyAuthenticationChanged(providers[0].Id);
-            Assert.False(platforms.IsVisible);
-            providers[0].SignIn("43");
-            shell.SharedContext.NotifyAuthenticationChanged(providers[0].Id);
-            Assert.False(platforms.IsVisible);
+            await nav.GoBackAsync();
+            window.UpdateLayout();
+            Assert.Same(second, service.Current);
+            Assert.Contains(nav.Host.GetVisualDescendants().OfType<Button>(), b =>
+                b.IsEffectivelyVisible && b.DataContext == second.Account && b.Classes.Contains("active"));
+            providers[1].Expire();
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            Assert.True(nav.ShowLoginReminder);
+            Assert.Same(first, service.Current);
+            Assert.Equal(1, providers[0].NewSongCalls);
+            Assert.Equal(providers[1].Id, context.Settings.Get<LibraryPreferences>().PreferredDiscoveryProviderId);
+            providers[1].SignIn("44");
+            context.NotifyAuthenticationChanged(providers[1].Id);
+            Assert.Same(providers[1], service.Current!.Account.Provider);
+            Assert.NotSame(second, service.Current);
+            Assert.Equal(2, providers[1].NewSongCalls);
+            Assert.False(nav.ShowLoginReminder);
         }, restored: true);
+
+    [Fact]
+    public Task StartupLoadsOnlyPreferredPlatformAndThirdPartyRadioCanFillTheRow() =>
+        WithShell(async (window, shell, providers) =>
+        {
+            var nav = shell.Navigation;
+            var home = nav.Discovery.Current!;
+            Assert.Same(providers[2], home.Account.Provider);
+            Assert.Equal([0, 0, 1], providers.Select(p => p.RadioCalls));
+            Assert.Equal(DiscoveryKind.Radio, Assert.Single(home.Banners).Section.Kind);
+            Assert.Empty(home.Rows);
+            window.UpdateLayout();
+            Assert.Contains(nav.Host.GetVisualDescendants().OfType<Button>(),
+                b => b.IsEffectivelyVisible && b.Command == home.Banners[0].OpenCommand);
+            await nav.DiscoveryAccounts[0].SelectCommand.ExecuteAsync(null);
+            await home.Account.SelectCommand.ExecuteAsync(null);
+            Assert.Same(home, nav.Discovery.Current);
+            Assert.Equal(1, providers[2].RadioCalls);
+        }, preferred: "custom");
+
+    [Fact]
+    public Task NoDiscoveryPluginKeepsLibraryActionsAndHidesPanel() =>
+        WithShell((_, shell, _) =>
+        {
+            var home = Assert.IsType<LibraryHomeViewModel>(shell.Navigation.Current);
+            Assert.False(home.Discovery.Available);
+            Assert.False(home.Discovery.ShowSignIn);
+            Assert.True(home.CanInteract);
+            Assert.False(Assert.Single(shell.Navigation.Host.GetVisualDescendants().OfType<DiscoveryPanel>()).IsVisible);
+            return Task.CompletedTask;
+        }, noProviders: true);
+
+    [Fact]
+    public Task LateResponseFromInactivePlatformIsDiscarded() => WithShell(async (_, shell, providers) =>
+    {
+        var nav = shell.Navigation;
+        var provider = providers[0];
+        provider.Pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        provider.SignIn("42");
+        shell.SharedContext.NotifyAuthenticationChanged(provider.Id);
+        var old = nav.Discovery.Current!;
+        Assert.True(old.IsBusy);
+        Assert.True(nav.Current.CanInteract);
+        providers[1].SignIn("43");
+        shell.SharedContext.NotifyAuthenticationChanged(providers[1].Id);
+        try
+        {
+            await nav.DiscoveryAccounts[1].SelectCommand.ExecuteAsync(null);
+            Assert.True(provider.SongToken.IsCancellationRequested);
+            var current = nav.Discovery.Current!;
+            provider.Pending.SetResult(new DiscoveryResult { Tracks = [provider.Song(99)] });
+            await WaitUntilAsync(() => !old.IsBusy);
+            Assert.Null(old.Rows[0].Result);
+            Assert.Same(current, nav.Discovery.Current);
+            Assert.Equal(providers[1].Id, current.Rows[0].Result!.Tracks[0].Id.ProviderId);
+        }
+        finally { provider.Pending.TrySetResult(new DiscoveryResult()); }
+    });
+
+    [Fact]
+    public Task FailedSectionListStaysOnSelectedServiceAndCanRetry() => WithShell(async (_, shell, providers) =>
+    {
+        var service = shell.Navigation.Discovery;
+        var provider = providers[1];
+        provider.SignIn("42");
+        provider.FailSections = true;
+        shell.SharedContext.NotifyAuthenticationChanged(provider.Id);
+        await service.Accounts[1].SelectCommand.ExecuteAsync(null);
+        var feed = service.Current!;
+        Assert.Same(provider, feed.Account.Provider);
+        Assert.True(feed.HasFailed);
+        Assert.False(feed.ShowEmpty);
+        Assert.True(shell.Navigation.Current.CanInteract);
+        provider.FailSections = false;
+        await feed.RefreshCommand.ExecuteAsync(null);
+        Assert.False(feed.HasFailed);
+        Assert.NotEmpty(feed.Sections);
+    }, restored: true);
+
+    [Fact]
+    public Task DailyBannerRetriesAfterFailedRefreshWithCachedTracks() => WithShell(async (_, shell, providers) =>
+    {
+        var feed = shell.Navigation.Discovery.Current!;
+        var daily = feed.Banners[0];
+        providers[0].FailDaily = true;
+        await feed.RefreshCommand.ExecuteAsync(null);
+        Assert.True(daily.HasTracks && daily.HasFailed);
+        providers[0].FailDaily = false;
+        await daily.OpenCommand.ExecuteAsync(null);
+        Assert.Equal(3, providers[0].DailyCalls);
+        Assert.IsType<DiscoveryDetailViewModel>(shell.Navigation.Current);
+    }, restored: true);
+
+    [Fact]
+    public Task StopSupersedesPendingRadioStart() => WithShell(async (_, shell, providers) =>
+    {
+        var session = shell.SharedContext.Host.Get<PlaybackSessionService>();
+        var provider = providers[0];
+        var play = session.PlayTrackAsync(provider.Song(99));
+        provider.RadioBatch = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            provider.SignIn("42");
+            shell.SharedContext.NotifyAuthenticationChanged(provider.Id);
+            var radio = shell.Navigation.Discovery.Current!.Banners[1];
+            var opening = radio.OpenCommand.ExecuteAsync(null);
+            Assert.False(opening.IsCompleted);
+            await session.StopAsync();
+            provider.RadioBatch.SetResult(new DiscoveryResult { Tracks = [provider.Song(1)] });
+            await opening.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.False(session.Snapshot.IsRadio);
+            Assert.Equal(PlaybackState.Stopped, session.Snapshot.State);
+        }
+        finally
+        {
+            provider.RadioBatch.TrySetResult(new DiscoveryResult());
+            await session.ClearQueueAsync();
+            await ObserveAsync(play);
+        }
+    });
 
     [Fact]
     public Task ChartsUseFullCoversAndKeepSmallSongThumbnails() => WithShell(async (window, shell, providers) =>
     {
         var nav = shell.Navigation;
-        await nav.OpenLibraryCommand.ExecuteAsync(null);
         foreach (var provider in providers)
         {
             if (!provider.State.IsAuthenticated)
@@ -151,9 +283,9 @@ public sealed class DiscoveryTests(AvaloniaFixture fixture)
                 provider.SignIn("42");
                 shell.SharedContext.NotifyAuthenticationChanged(provider.Id);
             }
-            await nav.DiscoveryAccounts.Single(item => item.Provider == provider).OpenCommand.ExecuteAsync(null);
+            await nav.DiscoveryAccounts.Single(item => item.Provider == provider).SelectCommand.ExecuteAsync(null);
             window.UpdateLayout();
-            var home = Assert.IsType<DiscoveryViewModel>(nav.Current);
+            var home = nav.Discovery.Current!;
             var artwork = nav.Host.GetVisualDescendants().OfType<Artwork>().Where(a => a.IsEffectivelyVisible).ToArray();
             Assert.Contains(artwork, a => a.Width == 48 && a.DecodeWidth == 128);
             Assert.Contains(artwork, a => a.DecodeWidth >= 400);
@@ -162,6 +294,7 @@ public sealed class DiscoveryTests(AvaloniaFixture fixture)
             var covers = nav.Host.GetVisualDescendants().OfType<Artwork>().Where(a => a.IsEffectivelyVisible).ToArray();
             Assert.NotEmpty(covers);
             Assert.All(covers, cover => Assert.True(cover.DecodeWidth >= 400));
+            await nav.GoBackAsync();
         }
     }, restored: true);
 
@@ -172,23 +305,23 @@ public sealed class DiscoveryTests(AvaloniaFixture fixture)
             var nav = shell.Navigation;
             var provider = providers[0];
             var pending = provider.Pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            await Assert.Single(nav.DiscoveryAccounts).OpenCommand.ExecuteAsync(null);
-            var home = Assert.IsType<DiscoveryViewModel>(nav.Current);
+            provider.SignIn("42");
+            shell.SharedContext.NotifyAuthenticationChanged(provider.Id);
+            var home = nav.Discovery.Current!;
             var songs = home.Sections.Single(s => s.Section.Kind == DiscoveryKind.NewSongs);
             var open = songs.OpenCommand.ExecuteAsync(null);
             pending.SetResult(new DiscoveryResult { Tracks = Enumerable.Range(1, 23).Select(provider.Song).ToArray() });
             await open;
             Assert.Equal(1, provider.NewSongCalls);
-            Assert.Equal(9, songs.PreviewTracks.Count);
+            Assert.Equal(6, songs.PreviewTracks.Count);
             Assert.Equal(23, Assert.IsType<DiscoveryDetailViewModel>(nav.Current).Tracks.Count);
-        }, restored: true);
+        });
 
     [Fact]
     public Task CancelledRefreshRetainsPreviousRecommendations() => WithShell(async (_, shell, providers) =>
     {
         var nav = shell.Navigation;
-        await Assert.Single(nav.DiscoveryAccounts).OpenCommand.ExecuteAsync(null);
-        var home = Assert.IsType<DiscoveryViewModel>(nav.Current);
+        var home = nav.Discovery.Current!;
         var previous = home.Sections.Single(s => s.Section.Kind == DiscoveryKind.NewSongs).Result;
         Assert.NotNull(previous);
         var pending = providers[0].Pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -214,11 +347,10 @@ public sealed class DiscoveryTests(AvaloniaFixture fixture)
         provider.FailSongs = true;
         shell.SharedContext.NotifyAuthenticationChanged(provider.Id);
         var account = Assert.Single(nav.DiscoveryAccounts);
-        await account.OpenCommand.ExecuteAsync(null);
-        var home = Assert.IsType<DiscoveryViewModel>(nav.Current);
+        var home = nav.Discovery.Current!;
         var songs = home.Sections.Single(s => s.Section.Kind == DiscoveryKind.NewSongs);
         Assert.True(songs.HasFailed);
-        Assert.True(home.Playlists!.HasCards);
+        Assert.True(home.Rows.Single(s => s.Section.Kind == DiscoveryKind.Playlists).HasCards);
         provider.FailSongs = false;
         await songs.RefreshCommand.ExecuteAsync(null);
         Assert.True(songs.HasTracks);
@@ -237,7 +369,7 @@ public sealed class DiscoveryTests(AvaloniaFixture fixture)
         provider.Expire();
         await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         Assert.Empty(nav.DiscoveryAccounts);
-        Assert.False(nav.ShowLoginReminder);
+        Assert.True(nav.ShowLoginReminder);
     });
 
     [Fact]
@@ -245,9 +377,8 @@ public sealed class DiscoveryTests(AvaloniaFixture fixture)
         WithShell(async (_, shell, providers) =>
         {
             var nav = shell.Navigation;
-            await Assert.Single(nav.DiscoveryAccounts).OpenCommand.ExecuteAsync(null);
-            var home = Assert.IsType<DiscoveryViewModel>(nav.Current);
-            await home.Playlists!.Cards[0].OpenCommand.ExecuteAsync(null);
+            var home = nav.Discovery.Current!;
+            await home.Rows.Single(s => s.Section.Kind == DiscoveryKind.Playlists).Cards[0].OpenCommand.ExecuteAsync(null);
             Assert.IsType<CatalogDetailViewModel>(nav.Current);
             providers[0].Expire();
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
@@ -268,22 +399,22 @@ public sealed class DiscoveryTests(AvaloniaFixture fixture)
             var current = Assert.Single(nav.DiscoveryAccounts);
             Assert.Same(providers[0], current.Provider);
             providers[0].Pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            await current.OpenCommand.ExecuteAsync(null);
-            var page = Assert.IsType<DiscoveryViewModel>(nav.Current);
+            var page = nav.Discovery.Current!;
+            var refresh = page.RefreshCommand.ExecuteAsync(null);
             Assert.True(page.IsBusy);
-            Assert.True(page.Playlists!.HasCards);
+            Assert.True(page.Rows.Single(s => s.Section.Kind == DiscoveryKind.Playlists).HasCards);
             providers[1].SignIn("70");
             shell.SharedContext.NotifyAuthenticationChanged(providers[1].Id);
             await providers[1].SignOutAsync(default);
             shell.SharedContext.NotifyAuthenticationChanged(providers[1].Id);
             Assert.Same(current, Assert.Single(nav.DiscoveryAccounts));
-            Assert.Same(page, nav.Current);
+            Assert.Same(page, nav.Discovery.Current);
             Assert.False(nav.ShowLoginReminder);
             providers[0].Pending!.SetResult(new DiscoveryResult
             {
                 Tracks = [new Track { Id = new("kugou", "42"), Title = "Late song" }]
             });
-            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+            await refresh;
             window.UpdateLayout();
             Assert.False(page.IsBusy);
             Assert.Contains(nav.Host.GetVisualDescendants().OfType<TextBlock>(),
@@ -342,8 +473,7 @@ public sealed class DiscoveryTests(AvaloniaFixture fixture)
             var session = shell.SharedContext.Host.Get<PlaybackSessionService>();
             var provider = providers[0];
             var nav = shell.Navigation;
-            await Assert.Single(nav.DiscoveryAccounts).OpenCommand.ExecuteAsync(null);
-            var home = Assert.IsType<DiscoveryViewModel>(nav.Current);
+            var home = nav.Discovery.Current!;
             var shelf = home.Sections.Single(s => s.IsRadio);
             var refill = new TaskCompletionSource<DiscoveryResult>(TaskCreationOptions.RunContinuationsAsynchronously);
             provider.RadioBatch = refill;
@@ -351,12 +481,17 @@ public sealed class DiscoveryTests(AvaloniaFixture fixture)
             var opening = shelf.OpenCommand.ExecuteAsync(null);
             try
             {
-                Assert.Same(home, nav.Current);
+                Assert.Same(home, nav.Discovery.Current);
                 Assert.True(session.Snapshot.IsRadio);
                 Assert.Same(shelf.OpenCommand, shelf.PlayAllCommand);
                 Assert.Equal("1", session.Snapshot.CurrentTrack?.Id.RemoteId);
                 Assert.Equal(1, provider.RadioCalls);
-                await nav.NavigateAsync(DesktopRoutes.Library);
+                providers[1].SignIn("43");
+                shell.SharedContext.NotifyAuthenticationChanged(providers[1].Id);
+                await nav.DiscoveryAccounts[1].SelectCommand.ExecuteAsync(null);
+                Assert.Same(providers[1], nav.Discovery.Current!.Account.Provider);
+                Assert.Equal(home.Account.Token, session.Snapshot.RadioAccount);
+                await nav.NavigateAsync(DesktopRoutes.Search);
                 var skips = Enumerable.Range(0, 15).Select(_ => session.NextAsync()).ToArray();
                 await provider.Refilling.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 Assert.Same(skips[8], skips[^1]);
@@ -582,7 +717,8 @@ public sealed class DiscoveryTests(AvaloniaFixture fixture)
         catch (PlaybackResolutionException) { }
     }
 
-    private async Task WithShell(Func<MainWindow, MainViewModel, DiscoveryProvider[], Task> test, bool restored = false)
+    private async Task WithShell(Func<MainWindow, MainViewModel, DiscoveryProvider[], Task> test,
+        bool restored = false, string? preferred = null, bool noProviders = false)
     {
         using var paths = new TestPaths();
         var proxy = HttpClient.DefaultProxy;
@@ -590,7 +726,7 @@ public sealed class DiscoveryTests(AvaloniaFixture fixture)
         {
             await fixture.Session.Dispatch<bool>(async () =>
             {
-                DiscoveryProvider[] providers = [new("kugou"), new("netease"), new("qqmusic")];
+                DiscoveryProvider[] providers = noProviders ? [] : [new("kugou"), new("netease"), new(preferred ?? "qqmusic")];
                 await using var host = new DesktopHost(paths, paths.MusicLibraryDirectory, paths.CacheDirectory, paths, providers);
                 var settings = host.Settings.ForPackage(PackageNames.Desktop);
                 DesktopPreferences.Register(settings);
@@ -602,6 +738,11 @@ public sealed class DiscoveryTests(AvaloniaFixture fixture)
                 await host.Get<LibraryService>().EnsureCreatedAsync();
                 await host.Get<PlaybackSessionService>().InitializeAsync();
                 if (restored) providers[0].SignIn("42");
+                if (preferred is not null)
+                {
+                    settings.Apply<LibraryPreferences>(p => p with { PreferredDiscoveryProviderId = preferred });
+                    foreach (var provider in providers) provider.SignIn("42");
+                }
                 shell.SharedContext.IsInitialized = true;
                 shell.SharedContext.RefreshLibrary();
                 var window = new MainWindow { DataContext = shell };
@@ -640,13 +781,17 @@ public sealed class DiscoveryTests(AvaloniaFixture fixture)
         }
 
         public Task<IReadOnlyList<DiscoverySection>> GetSectionsAsync(CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<DiscoverySection>>(Id == "qqmusic"
-                ? [new(DiscoveryKind.PersonalMix), new(DiscoveryKind.Playlists), new(DiscoveryKind.NewSongs),
-                    new(DiscoveryKind.Charts), new(DiscoveryKind.NewAlbums)]
-                : [new(DiscoveryKind.Daily), new(DiscoveryKind.Radio), new(DiscoveryKind.Playlists),
+            FailSections ? throw new HttpRequestException() :
+            Task.FromResult<IReadOnlyList<DiscoverySection>>(Id == "custom"
+                ? [new(DiscoveryKind.Radio)]
+                : [new(DiscoveryKind.Radio), new(DiscoveryKind.Daily), new(DiscoveryKind.Playlists),
                     new(DiscoveryKind.Charts), new(DiscoveryKind.NewSongs), new(DiscoveryKind.NewAlbums)]);
 
         public MusicIdScheme PrimaryIdScheme => new(Id, "track-id");
+        public bool FailSections;
+        public bool FailDaily;
+        public int DailyCalls;
+        public CancellationToken SongToken;
         public int RadioCalls;
         public int NewSongCalls;
         public int PlaybackCalls;
@@ -668,6 +813,11 @@ public sealed class DiscoveryTests(AvaloniaFixture fixture)
 
         public Task<DiscoveryResult> GetSectionAsync(DiscoverySection section, CancellationToken cancellationToken)
         {
+            if (section.Kind == DiscoveryKind.Daily)
+            {
+                DailyCalls++;
+                if (FailDaily) throw new HttpRequestException();
+            }
             if (section.Kind == DiscoveryKind.Radio)
             {
                 Interlocked.Increment(ref RadioCalls);
@@ -680,6 +830,7 @@ public sealed class DiscoveryTests(AvaloniaFixture fixture)
             if (section.Kind == DiscoveryKind.NewSongs)
             {
                 NewSongCalls++;
+                SongToken = cancellationToken;
                 if (FailSongs) throw new HttpRequestException();
                 if (Pending is not null) return Pending.Task;
             }

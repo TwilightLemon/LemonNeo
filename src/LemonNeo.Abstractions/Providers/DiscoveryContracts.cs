@@ -2,7 +2,8 @@ using LemonNeo.Core.Music;
 
 namespace LemonNeo.Abstractions.Providers;
 
-public enum DiscoveryKind { Daily, Radio, PersonalMix, Charts, Playlists, NewSongs, NewAlbums }
+// Value 2 is reserved. Keep the published values of the collection kinds stable.
+public enum DiscoveryKind { Daily, Radio, Charts = 3, Playlists, NewSongs, NewAlbums }
 
 /// <summary>Ids are opaque to the host (a chart can identify both a ranking and its edition).</summary>
 public sealed record DiscoverySection(DiscoveryKind Kind, string? Id = null, string? Name = null, Uri? ArtworkUri = null);
@@ -16,7 +17,7 @@ public sealed record DiscoveryResult
     public IReadOnlyList<DiscoverySection> Links { get; init; } = [];
 }
 
-/// <summary>Signed-in discovery. A provider determines which sections exist and their order.</summary>
+/// <summary>Signed-in discovery. Providers declare available sections. The host groups them by kind.</summary>
 public interface IDiscoveryProvider : IMusicProvider, IAuthenticationProvider
 {
     /// <summary>Raised after confirmed expiry, once State reports the account as signed out.</summary>
@@ -24,6 +25,6 @@ public interface IDiscoveryProvider : IMusicProvider, IAuthenticationProvider
 
     Task<IReadOnlyList<DiscoverySection>> GetSectionsAsync(CancellationToken cancellationToken = default);
 
-    /// <summary>Each radio or personal mix request returns a new batch in playback order.</summary>
+    /// <summary>Daily returns tracks. Each Radio request returns a fresh batch of tracks in playback order.</summary>
     Task<DiscoveryResult> GetSectionAsync(DiscoverySection section, CancellationToken cancellationToken = default);
 }

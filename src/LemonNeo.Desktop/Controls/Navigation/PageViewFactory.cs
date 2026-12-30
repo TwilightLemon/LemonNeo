@@ -30,7 +30,6 @@ internal static class PageViewFactory
     {
         Control view = model switch
         {
-            DiscoveryViewModel => new DiscoveryView(),
             DiscoveryDetailViewModel => new DiscoveryDetailView(),
             LibraryHomeViewModel => new LibraryHomeView(),
             LibraryViewModel => new LibraryView(),
