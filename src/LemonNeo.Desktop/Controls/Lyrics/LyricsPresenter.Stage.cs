@@ -4,7 +4,6 @@ using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Threading;
 using LemonNeo.Desktop.Abstractions.Lyrics;
-using LemonNeo.Desktop.Controls.Backgrounds;
 using LemonNeo.Desktop.Controls.Playback;
 using LemonNeo.Desktop.Services;
 
@@ -12,15 +11,6 @@ namespace LemonNeo.Desktop.Controls.Lyrics;
 
 public sealed partial class LyricsPresenter
 {
-    public static readonly StyledProperty<bool> IsMainPageProperty =
-        AvaloniaProperty.Register<LyricsPresenter, bool>(nameof(IsMainPage));
-
-    public bool IsMainPage
-    {
-        get => GetValue(IsMainPageProperty);
-        set => SetValue(IsMainPageProperty, value);
-    }
-
     public static readonly StyledProperty<bool> IsImmersiveProperty =
         AvaloniaProperty.Register<LyricsPresenter, bool>(nameof(IsImmersive));
 
@@ -28,15 +18,6 @@ public sealed partial class LyricsPresenter
     {
         get => GetValue(IsImmersiveProperty);
         set => SetValue(IsImmersiveProperty, value);
-    }
-
-    public static readonly StyledProperty<bool> MeshEnabledProperty =
-        AvaloniaProperty.Register<LyricsPresenter, bool>(nameof(MeshEnabled));
-
-    public bool MeshEnabled
-    {
-        get => GetValue(MeshEnabledProperty);
-        set => SetValue(MeshEnabledProperty, value);
     }
 
     public static readonly StyledProperty<LoadedArtwork?> ArtworkProperty =
@@ -75,15 +56,61 @@ public sealed partial class LyricsPresenter
         set => SetValue(CanvasBrushProperty, value);
     }
 
-    internal AudioVisualizer? Spectrum { get; set; }
+    public static readonly StyledProperty<IAudioVisualizerSource?> SpectrumSourceProperty =
+        AvaloniaProperty.Register<LyricsPresenter, IAudioVisualizerSource?>(nameof(SpectrumSource));
+
+    public IAudioVisualizerSource? SpectrumSource
+    {
+        get => GetValue(SpectrumSourceProperty);
+        set => SetValue(SpectrumSourceProperty, value);
+    }
+
+    public static readonly StyledProperty<bool> SpectrumEnabledProperty =
+        AvaloniaProperty.Register<LyricsPresenter, bool>(nameof(SpectrumEnabled));
+
+    public bool SpectrumEnabled
+    {
+        get => GetValue(SpectrumEnabledProperty);
+        set => SetValue(SpectrumEnabledProperty, value);
+    }
+
+    private AudioVisualizerProcessor? _processor;
+    private float[]? _bars;
+
+    private void UpdateSpectrum()
+    {
+        if (_stage is { IsVisible: true } && SpectrumEnabled && IsPlaying && !IsStopped && AnimatesLyrics &&
+            IsEffectivelyVisible && _animationRoot is Window { WindowState: not WindowState.Minimized } &&
+            SpectrumSource is { } source)
+        {
+            if (_processor is not null) return;
+            _bars ??= new float[36];
+            _processor = new AudioVisualizerProcessor(source, _bars.Length);
+            _processor.Start();
+        }
+        else
+        {
+            _processor?.Dispose();
+            _processor = null;
+        }
+    }
+
+    internal ReadOnlySpan<float> CurrentSpectrum
+    {
+        get
+        {
+            if (_processor is null) return [];
+            _processor.CopyCurrent(_bars);
+            return _bars;
+        }
+    }
+
     internal event EventHandler? AnimationFailed;
 
-    private readonly Border _readingShade = new() { IsHitTestVisible = false };
-    private readonly LyricStage _stage = new() { IsVisible = false, Focusable = true, ClipToBounds = true };
-    private IBrush? _readingBrush;
+    private readonly Grid _surface;
+    private LyricStage? _stage;
     private SolidColorBrush? _themeBrush;
     private bool _stageFailed;
-    private double InactiveOpacity => IsMainPage ? .92 : .62;
     internal bool DarkLyrics => (UnreachedBrush as ISolidColorBrush)?.Color.R is not < 128;
     internal Color InkColor
     {
@@ -102,21 +129,11 @@ public sealed partial class LyricsPresenter
         ? Color.FromRgb(canvas.R, canvas.G, canvas.B)
         : DarkLyrics ? Color.FromRgb(15, 20, 34) : Color.FromRgb(243, 241, 234);
 
-    private MeshColorLimits? _limits;
-    internal Color ReadingTint { get; private set; }
-
-    internal void SetColorLimits(MeshColorLimits? limits)
-    {
-        _limits = limits;
-        UpdateReadingColors();
-        _stage.InvalidateVisual();
-    }
-
     // ThemeResources animates stable SolidColorBrush instances. A property binding alone
     // cannot see changes to their color, and the shared brush must not retain a detached page.
     private void ObserveThemeBrush()
     {
-        var next = _attached && IsMainPage ? UnreachedBrush as SolidColorBrush : null;
+        var next = _attached && Animation is not null ? UnreachedBrush as SolidColorBrush : null;
         if (_themeBrush == next) return;
         if (_themeBrush is not null) _themeBrush.PropertyChanged -= OnThemeColorChanged;
         _themeBrush = next;
@@ -125,33 +142,20 @@ public sealed partial class LyricsPresenter
 
     private void OnThemeColorChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
     {
-        if (e.Property != SolidColorBrush.ColorProperty || _readingBrush == LyricContrast.Text(DarkLyrics)) return;
-        UpdateAppearance();
-        _stage.InvalidateVisual();
+        if (e.Property == SolidColorBrush.ColorProperty) _stage?.InvalidateVisual();
     }
 
-    private void UpdateReadingColors()
+    // Reserve space for the floating controls in list mode without resizing a scene on hover.
+    internal void SetOverlayInsets(double top, double bottom)
     {
-        _readingBrush = IsMainPage ? LyricContrast.Text(DarkLyrics) : null;
-        ReadingTint = default;
-        if (IsMainPage && MeshEnabled && (_limits is not null || Artwork is not null))
-        {
-            var worst = DarkLyrics ? Colors.White : Colors.Black;
-            if (_limits is { } limits)
-            {
-                var rgb = DarkLyrics ? limits.DarkMaximum : limits.LightMinimum;
-                worst = Color.FromRgb((byte)rgb.X, (byte)rgb.Y, (byte)rgb.Z);
-            }
-            ReadingTint = LyricContrast.Backing(DarkLyrics, worst);
-        }
-        _readingShade.Background = ReadingTint.A > 0 ? LyricBrushes.Fade(ReadingTint, false, .1) : null;
-        _readingShade.OpacityMask = ReadingTint.A > 0
-            ? LyricBrushes.Fade(Colors.White, true, TextAlignment == TextAlignment.Left ? .015 : .12)
-            : null;
+        _scroll.Margin = new Thickness(12, top + 16, 12, bottom + 40);
+        _follow.Margin = new Thickness(0, 0, 0, bottom);
     }
 
     private void ConnectStage()
     {
+        _stage = new LyricStage { IsVisible = false, Focusable = true, ClipToBounds = true };
+        _surface.Children.Add(_stage);
         _stage.Tapped += async (_, e) =>
         {
             var index = _stage.HitLine(e.GetPosition(_stage));
@@ -207,33 +211,40 @@ public sealed partial class LyricsPresenter
 
     private void OnStagePropertyChanged(AvaloniaProperty property)
     {
-        if (property == UnreachedBrushProperty || property == IsMainPageProperty) ObserveThemeBrush();
+        if (property == SpectrumSourceProperty)
+        {
+            _processor?.Dispose();
+            _processor = null;
+        }
+        if (property == SpectrumSourceProperty || property == SpectrumEnabledProperty ||
+            property == IsPlayingProperty || property == IsStoppedProperty || property == ReduceMotionProperty)
+            UpdateSpectrum();
+        if (property == UnreachedBrushProperty || property == AnimationProperty) ObserveThemeBrush();
         if (property != AnimationProperty && property != IsImmersiveProperty &&
-            property != IsMainPageProperty && property != ArtworkProperty && property != MeshEnabledProperty &&
-            property != SubTextOpacityProperty && property != AccentBrushProperty && property != CanvasBrushProperty) return;
+            property != ArtworkProperty && property != AccentBrushProperty && property != CanvasBrushProperty) return;
 
         if (property == AnimationProperty)
         {
+            if (_stage is null && Animation is not null) ConnectStage();
             _stageFailed = false;
             UpdateStageVisibility(-1);
         }
-        else if (_stage.IsVisible) _stage.InvalidateVisual();
-        if (property == IsMainPageProperty || property == SubTextOpacityProperty) UpdateAppearance();
-        else if (property == ArtworkProperty || property == MeshEnabledProperty) UpdateReadingColors();
+        else if (_stage is { IsVisible: true }) _stage.InvalidateVisual();
         UpdatePosition(LivePosition, false);
         RequestAnimationFrame();
     }
 
     private void UpdateStageVisibility(int index)
     {
-        var active = _attached && IsMainPage && IsFollowing && !_stageFailed && index >= 0 &&
+        if (_stage is null) return;
+        var active = _attached && !IsCompact && IsFollowing && !_stageFailed && index >= 0 &&
                      Animation is not null && _timedRows.Length > 0;
         if (active == _stage.IsVisible) return;
         _stage.IsVisible = active;
         // Keep the list measured for immediate wheel/keyboard browsing, including during a pause.
         _scroll.Opacity = active ? 0 : 1;
         _scroll.IsHitTestVisible = _scroll.IsEnabled = !active;
-        _readingShade.IsVisible = !active;
+        UpdateSpectrum();
         if (active) _stage.Attach(this, _rows.Select(row => row.Source.Main).ToArray());
         else _stage.Reset();
         _scrollClock.Reset();

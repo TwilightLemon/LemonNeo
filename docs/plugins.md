@@ -27,7 +27,7 @@ authentication together.
 | Playlist export | `IPlaylistExportProvider` | Pushes a local playlist back to the service |
 | Playback source | `IPlaybackProvider` | Resolves a track to a playable stream at a requested quality |
 | Lyrics | `ILyricsProvider` | Timed lyrics, translations, romanization |
-| Desktop lyric effects | `ILyricEffectPlugin` | Optional native renderers in the lyrics page |
+| Desktop lyric effects | `ILyricEffectPlugin` | Optional native renderers in the lyric effects window |
 | Catalog | `ICatalogProvider` | Album and artist search and detail lookup |
 | Authentication | `IAuthenticationProvider` | Cookie, browser, QR code, device code, or password sign-in |
 | System integration | `IInteractivePlugin` | Publishes playback to the OS and routes its controls back |
@@ -287,7 +287,7 @@ The first-party plugins are built and deployed into the host's `plugins/` direct
 Desktop ships `plugins/LemonNeo.Plugin.LyricEffects/` by default. To remove the effects,
 quit the application completely and move this directory **outside** the entire `plugins/` tree.
 The loader searches subdirectories recursively. Restore the folder and restart to recover the
-previous selection. Classic lyrics, readability adjustments and system fullscreen are built in.
+previous selection. The effects window provides Classic lyrics, playback controls and fullscreen even without plugins.
 For a build without the effects package, pass `-p:SkipLyricEffects=true` when building Desktop.
 
 The plugin implements `ILyricEffectPlugin` and supplies localized `LyricEffect` descriptors.

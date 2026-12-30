@@ -13,11 +13,10 @@ using LemonNeo.Desktop.Config;
 using LemonNeo.Desktop.Controls.Backgrounds;
 using LemonNeo.Desktop.Controls.Lyrics;
 using LemonNeo.Desktop.Services;
-using LemonNeo.Desktop.Utils;
+using LemonNeo.Desktop.ViewModels.Lyrics;
 using LemonNeo.Desktop.ViewModels.Shell;
 using LemonNeo.Desktop.Views.Lyrics;
 using LemonNeo.Desktop.Views.Shell;
-using Vector3 = System.Numerics.Vector3;
 using Xunit;
 
 namespace LemonNeo.Desktop.Tests;
@@ -45,68 +44,12 @@ public sealed class LyricStageTests(AvaloniaFixture fixture)
         finally { HttpClient.DefaultProxy = proxy; }
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void ContrastIncludesBothOpacityFactorsAndTheLocalSurface(bool dark)
-    {
-        var paper = dark ? Colors.Black : Colors.White;
-        var ink = dark ? Colors.White : Colors.Black;
-        Assert.Equal(0, LyricContrast.Backing(dark, paper).A);
-        foreach (var color in new[] { Colors.White, Colors.Black, Colors.Yellow, Colors.HotPink, Colors.Silver })
-        {
-            var tint = LyricContrast.Backing(dark, color);
-            var background = ThemePalette.Mix(color, paper, tint.A / 255d);
-            var brush = Assert.IsAssignableFrom<ISolidColorBrush>(LyricContrast.Text(dark));
-            var visible = ThemePalette.Mix(background, ink, brush.Color.A / 255d * .92 * .96);
-            Assert.True(ThemePalette.Contrast(visible, background) >= 4.5);
-        }
-    }
-
-    [Fact]
-    public Task ReadabilityRespondsToArtworkAndThemeWithoutChangingDesktopBrushes() => fixture.Session.Dispatch(() =>
-    {
-        var dark = Brush.Parse("#90FEFEFE");
-        var light = Brush.Parse("#90000000");
-        var presenter = new LyricsPresenter { IsMainPage = true, MeshEnabled = true, UnreachedBrush = dark };
-        presenter.SetColorLimits(new MeshColorLimits(Vector3.Zero, Vector3.Zero));
-        Assert.Equal(0, presenter.ReadingTint.A);
-        presenter.UnreachedBrush = light;
-        Assert.True(presenter.ReadingTint.A > 0);
-        Assert.Equal(255, presenter.ReadingTint.R);
-        presenter.MeshEnabled = false;
-        Assert.Equal(0, presenter.ReadingTint.A);
-        presenter.MeshEnabled = true;
-        presenter.IsMainPage = false;
-        Assert.Equal(0, presenter.ReadingTint.A);
-        Assert.Same(light, presenter.UnreachedBrush);
-    }, CancellationToken.None);
-
-    [Fact]
-    public Task MutableThemeBrushReevaluatesContrastDuringPlayback() => fixture.Session.Dispatch(() =>
-    {
-        var ink = new SolidColorBrush(Colors.White);
-        var presenter = new LyricsPresenter { IsMainPage = true, MeshEnabled = true, UnreachedBrush = ink };
-        presenter.SetColorLimits(new MeshColorLimits(Vector3.Zero, Vector3.Zero));
-        var window = new Window { Content = presenter };
-        window.Show();
-        try
-        {
-            Assert.Equal(0, presenter.ReadingTint.A);
-            ink.Color = Colors.Black;
-            Assert.True(presenter.ReadingTint.A > 0);
-            ink.Color = Colors.White;
-            Assert.Equal(0, presenter.ReadingTint.A);
-        }
-        finally { window.Close(); }
-    }, CancellationToken.None);
-
     [Fact]
     public Task HitAreasFollowThePaintedLineAndClearOnDetach() => WithEffects(effects =>
     {
         var presenter = new LyricsPresenter
         {
-            IsMainPage = true, IsStopped = false, PositionMilliseconds = 1250, FontSize = 26,
+            IsStopped = false, PositionMilliseconds = 1250, FontSize = 26,
             Animation = effects.Single(e => e.Name == "Luminous"),
             Document = new("", Lines: [new("第一句", 0), new("Current", 1000, 3000), new("下一句", 3000)])
         };
@@ -145,7 +88,7 @@ public sealed class LyricStageTests(AvaloniaFixture fixture)
     {
         var presenter = new LyricsPresenter
         {
-            IsMainPage = true, IsStopped = false, PositionMilliseconds = 12000, FontSize = 27,
+            Animation = effects[0], IsStopped = false, PositionMilliseconds = 12000, FontSize = 27,
             Document = new("", Lines: [
                 new("First", 0, 10000),
                 new("星光落进海里", 10000, 14000, new Dictionary<string, string> { ["zh"] = "Starlight" }, "xing guang"),
@@ -157,6 +100,7 @@ public sealed class LyricStageTests(AvaloniaFixture fixture)
         try
         {
             var stage = Assert.Single(presenter.GetVisualDescendants().OfType<LyricStage>());
+            presenter.Animation = null;
             var current = presenter.GetVisualDescendants().OfType<LyricText>().Single(l => l.Text == "星光落进海里");
             Assert.False(stage.IsVisible);
             foreach (var full in new[] { true, false })
@@ -199,7 +143,7 @@ public sealed class LyricStageTests(AvaloniaFixture fixture)
     {
         var presenter = new LyricsPresenter
         {
-            IsMainPage = true, IsStopped = false, PositionMilliseconds = 2500, FontSize = 48,
+            Animation = effects[0], IsStopped = false, PositionMilliseconds = 2500, FontSize = 48,
             Document = new("", Lines: [
                 new("風が吹く", 0, 2900),
                 new("雲の向こうへ café e\u0301", Words: [
@@ -237,7 +181,7 @@ public sealed class LyricStageTests(AvaloniaFixture fixture)
     {
         var presenter = new LyricsPresenter
         {
-            IsMainPage = true, IsStopped = false, PositionMilliseconds = 26200, FontSize = 34,
+            Animation = effects[0], IsStopped = false, PositionMilliseconds = 26200, FontSize = 34,
             Document = new("", Lines: [
                 new("第一句比较短", 0, 3000),
                 new("如果这场雨一直下到明天清晨我们还能不能认出彼此", 4000, 10000,
@@ -286,8 +230,7 @@ public sealed class LyricStageTests(AvaloniaFixture fixture)
         var proxy = HttpClient.DefaultProxy;
         try
         {
-            await using var session = HeadlessUnitTestSession.StartNew(typeof(App));
-            await session.Dispatch<bool>(async () =>
+            await fixture.Session.Dispatch<bool>(async () =>
             {
                 for (var launch = 0; launch < 3; launch++)
                 {
@@ -310,23 +253,31 @@ public sealed class LyricStageTests(AvaloniaFixture fixture)
                         await shell.Navigation.NavigateAsync(DesktopRoutes.Lyrics);
                         window.UpdateLayout();
                         var page = Assert.IsType<LyricsView>(shell.Navigation.Host.Child);
-                        Assert.Equal(installed, page.FindControl<Button>("AnimationButton")!.IsVisible);
+                        Assert.Null(page.FindControl<Button>("AnimationButton"));
+                        Assert.Empty(page.GetVisualDescendants().OfType<LyricStage>());
+                        Click(page.FindControl<Button>("OpenLyricEffectsButton")!);
+                        var effects = Assert.IsType<LyricEffectsWindow>(window.LyricEffects);
+                        Assert.Equal(installed, effects.FindControl<Button>("AnimationButton")!.IsVisible);
                         Assert.True(page.FindControl<Border>("CoverArea")!.IsVisible);
                         if (launch == 0)
                         {
-                            var orbit = shell.Lyrics.Animations.Single(a => a.Effect.Id == 8);
-                            shell.Lyrics.SelectAnimationCommand.Execute(orbit);
+                            var vm = Assert.IsType<LyricEffectsViewModel>(effects.DataContext);
+                            var orbit = vm.Animations.Single(a => a.Effect.Id == 8);
+                            vm.SelectAnimationCommand.Execute(orbit);
                         }
 
-                        var saved = settings.Get<LyricsPreferences>();
+                        var saved = settings.Get<LyricEffectsPreferences>().Display!;
                         Assert.Equal(PluginId, saved.AnimationPlugin);
                         Assert.Equal(8, saved.AnimationStyle);
-                        var presenter = page.FindControl<LyricsPresenter>("LyricsTimeline")!;
+                        Assert.Null(page.FindControl<LyricsPresenter>("LyricsTimeline")!.Animation);
+                        var presenter = effects.FindControl<LyricsPresenter>("LyricsTimeline")!;
                         Assert.Equal(installed ? 8 : null, presenter.Animation?.Id);
-                        window.ToggleLyricImmersion(page);
-                        Assert.Equal(WindowState.FullScreen, window.WindowState);
-                        window.ToggleLyricImmersion(page);
+                        Assert.Empty(effects.GetVisualDescendants().OfType<AppleMusicMeshBackground>());
+                        Click(effects.FindControl<Button>("FullScreenButton")!);
+                        Assert.Equal(WindowState.FullScreen, effects.WindowState);
                         Assert.Equal(WindowState.Normal, window.WindowState);
+                        Click(effects.FindControl<Button>("ExitFullScreenButton")!);
+                        Assert.Equal(WindowState.Normal, effects.WindowState);
                     }
                     finally { window.Close(); }
                 }
@@ -342,7 +293,7 @@ public sealed class LyricStageTests(AvaloniaFixture fixture)
         var renderer = new BrokenRenderer();
         var presenter = new LyricsPresenter
         {
-            IsMainPage = true, IsStopped = false, PositionMilliseconds = 250, FontSize = 24,
+            IsStopped = false, PositionMilliseconds = 250, FontSize = 24,
             Document = new("", Lines: [new("First", 0, 2000), new("Next", 2000)]),
             Animation = new LyricEffect(1, "Broken", () => renderer)
         };
@@ -399,14 +350,13 @@ public sealed class LyricStageTests(AvaloniaFixture fixture)
     }
 
     [Fact]
-    public async Task MenuAndImmersionDoNotNavigateOrPersistWindowState()
+    public async Task EffectsWindowSurvivesNavigationAndKeepsFullscreenSeparate()
     {
         using var paths = new TestPaths { InstalledPlugins = InstalledPlugins };
         var proxy = HttpClient.DefaultProxy;
         try
         {
-            await using var session = HeadlessUnitTestSession.StartNew(typeof(App));
-            await session.Dispatch<bool>(async () =>
+            await fixture.Session.Dispatch<bool>(async () =>
             {
                 await using var host = new DesktopHost(paths, paths.MusicLibraryDirectory, paths.CacheDirectory, paths);
                 var settings = host.Settings.ForPackage(PackageNames.Desktop);
@@ -428,8 +378,53 @@ public sealed class LyricStageTests(AvaloniaFixture fixture)
                     window.UpdateLayout();
                     var page = Assert.IsType<LyricsView>(nav.Host.Child);
                     var history = nav.HistoryEntryCount;
-                    Assert.Null(shell.Lyrics.Animation);
-                    var button = page.FindControl<Button>("AnimationButton")!;
+                    var open = page.FindControl<Button>("OpenLyricEffectsButton")!;
+                    Click(open);
+                    var effects = Assert.IsType<LyricEffectsWindow>(window.LyricEffects);
+                    Assert.Null(effects.Owner);
+                    var toolbar = effects.FindControl<Border>("Toolbar")!;
+                    var playbackBar = effects.FindControl<Border>("PlaybackBar")!;
+                    effects.MouseMove(new Point(200, 150));
+                    Assert.True(toolbar.IsHitTestVisible);
+                    Assert.True(playbackBar.IsHitTestVisible);
+                    effects.MouseMove(new Point(-30, -30));
+                    await Task.Delay(350);
+                    Assert.False(toolbar.IsHitTestVisible);
+                    Assert.False(playbackBar.IsHitTestVisible);
+                    Assert.Equal(0, toolbar.Opacity);
+                    Assert.Equal(0, playbackBar.Opacity);
+                    effects.MouseMove(new Point(200, 150));
+                    Assert.True(toolbar.IsHitTestVisible);
+                    Assert.True(playbackBar.IsHitTestVisible);
+                    var vm = Assert.IsType<LyricEffectsViewModel>(effects.DataContext);
+                    Assert.Same(shell.Lyrics, vm.Lyrics);
+                    Assert.Null(vm.Animation);
+                    Assert.NotSame(vm.Timing, shell.Lyrics.Timing);
+                    Assert.Same(shell.Playback.TogglePlaybackCommand, effects.FindControl<Button>("PlayPauseButton")!.Command);
+                    Assert.Contains(effects.GetVisualDescendants().OfType<Button>(), b => b.Command == shell.Playback.NextCommand);
+                    Assert.Contains(effects.GetVisualDescendants().OfType<Button>(), b => b.Command == shell.Playback.PreviousCommand);
+                    var mainSettings = settings.Get<LyricsPreferences>();
+                    var desktopSettings = settings.Get<DesktopLyricsPreferences>();
+                    var settingsButton = effects.FindControl<Button>("LyricsSettingsButton")!;
+                    Click(settingsButton);
+                    Assert.True(settingsButton.Flyout!.IsOpen);
+                    var flyout = Assert.IsType<Flyout>(settingsButton.Flyout);
+                    var content = Assert.IsAssignableFrom<Control>(flyout.Content);
+                    var slider = content.GetVisualDescendants().OfType<Slider>().Single(c => c.Name == "LyricsFontSizeSlider");
+                    slider.Value = 48;
+                    vm.Timing.AdvanceCommand.Execute(null);
+                    Assert.NotEqual(vm.Timing.Mapping, shell.Lyrics.Timing.Mapping);
+                    vm.ShowTranslation = false;
+                    vm.ShowRomanization = false;
+                    vm.BoldLyrics = true;
+                    vm.AlignLeftCommand.Execute(null);
+                    Assert.Equal(48, effects.FindControl<LyricsPresenter>("LyricsTimeline")!.FontSize);
+                    Assert.Equal(mainSettings, settings.Get<LyricsPreferences>());
+                    Assert.Equal(desktopSettings, settings.Get<DesktopLyricsPreferences>());
+                    settingsButton.Flyout.Hide();
+                    Click(open);
+                    Assert.Same(effects, window.LyricEffects);
+                    var button = effects.FindControl<Button>("AnimationButton")!;
                     var menu = Assert.IsType<MenuFlyout>(FlyoutBase.GetAttachedFlyout(button));
                     Click(button);
                     Assert.True(menu.IsOpen);
@@ -443,7 +438,7 @@ public sealed class LyricStageTests(AvaloniaFixture fixture)
                         (item.CommandParameter as LyricEffectOption)?.Effect.Id == 2);
                     Click(luminous);
                     Assert.False(menu.IsOpen);
-                    Assert.Equal(2, shell.Lyrics.Animation?.Id);
+                    Assert.Equal(2, vm.Animation?.Id);
                     Click(button);
                     var reopened = menu.Items.OfType<MenuItem>().ToArray();
                     var reopenedLuminous = reopened.Single(item =>
@@ -456,49 +451,57 @@ public sealed class LyricStageTests(AvaloniaFixture fixture)
                     Dispatcher.UIThread.RunJobs();
                     Click(reopened[^1]);
                     Assert.False(menu.IsOpen);
-                    Assert.Equal(1, shell.Lyrics.Animation?.Id);
-                    Assert.Equal(PluginId, settings.Get<LyricsPreferences>().AnimationPlugin);
+                    Assert.Equal(1, vm.Animation?.Id);
+                    Assert.Equal(PluginId, settings.Get<LyricEffectsPreferences>().Display!.AnimationPlugin);
                     var normal = window.CaptureLayout(new());
-                    window.ToggleLyricImmersion(page);
-                    Assert.Equal(WindowState.FullScreen, window.WindowState);
-                    Assert.False(page.FindControl<Border>("CoverArea")!.IsVisible);
+                    Click(effects.FindControl<Button>("FullScreenButton")!);
+                    Assert.Equal(WindowState.FullScreen, effects.WindowState);
+                    Assert.True(effects.FindControl<LyricsPresenter>("LyricsTimeline")!.IsImmersive);
+                    Assert.True(page.FindControl<Border>("CoverArea")!.IsVisible);
+                    Assert.Null(page.FindControl<LyricsPresenter>("LyricsTimeline")!.Animation);
                     Assert.Equal(normal, window.CaptureLayout(new()));
                     Click(button);
                     Assert.True(menu.IsOpen);
-                    Assert.True(menu.Items.OfType<MenuItem>().Last().IsChecked);
-                    window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
+                    void Press(Key key) => effects.RaiseEvent(new KeyEventArgs
+                        { RoutedEvent = InputElement.KeyDownEvent, Key = key });
+                    Press(Key.Escape);
                     Assert.False(menu.IsOpen);
-                    Assert.Equal(WindowState.FullScreen, window.WindowState);
-                    window.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Escape });
-                    Assert.Equal(WindowState.Normal, window.WindowState);
+                    Assert.Equal(WindowState.FullScreen, effects.WindowState);
+                    Press(Key.Escape);
+                    Assert.Equal(WindowState.Normal, effects.WindowState);
                     Assert.False(shell.IsLyricsExpanded);
-                    shell.ToggleLyricsExpandedCommand.Execute(null);
-                    window.ToggleLyricImmersion(page);
-                    window.ToggleLyricImmersion(page);
-                    Assert.True(shell.IsLyricsExpanded);
-                    window.WindowState = WindowState.Maximized;
-                    window.ToggleLyricImmersion(page);
-                    Assert.True(window.CaptureLayout(new()).IsMaximized);
-                    window.PrepareForBackground();
-                    Assert.Equal(WindowState.Maximized, window.WindowState);
-                    window.WindowState = WindowState.Normal;
-                    window.ToggleLyricImmersion(page);
-                    window.WindowState = WindowState.Normal;
-                    Assert.True(page.FindControl<Border>("CoverArea")!.IsVisible);
                     Assert.Equal(history, nav.HistoryEntryCount);
-                    window.ToggleLyricImmersion(page);
+                    effects.WindowState = WindowState.Maximized;
+                    Press(Key.F11);
+                    Assert.Equal(WindowState.FullScreen, effects.WindowState);
                     await nav.NavigateAsync(DesktopRoutes.Settings);
-                    Assert.Equal(WindowState.Normal, window.WindowState);
+                    window.PrepareForBackground();
+                    window.Hide();
+                    Assert.True(effects.IsVisible);
+                    Assert.Equal(WindowState.FullScreen, effects.WindowState);
+                    Press(Key.F11);
+                    Assert.Equal(WindowState.Maximized, effects.WindowState);
+                    window.Show();
                     await nav.GoBackAsync();
+                    window.UpdateLayout();
                     var restored = Assert.IsType<LyricsView>(nav.Host.Child);
-                    Assert.NotSame(page, restored);
-                    Assert.True(restored.FindControl<Border>("CoverArea")!.IsVisible);
-                    Assert.Equal(1, restored.FindControl<LyricsPresenter>("LyricsTimeline")!.Animation?.Id);
-                    Assert.False(shell.IsLyricsExpanded);
+                    Assert.Null(restored.FindControl<LyricsPresenter>("LyricsTimeline")!.Animation);
+                    effects.Close();
+                    Assert.Null(window.LyricEffects);
+                    Click(restored.FindControl<Button>("OpenLyricEffectsButton")!);
+                    var reopenedWindow = Assert.IsType<LyricEffectsWindow>(window.LyricEffects);
+                    Assert.NotSame(effects, reopenedWindow);
+                    Assert.Equal(1, reopenedWindow.FindControl<LyricsPresenter>("LyricsTimeline")!.Animation?.Id);
                     await nav.GoForwardAsync();
                     Assert.True(nav.IsSettings);
                     settings.Apply<LyricsPreferences>(p => p with { AnimationStyle = 909, FontSize = 36 });
-                    Assert.Null(shell.Lyrics.Animation);
+                    var restoredVm = Assert.IsType<LyricEffectsViewModel>(reopenedWindow.DataContext);
+                    Assert.Equal(1, restoredVm.Animation?.Id);
+                    Assert.Equal(48, restoredVm.LyricFontSize);
+                    Assert.False(restoredVm.ShowTranslation);
+                    Assert.False(restoredVm.ShowRomanization);
+                    Assert.True(restoredVm.BoldLyrics);
+                    Assert.True(restoredVm.IsLeftAligned);
                     Assert.Equal(36, shell.Lyrics.LyricFontSize);
                 }
                 finally { window.Close(); }

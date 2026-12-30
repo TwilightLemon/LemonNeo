@@ -164,8 +164,8 @@ public sealed partial class LyricsPresenter : UserControl
                 new GradientStop(Colors.White, .88), new GradientStop(Colors.Transparent, 1)
             ]
         };
-        _transition = new BlurTransitionHost(new Grid { Children = { _readingShade, _scroll, _empty, _stage } });
-        ConnectStage();
+        _surface = new Grid { Children = { _scroll, _empty } };
+        _transition = new BlurTransitionHost(_surface);
         Content = new Grid { Children = { _transition, _follow } };
         _follow.Click += (_, _) => FollowCurrentLine();
         _scroll.AddHandler(PointerWheelChangedEvent, (_, _) => SuspendFollowing(), RoutingStrategies.Tunnel,
@@ -333,7 +333,7 @@ public sealed partial class LyricsPresenter : UserControl
         : _rows.Where(row => row.Panel.IsVisible).Sum(row => row.Panel.DesiredSize.Width) +
           Math.Max(0, Math.Min(VisibleLineCount, _rows.Count - CurrentIndex) - 1) * _lines.Spacing;
 
-    private bool AnimatesLyrics => !ReduceMotion && (!_stage.IsVisible || Animation is { IsStatic: false });
+    private bool AnimatesLyrics => !ReduceMotion && (_stage?.IsVisible != true || Animation is { IsStatic: false });
 
     private bool NeedsAnimationFrame => _attached && IsEffectivelyVisible &&
                                         _animationRoot is not Window { WindowState: WindowState.Minimized } &&
@@ -417,7 +417,7 @@ public sealed partial class LyricsPresenter : UserControl
         {
             _transition.ReduceMotion = ReduceMotion;
             UpdateAppearance();
-            if (_stage.IsVisible)
+            if (_stage is { IsVisible: true })
             {
                 UpdatePosition(LivePosition, false);
                 _stage.InvalidateVisual();
@@ -557,12 +557,11 @@ public sealed partial class LyricsPresenter : UserControl
 
     private void UpdateAppearance()
     {
-        UpdateReadingColors();
-        _inactiveBlur = new ImmutableBlurEffect(IsMainPage ? .55 : Math.Clamp(FontSize * .11, 1.5, 4.5));
+        _inactiveBlur = new ImmutableBlurEffect(Math.Clamp(FontSize * .11, 1.5, 4.5));
         var lyricFont = ResolveLyricFont();
         _empty.FontFamily = lyricFont;
         _empty.FontSize = FontSize * .8;
-        _empty.Foreground = _readingBrush ?? Foreground;
+        _empty.Foreground = Foreground;
         _empty.TextAlignment = TextAlignment;
         for (var index = 0; index < _rows.Count; index++)
         {
@@ -574,9 +573,8 @@ public sealed partial class LyricsPresenter : UserControl
             row.Main.FontWeight = row.Romanization.FontWeight =
                 row.Translation.FontWeight = BoldLyrics ? FontWeight.Bold : FontWeight.Normal;
             row.Main.TextAlignment = row.Romanization.TextAlignment = row.Translation.TextAlignment = TextAlignment;
-            row.Main.Foreground = row.Romanization.Foreground = _readingBrush ?? UnreachedBrush ?? Foreground;
-            row.Translation.Foreground = _readingBrush ?? Foreground;
-            row.Translation.Opacity = IsMainPage ? .96 : SubTextOpacity;
+            row.Main.Foreground = row.Romanization.Foreground = UnreachedBrush ?? Foreground;
+            row.Translation.Foreground = Foreground;
             row.Main.ReachedBrush = row.Romanization.ReachedBrush = ReachedBrush;
             row.Main.ReduceMotion = row.Romanization.ReduceMotion = ReduceMotion;
             row.Main.LongWordDurationMultiplier = LongWordDurationMultiplier;
@@ -591,7 +589,7 @@ public sealed partial class LyricsPresenter : UserControl
             };
             if (!IsCompact) row.Panel.Effect = _focusedIndex >= 0 && index != _focusedIndex ? _inactiveBlur : null;
             UpdateVisibility(row);
-            row.Panel.Opacity = _timedRows.Length == 0 || index == CurrentIndex ? 1 : InactiveOpacity;
+            row.Panel.Opacity = _timedRows.Length == 0 || index == CurrentIndex ? 1 : .62;
         }
 
         UpdateCompactRows();
@@ -657,7 +655,7 @@ public sealed partial class LyricsPresenter : UserControl
                 var previous = _rows[CurrentIndex];
                 previous.Main.IsHighlighted = previous.Romanization.IsHighlighted = false;
                 foreach (var viewport in previous.Panel.Children.OfType<LyricLineViewport>()) viewport.IsActive = false;
-                previous.Panel.Opacity = InactiveOpacity;
+                previous.Panel.Opacity = .62;
             }
 
             CurrentIndex = index;
@@ -676,10 +674,10 @@ public sealed partial class LyricsPresenter : UserControl
         var row = _rows[index];
         row.Main.PositionMilliseconds = row.Romanization.PositionMilliseconds = position;
         // Preserve the final highlight while the completed line fades out.
-        row.Main.IsHighlighted = singing && !_stage.IsVisible;
+        row.Main.IsHighlighted = singing && _stage?.IsVisible != true;
         UpdateAuxiliary(row, position);
         UpdateLinePosition(row.Main, row.Source.Main, row, position);
-        if (_stage.IsVisible)
+        if (_stage is { IsVisible: true })
             _stage.Present(index, row.Main, position,
                 row.Romanization.IsVisible ? row.Romanization.Text : null,
                 row.Translation.IsVisible ? row.Translation.Text : null);
@@ -789,7 +787,7 @@ public sealed partial class LyricsPresenter : UserControl
     private void CenterCurrentLine(bool animate)
     {
         if (IsCompact || !IsFollowing || CurrentIndex < 0 || _scroll.Viewport.Height <= 0) return;
-        if (_stage.IsVisible) animate = false;
+        if (_stage is { IsVisible: true }) animate = false;
         var row = _rows[CurrentIndex].Panel;
         if (!row.IsArrangeValid)
         {
@@ -928,7 +926,10 @@ public sealed partial class LyricsPresenter : UserControl
     private void OnAncestorPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs change)
     {
         if (change.Property == IsVisibleProperty || change.Property == Window.WindowStateProperty)
+        {
+            UpdateSpectrum();
             RequestAnimationFrame();
+        }
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
@@ -936,7 +937,6 @@ public sealed partial class LyricsPresenter : UserControl
         base.OnAttachedToVisualTree(e);
         _attached = true;
         ObserveThemeBrush();
-        if (IsMainPage && _readingBrush != LyricContrast.Text(DarkLyrics)) UpdateAppearance();
         _animationRoot = TopLevel.GetTopLevel(this);
         var generation = ++_animationFrameGeneration;
         _animationFrameCallback = _ => OnAnimationFrame(generation);

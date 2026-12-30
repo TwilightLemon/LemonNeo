@@ -79,8 +79,8 @@ internal sealed class LyricStage : Control
         var frame = new LyricEffectFrame(_lines, _index, _position, main.LineStartTimeMs, main.LineEndTimeMs,
             main.LineProgress, _romanization, _translation, main.RomanizedIntervals, main.LongWordDurationMultiplier,
             Bounds.Size, new Typeface(main.FontFamily, main.FontStyle, main.FontWeight), main.FontSize,
-            main.TextAlignment, owner.IsImmersive, owner.ReduceMotion, owner.DarkLyrics, owner.MeshEnabled,
-            owner.ReadingTint, owner.Artwork?.Bitmap, owner.InkColor, owner.AccentColor, owner.CanvasColor,
+            main.TextAlignment, owner.IsImmersive, owner.ReduceMotion, owner.DarkLyrics, MeshEnabled: false,
+            ReadingTint: default, owner.Artwork?.Bitmap, owner.InkColor, owner.AccentColor, owner.CanvasColor,
             owner.Artwork?.EncodedData ?? default);
         try
         {
@@ -88,7 +88,7 @@ internal sealed class LyricStage : Control
             using var clip = context.PushClip(new Rect(Bounds.Size));
             // Keep the entire surface available for browsing, including the gaps between phrases.
             context.FillRectangle(Brushes.Transparent, new Rect(Bounds.Size));
-            _renderer.Render(context, frame, owner.Spectrum is { } source ? source.CurrentSpectrum : [], _targets);
+            _renderer.Render(context, frame, owner.CurrentSpectrum, _targets);
         }
         catch (Exception error)
         {

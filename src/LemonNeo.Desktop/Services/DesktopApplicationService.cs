@@ -262,6 +262,7 @@ public sealed class DesktopApplicationService : IDesktopStorageService, IAsyncDi
             _appearance = null;
             _text = null;
             _shortcuts = null;
+            _window.LyricEffects?.Close();
             _window.CloseDesktopLyrics();
             _window.DataContext = null;
             try

@@ -163,17 +163,6 @@ public sealed class AppleMusicMeshBackground : Control
 
     public event EventHandler<BackgroundArtworkFailedEventArgs>? ArtworkFailed;
 
-    private MeshColorLimits? _currentLimits;
-    internal MeshColorLimits? ColorLimits { get; private set; }
-    internal event EventHandler? ColorLimitsChanged;
-
-    private void SetLimits(MeshColorLimits? value)
-    {
-        if (ColorLimits == value) return;
-        ColorLimits = value;
-        ColorLimitsChanged?.Invoke(this, EventArgs.Empty);
-    }
-
     public override void Render(DrawingContext context)
     {
         base.Render(context);
@@ -242,7 +231,6 @@ public sealed class AppleMusicMeshBackground : Control
         ResetPulse();
         CancelArtworkDecode();
         _renderer.ClearArtwork();
-        SetLimits(_currentLimits = null);
         base.OnDetachedFromVisualTree(e);
     }
 
@@ -277,7 +265,6 @@ public sealed class AppleMusicMeshBackground : Control
         if (!_attached || artwork is null)
         {
             _renderer.ClearArtwork();
-            SetLimits(_currentLimits = null);
             RefreshAnimation();
             InvalidateVisual();
             return;
@@ -303,13 +290,8 @@ public sealed class AppleMusicMeshBackground : Control
             }, cancellationToken);
 
             if (cancellationToken.IsCancellationRequested || generation != _decodeGeneration || !_attached) return;
-            var previous = _currentLimits;
-            var limits = image.Limits;
             _renderer.SetArtwork(image, artwork.Id);
             image = null;
-            _currentLimits = limits;
-            SetLimits(IsAnimationEnabled && FrameRateLimit != 0 && _renderer.IsArtworkTransitionActive &&
-                previous is { } prior ? prior.Union(limits) : limits);
             RefreshAnimation();
             InvalidateVisual();
         }
@@ -394,7 +376,6 @@ public sealed class AppleMusicMeshBackground : Control
             return;
         }
 
-        if (ColorLimits != _currentLimits && !_renderer.IsArtworkTransitionActive) SetLimits(_currentLimits);
         UpdatePulse(now);
         if (IsPlaying && _lastFrameTimestamp != 0)
             _animationTime += (now - _lastFrameTimestamp) / (double)Stopwatch.Frequency;

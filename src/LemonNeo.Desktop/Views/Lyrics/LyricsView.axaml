@@ -9,7 +9,7 @@
     xmlns:sharedControls="using:LemonNeo.Desktop.Controls.Shared"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Grid ClipToBounds="True" RowDefinitions="Auto,*">
-        <Grid ColumnDefinitions="44,*,Auto,Auto,44,44" Margin="0,0,0,18" Name="LyricsHeader">
+        <Grid ColumnDefinitions="132,*,44,44,44" Margin="0,0,0,18">
             <StackPanel
                 Grid.Column="1"
                 Spacing="6"
@@ -33,61 +33,20 @@
                     TextWrapping="Wrap" />-->
             </StackPanel>
             <Button
-                AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.EnterLyricImmersion}}"
-                Classes="ghost compact"
-                Click="OnToggleImmersion"
+                AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.OpenLyricEffects}}"
+                Classes="ghost icon"
+                Click="OnOpenLyricEffects"
                 Grid.Column="2"
-                Name="ImmersionButton"
-                ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.EnterLyricImmersion}}"
+                Name="OpenLyricEffectsButton"
+                ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.OpenLyricEffects}}"
                 VerticalAlignment="Top">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                    <Path Classes="icon" Data="{StaticResource Icon.Expand}" />
-                    <TextBlock Name="ImmersionLabel" Text="{Translate {x:Static i18n:LanguageManager+Keys.EnterLyricImmersion}}" />
-                </StackPanel>
-            </Button>
-            <Button
-                AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.LeaveLyricImmersion}}"
-                Classes="ghost compact"
-                Click="OnToggleImmersion"
-                Grid.Column="2"
-                IsVisible="False"
-                Name="SplitButton"
-                ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.LeaveLyricImmersion}}"
-                VerticalAlignment="Top">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                    <Path Classes="icon" Data="{StaticResource Icon.Restore}" />
-                    <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.LeaveLyricImmersion}}" />
-                </StackPanel>
-            </Button>
-            <Button
-                AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.ChooseLyricAnimation}}"
-                Classes="ghost compact"
-                Click="OnChooseAnimation"
-                Grid.Column="3"
-                IsVisible="{Binding HasAnimations}"
-                Name="AnimationButton"
-                ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.ChooseLyricAnimation}}"
-                VerticalAlignment="Top">
-                <StackPanel Orientation="Horizontal" Spacing="7">
-                    <TextBlock Text="{Binding AnimationName}" />
-                    <Path Classes="icon" Data="M3,6 L8,11 L13,6" />
-                </StackPanel>
-                <FlyoutBase.AttachedFlyout>
-                    <MenuFlyout Opened="OnAnimationOpened" Placement="Bottom">
-                        <MenuFlyout.FlyoutPresenterTheme>
-                            <ControlTheme BasedOn="{StaticResource {x:Type MenuFlyoutPresenter}}" TargetType="MenuFlyoutPresenter">
-                                <Setter Property="MinWidth" Value="136" />
-                                <Setter Property="MaxHeight" Value="440" />
-                            </ControlTheme>
-                        </MenuFlyout.FlyoutPresenterTheme>
-                    </MenuFlyout>
-                </FlyoutBase.AttachedFlyout>
+                <Path Classes="icon" Data="M8,3 H2 V14 H13 V8 M7,9 L14,2 M9,2 H14 V7" />
             </Button>
             <Button
                 AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.SearchLyrics}}"
                 Classes="ghost icon"
                 Click="OnSearchLyrics"
-                Grid.Column="4"
+                Grid.Column="3"
                 IsEnabled="{Binding !IsStopped}"
                 Name="LyricsSearchButton"
                 ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.SearchLyrics}}"
@@ -97,7 +56,7 @@
             <Button
                 AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.LyricsDisplaySettings}}"
                 Classes="ghost icon"
-                Grid.Column="5"
+                Grid.Column="4"
                 Name="LyricsSettingsButton"
                 ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.LyricsDisplaySettings}}"
                 VerticalAlignment="Top">
@@ -195,12 +154,6 @@
                         Source="{Binding Playback.NowArtworkReference}" />
                 </Border>
                 <lyricsControls:LyricsPresenter
-                    AccentBrush="{DynamicResource Brush.Accent}"
-                    Animation="{Binding Animation}"
-                    Artwork="{Binding Playback.NowArtworkReference}"
-                    CanvasBrush="{DynamicResource Brush.Canvas}"
-                    IsMainPage="True"
-                    MeshEnabled="{Binding MeshEnabled}"
                     BoldLyrics="{Binding BoldLyrics}"
                     CanSeek="{Binding Playback.CanSeek}"
                     Document="{Binding Document}"

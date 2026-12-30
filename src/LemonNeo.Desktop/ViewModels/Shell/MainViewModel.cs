@@ -23,7 +23,6 @@ namespace LemonNeo.Desktop.ViewModels.Shell;
 /// <summary>The shell presents startup state and owns navigation; the controller owns startup execution.</summary>
 public sealed partial class MainViewModel : PageViewModel
 {
-    private bool _immersive;
     private bool _isLyricsExpanded;
     private bool _isQueueOpen;
     private PlaybackQueueViewModel? _queueDrawer;
@@ -169,16 +168,6 @@ public sealed partial class MainViewModel : PageViewModel
     public AsyncRelayCommand SearchCommand { get; }
     public RelayCommand ToggleLyricsExpandedCommand { get; }
 
-    public bool ShowLyricsExpansion => Navigation.IsLyrics && !_immersive;
-
-    internal void SetLyricImmersion(bool active, bool previouslyExpanded)
-    {
-        _immersive = active;
-        if (active) IsQueueOpen = false;
-        IsLyricsExpanded = Navigation.IsLyrics && (active || previouslyExpanded);
-        OnPropertyChanged(nameof(ShowLyricsExpansion));
-    }
-
     public bool IsLyricsExpanded
     {
         get => _isLyricsExpanded;
@@ -205,7 +194,7 @@ public sealed partial class MainViewModel : PageViewModel
 
     private void ToggleLyricsExpanded()
     {
-        if (_immersive || !Navigation.IsLyrics) return;
+        if (!Navigation.IsLyrics) return;
         IsQueueOpen = false;
         IsLyricsExpanded = !IsLyricsExpanded;
     }
@@ -281,7 +270,6 @@ public sealed partial class MainViewModel : PageViewModel
     {
         if (args.PropertyName != nameof(DesktopNavigation.Current)) return;
         if (!Navigation.IsLyrics) IsLyricsExpanded = false;
-        OnPropertyChanged(nameof(ShowLyricsExpansion));
         IsQueueOpen = false;
         ToggleLyricsExpandedCommand.NotifyCanExecuteChanged();
         SyncPlaylistSelection();

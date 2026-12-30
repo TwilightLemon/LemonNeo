@@ -15,3 +15,6 @@ public sealed record LyricsPreferences(
     string LyricFontFamilies = "",
     int AnimationStyle = 0,
     string? AnimationPlugin = null);
+
+// A separate settings entity, using the same display options as the scrolling lyrics.
+public sealed record LyricEffectsPreferences(LyricsPreferences? Display = null);

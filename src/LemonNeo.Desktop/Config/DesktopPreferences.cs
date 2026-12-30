@@ -56,13 +56,16 @@ public static class DesktopPreferences
         {
             Language = Enum.IsDefined(value.Language) ? value.Language : LanguagePreference.System
         });
-        settings.Register(nameof(LyricsPreferences), new LyricsPreferences(), value => value with
+        static LyricsPreferences NormalizeLyrics(LyricsPreferences value) => value with
         {
             FontSize = double.IsFinite(value.FontSize) ? Math.Clamp(value.FontSize, 16, 100) : 24,
             Alignment = Enum.IsDefined(value.Alignment) ? value.Alignment : LyricAlignment.Center,
             AnimationStyle = Math.Max(0, value.AnimationStyle),
             LyricFontFamilies = value.LyricFontFamilies ?? ""
-        });
+        };
+        settings.Register(nameof(LyricsPreferences), new LyricsPreferences(), NormalizeLyrics);
+        settings.Register(nameof(LyricEffectsPreferences), new LyricEffectsPreferences(), value =>
+            value.Display is null ? value : value with { Display = NormalizeLyrics(value.Display) });
         settings.Register(nameof(DesktopLyricsPreferences), new DesktopLyricsPreferences(), value => value.NormalizeFont() with
         {
             LineCount = Math.Clamp(value.LineCount, 1, 2),

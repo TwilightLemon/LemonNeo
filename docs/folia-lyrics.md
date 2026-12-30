@@ -1,6 +1,6 @@
 # Folia lyric animations
 
-The main lyric page can replace the scrolling lyric list with a full-stage animation. The bundled
+The lyric effects window can replace its scrolling lyric list with a full-stage animation. The bundled
 `LemonNeo.Plugin.LyricEffects` package rebuilds the playback lyric-animation language of
 [folia-major](https://github.com/chthollyphile/folia-major) for Lemon Neo's Avalonia/Skia desktop
 host. This page explains what the rebuild contains, how it is wired, and how to preview it.
@@ -108,12 +108,19 @@ swatches (`Rose`, `Sky`, `Mint`) for atmosphere. Both dark and light themes are 
 
 ## Selecting and viewing
 
-Open **歌词** (Lyrics) in the main window, then use the **歌词动效 / Lyric animation** button in the
-header. **经典** is the scrolling list; the nine plugin scenes follow. **全屏沉浸 / Immersive
-fullscreen** hides the cover column and lets the stage use the whole window; press Escape to leave
-immersion (popups close first). Browsing the lyric list manually temporarily shows the list;
-**Follow current line** restores the selected animation. The floating desktop lyric window keeps
-its own compact presenter and is not affected by these scenes.
+Choose **Open lyric effects window** in the header of the main Lyrics page. The window
+has its own theme-coloured background and never uses the player's mesh renderer. Use the
+top-right menu to choose Classic or a plugin scene. The settings menu controls timing,
+fonts, alignment, translation and romanization separately from both other lyric views.
+Scenes can supply their own typography and layout. Browsing manually shows the scrolling
+list. **Follow current line** restores the scene.
+
+The bottom bar controls the same playback session as the main player. Use **F11** or the
+fullscreen button to toggle fullscreen. **Escape** dismisses an open menu first, then exits
+fullscreen. Moving the pointer into the window reveals the controls. They fade out on exit
+and after three idle seconds in fullscreen. Reduce Motion removes the transitions.
+The effects window stays open
+when you leave the Lyrics page or hide the player.
 
 When the lyric provider is untimed, the stage is not shown and the scrolling list is used. When
 there is no current word timing, scenes synthesize uniform grapheme timings from the line bounds;
