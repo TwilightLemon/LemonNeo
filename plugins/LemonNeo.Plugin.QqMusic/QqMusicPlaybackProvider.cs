@@ -23,7 +23,6 @@ internal sealed class QqMusicPlaybackProvider(
         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36";
 
     private static readonly Uri PlaybackBaseUri = new("https://ws.stream.qqmusic.qq.com/");
-    private static readonly TimeSpan QualityProbeTimeout = TimeSpan.FromSeconds(3);
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -48,9 +47,18 @@ internal sealed class QqMusicPlaybackProvider(
             return null;
 
         var quality = SelectQuality(requested);
-        if (quality is null) return null;
-        var purl = await accounts.WithSessionAsync(
-            (session, ct) => ResolvePurlAsync(id, quality, session.Cookie, ct), cancellationToken);
+        if (quality is null || !accounts.State.IsAuthenticated) return null;
+        string? purl;
+        try
+        {
+            purl = await accounts.WithSessionAsync(
+                (session, ct) => ResolvePurlAsync(id, quality, session.Cookie, ct), cancellationToken);
+        }
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested &&
+            error is ProviderException or QqSessionExpiredException)
+        {
+            return null;
+        }
         if (string.IsNullOrWhiteSpace(purl)) return null;
 
         var playbackUri = Uri.TryCreate(purl, UriKind.Absolute, out var absolute)

@@ -7,7 +7,8 @@
     </ItemGroup>
     <!-- The .NET SDK can strip RuntimeIdentifier on referenced class libraries.
          Select BASS assets at the executable boundary, independently of plugin deployment. -->
-    <ItemGroup Condition="'$(IsLemonNeoHost)' == 'true' or '$(MSBuildProjectName)' == 'LemonNeo.Audio.Tests'">
+    <ItemGroup Condition="'$(IsLemonNeoHost)' == 'true' or '$(MSBuildProjectName)' == 'LemonNeo.Audio.Tests'
+                          or '$(MSBuildProjectName)' == 'LemonNeo.Application.Tests'">
         <None Include="$(MSBuildThisFileDirectory)src/LemonNeo.Audio/lib/**/*"
               Exclude="$(MSBuildThisFileDirectory)src/LemonNeo.Audio/lib/Bass.Net.dll"
               Condition="'$(RuntimeIdentifier)' == ''"

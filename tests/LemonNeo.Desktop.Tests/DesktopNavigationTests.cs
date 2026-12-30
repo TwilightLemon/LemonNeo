@@ -9,7 +9,6 @@ using LemonNeo.Core.Music;
 using LemonNeo.Core.Playback;
 using LemonNeo.Desktop.Config;
 using LemonNeo.Desktop.Services;
-using LemonNeo.Desktop.ViewModels.Accounts;
 using LemonNeo.Desktop.ViewModels.Catalog;
 using LemonNeo.Desktop.ViewModels.Online;
 using LemonNeo.Desktop.ViewModels.Search;
@@ -23,7 +22,7 @@ namespace LemonNeo.Desktop.Tests;
 public sealed class DesktopNavigationTests
 {
     [Fact]
-    public Task PublicPlaylistSearchPreservesDuplicatesAndLinksToTheRightAccount() => WithNavigation(async (nav, _) =>
+    public Task PublicPlaylistSearchPreservesDuplicatesWithoutSigningIn() => WithNavigation(async (nav, _) =>
     {
         await nav.NavigateAsync(DesktopRoutes.Online);
         var online = Assert.IsType<OnlineViewModel>(nav.Current);
@@ -34,7 +33,6 @@ public sealed class DesktopNavigationTests
         search.SearchQuery = "Morning";
         await search.SearchAsync();
         Assert.Single(search.Tracks);
-        Assert.Contains("Kugou Music", search.PlaybackLoginHint);
         search.SelectedKind = search.Kinds.Single(option => option.Kind == SearchKind.Playlist);
         await (search.SearchCommand.ExecutionTask ?? Task.CompletedTask);
         var hit = Assert.Single(search.CatalogResults);
@@ -43,10 +41,6 @@ public sealed class DesktopNavigationTests
         var detail = Assert.IsType<CatalogDetailViewModel>(nav.Current);
         Assert.Equal(2, detail.Tracks.Count);
         Assert.True(detail.CanImport);
-        await detail.SignInForPlaybackCommand.ExecuteAsync(null);
-        Assert.Equal("kugou", Assert.IsType<AccountsViewModel>(nav.Current).SelectedService?.Id);
-        await nav.GoBackAsync();
-        Assert.Equal(2, detail.Tracks.Count);
         await nav.GoBackAsync();
         Assert.Equal(hit, Assert.Single(search.CatalogResults));
     }, providers: [new GuestCatalogue()]);
@@ -86,7 +80,6 @@ public sealed class DesktopNavigationTests
         public string Id => "kugou";
         public ProviderDescriptor Descriptor => new("Kugou Music", "Test catalogue");
         public AuthenticationState State => new(false);
-        public string? SignedOutAccountId => Id;
         public MusicIdScheme PrimaryIdScheme => new(Id, "audio-hash");
         public IReadOnlyCollection<string> SearchNamespaces => [Id];
         public Task<IReadOnlyList<AuthMethod>> GetAvailableMethodsAsync(CancellationToken cancellationToken) =>

@@ -112,12 +112,6 @@ public interface IPlaylistExportProvider
 
 public interface IPlaybackProvider
 {
-    /// <summary>Account provider to sign in to when this source is currently signed out.</summary>
-    string? SignedOutAccountId => null;
-
-    /// <summary>Use this account's access decision and actual quality for this identity before generic sources.</summary>
-    bool ManagesAccountAccess => false;
-
     /// <summary>The ID used for source selection and audio caching.</summary>
     MusicIdScheme PrimaryIdScheme { get; }
 
@@ -126,8 +120,9 @@ public interface IPlaybackProvider
 
     IReadOnlyCollection<MusicIdScheme> AcceptedIdSchemes => [PrimaryIdScheme, .. AdditionalIdSchemes];
 
-    /// <summary>Resolve one recording at one quality. Report the actual quality on downgrade.
-    /// The host owns fallback, source selection and caching.</summary>
+    /// <summary>Request only the specified quality for this recording. Return null if unavailable.
+    /// If the service substitutes a different quality, report the actual quality (null if unknown).
+    /// Only the host selects sources, retries at other qualities and caches audio.</summary>
     Task<PlaybackSource?> ResolvePlaybackAsync(
         ExternalMusicIdentity identity,
         AudioQuality quality,

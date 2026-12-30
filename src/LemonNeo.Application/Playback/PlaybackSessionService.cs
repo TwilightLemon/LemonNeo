@@ -37,7 +37,6 @@ public sealed record PlaybackSessionSnapshot(
 {
     public bool IsRadio { get; init; }
     public CancellationToken RadioAccount { get; init; }
-    public PlaybackIssue? Issue { get; init; }
     public ResolvedDecodeProfile? AppliedProfile { get; init; }
     public PlaylistEntryId? CurrentPlaylistEntry => (uint)CurrentIndex < QueueItems.Count
         ? QueueItems[CurrentIndex].PlaylistEntry : null;
@@ -453,7 +452,6 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
     {
         await ReleasePlaybackAsync(previous, !operation.Automatic && FadePlayback);
         var skipped = operation.Automatic ? preload?.Skipped ?? 0 : 0;
-        PlaybackIssue? lastIssue = null;
         var extended = false;
         var index = 0;
         while (index < candidates.Count)
@@ -528,13 +526,12 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
                     _active = null;
                 }
                 if ((operation.Automatic || operation.Radio is not null) &&
-                    exception is PlaybackSourceUnavailableException unavailable)
+                    exception is PlaybackSourceUnavailableException)
                 {
-                    lastIssue = unavailable.Issue;
                     skipped++;
                     _logger.LogInformation("Skipping unavailable track {TrackId}: {Error}", candidate.Track.Id,
                         exception.Message);
-                    if (!CanSkipUnavailable(unavailable, operation.Radio, skipped)) break;
+                    if (!CanSkipUnavailable(operation.Radio, skipped)) break;
                     if (operation.Radio is not null && !extended && index == candidates.Count)
                     {
                         // The original candidate list predates a refill. Give the next batch one chance.
@@ -548,8 +545,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
                     if (Owns(operation))
                         PublishLocked(_snapshot with
                         {
-                            State = PlaybackState.Failed, Error = exception.Message,
-                            Issue = (exception as PlaybackSourceUnavailableException)?.Issue
+                            State = PlaybackState.Failed, Error = exception.Message
                         });
                 if (!operation.Automatic) throw;
                 _logger.LogWarning(exception, "Automatic playback failed.");
@@ -562,15 +558,13 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
                 PublishLocked(_snapshot with
                 {
                     State = PlaybackState.Failed,
-                    Error = $"No playable tracks remain ({skipped} unavailable).",
-                    Issue = lastIssue
+                    Error = PlaybackResolver.NoPlayableSource
                 });
         return null;
     }
 
-    // A service outage affects the whole queue. Do not probe every track during a failure.
-    private static bool CanSkipUnavailable(PlaybackSourceUnavailableException failure, RadioFeed? radio, int skipped) =>
-        failure.Issue != PlaybackIssue.SourceError && (radio is null || skipped < RadioSkipLimit);
+    private static bool CanSkipUnavailable(RadioFeed? radio, int skipped) =>
+        radio is null || skipped < RadioSkipLimit;
 
     private bool CommitPlayingLocked(PlayOperation operation, Track original, PreparedPlayback prepared)
     {
@@ -918,8 +912,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
         {
             AppliedProfile = applied, PlaybackSpeed = applied?.Profile.Speed ?? 1, IsRadio = _radio is not null,
             RadioAccount = _radio is { } feed && snapshot.CurrentQueueItemId is { } id &&
-                           feed.Recommendations.Contains(id) ? feed.Account : default,
-            Issue = snapshot.State == PlaybackState.Failed ? snapshot.Issue : null
+                           feed.Recommendations.Contains(id) ? feed.Account : default
         };
         var previous = _snapshot;
         if (snapshot == previous) return;

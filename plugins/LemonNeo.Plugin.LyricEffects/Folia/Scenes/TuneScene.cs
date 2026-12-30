@@ -19,6 +19,8 @@ internal sealed class TuneScene : IFoliaScene
 {
     private TuneEngine? _engine;
     private TuneArt? _art;
+    // UI-thread scratch only. A queued draw can outlive any number of subsequent Prepare calls.
+    private readonly List<TuneLayoutItem> _layout = new(32);
     private LayoutKey _key;
     private readonly List<TuneArt> _retired = [];
 
@@ -47,9 +49,10 @@ internal sealed class TuneScene : IFoliaScene
         }
 
         var now = frame.PositionMs / 1000d;
-        var hit = _art.HitAt(now);
-        targets.Add((hit, frame.Index));
-        return _art;
+        _engine.Plan.Layout(now, frame.Index, _layout);
+        var layout = _layout.ToArray();
+        _art.AddTargets(layout, frame.W, frame.H, targets);
+        return new TuneFrameArt(_art, layout);
     }
 
     public void Dispose()
@@ -58,6 +61,7 @@ internal sealed class TuneScene : IFoliaScene
         _art = null;
         foreach (var art in _retired) art.Dispose();
         _retired.Clear();
+        _layout.Clear();
         _engine = null;
     }
 
@@ -115,7 +119,14 @@ internal sealed class TuneScene : IFoliaScene
         public int Height => Lines.Count == 0 ? 0 : Lines.Count * (14 * Pixel + 2 * Pixel) - 2 * Pixel;
     }
 
-    private sealed class TuneArt : FoliaArt
+    // Each draw owns the exact banner positions used for hit testing. Only the compositor
+    // touches the cached grids, sprite, mask and raster in TuneArt.
+    private sealed class TuneFrameArt(TuneArt art, TuneLayoutItem[] layout) : FoliaArt
+    {
+        public override void Paint(SKCanvas canvas, in FoliaFrame frame) => art.Paint(canvas, in frame, layout);
+    }
+
+    private sealed class TuneArt : IDisposable
     {
         private const float SparkLife = .5f;
 
@@ -135,7 +146,6 @@ internal sealed class TuneScene : IFoliaScene
         private readonly TuneRaster _raster;
         private readonly byte[] _clear;
         private readonly uint[] _sprite = new uint[48 * 48];
-        private readonly List<TuneLayoutItem> _layout = new(32);
         private readonly AuxBlock? _translation;
         private readonly AuxBlock? _romanization;
 
@@ -162,51 +172,39 @@ internal sealed class TuneScene : IFoliaScene
 
         // ---------------------------------------------------------------- hit target
 
-        public Rect HitAt(double now)
+        public void AddTargets(ReadOnlySpan<TuneLayoutItem> layout, float width, float height,
+            List<(Rect Area, int Index)> targets)
         {
-            _plan.Layout(now, _index, _layout);
-            var cw = (float)_plan.Cols;
-            var ch = (float)_plan.Rows;
-            var minX = float.PositiveInfinity;
-            var minY = float.PositiveInfinity;
-            var maxX = float.NegativeInfinity;
-            var maxY = float.NegativeInfinity;
-            foreach (var entry in _layout)
+            var cw = width / _plan.Cols;
+            var ch = height / _plan.Rows;
+            var before = targets.Count;
+            foreach (var entry in layout)
             {
-                if (entry.Banner.LineIndex != _index) continue;
-                if (entry.Left >= _plan.Cols || entry.Left + entry.Banner.Width <= 0) continue;
-                var x0 = MathF.Max(0, entry.Left * cw);
-                var x1 = MathF.Min(cw, (entry.Left + entry.Banner.Width) * cw);
-                var y0 = MathF.Max(0, entry.Banner.Y * ch);
-                var y1 = MathF.Min(ch, (entry.Banner.Y + _plan.Height) * ch);
-                minX = MathF.Min(minX, x0);
-                maxX = MathF.Max(maxX, x1);
-                minY = MathF.Min(minY, y0);
-                maxY = MathF.Max(maxY, y1);
+                var banner = entry.Banner;
+                if (banner.LineIndex != _index || entry.Left + banner.Width <= 0) continue;
+                var left = MathF.Max(0, entry.Left * cw - 4);
+                var top = MathF.Max(0, banner.Y * ch - 4);
+                var right = MathF.Min(width, (entry.Left + banner.Width) * cw + 4);
+                var bottom = MathF.Min(height, (banner.Y + _plan.Height) * ch + 4);
+                targets.Add((new Rect(left, top, right - left, bottom - top), _index));
             }
 
-            if (maxX <= minX || maxY <= minY)
+            if (targets.Count == before)
             {
-                // The banner has not entered yet (or already left): aim at the lane it will occupy.
-                var y0 = _plan.TopRow * ch;
-                var y1 = (_plan.TopRow + _plan.Lanes * _plan.Pitch) * ch;
-                return new Rect(0, Math.Clamp(y0, 0, ch), cw, Math.Clamp(y1 - y0, 1, ch));
+                // The banner has not entered yet (or already left). Aim at its lanes.
+                var top = _plan.TopRow * ch;
+                var bottom = MathF.Min(height, (_plan.TopRow + _plan.Lanes * _plan.Pitch) * ch);
+                targets.Add((new Rect(0, top, width, bottom - top), _index));
             }
-
-            var x = Math.Clamp(minX - 4f, 0f, cw);
-            var y = Math.Clamp(minY - 4f, 0f, ch);
-            var w = Math.Clamp(maxX - minX + 8f, 1f, cw - x);
-            var h = Math.Clamp(maxY - minY + 8f, 1f, ch - y);
-            return new Rect(x, y, w, h);
         }
 
         // ---------------------------------------------------------------- paint
 
-        public override void Paint(SKCanvas canvas, in FoliaFrame frame)
+        public void Paint(SKCanvas canvas, in FoliaFrame frame, ReadOnlySpan<TuneLayoutItem> layout)
         {
             try
             {
-                PaintCore(canvas, in frame);
+                PaintCore(canvas, in frame, layout);
             }
             catch (Exception ex)
             {
@@ -216,7 +214,7 @@ internal sealed class TuneScene : IFoliaScene
             }
         }
 
-        private void PaintCore(SKCanvas canvas, in FoliaFrame frame)
+        private void PaintCore(SKCanvas canvas, in FoliaFrame frame, ReadOnlySpan<TuneLayoutItem> layout)
         {
             var width = frame.W;
             var height = frame.H;
@@ -226,8 +224,7 @@ internal sealed class TuneScene : IFoliaScene
             var tints = TuneTints.Build(frame.Palette);
             var reduce = frame.ReduceMotion;
 
-            _plan.Layout(now, _index, _layout);
-            BuildClearMask();
+            BuildClearMask(layout);
 
             var local = (float)Math.Max(0d, now - _lineStart);
             var wordAge = _plan.ActiveLetterAge(_index, now);
@@ -253,7 +250,7 @@ internal sealed class TuneScene : IFoliaScene
             _raster.Draw(canvas, width, height);
 
             TuneActor.Draw(canvas, state, width, height, _sprite, frame.Palette);
-            PaintLyrics(canvas, frame, now, tints, state.Excite);
+            PaintLyrics(canvas, frame, now, tints, state.Excite, layout);
             PaintAux(canvas, frame);
         }
 
@@ -265,12 +262,12 @@ internal sealed class TuneScene : IFoliaScene
             return p * p * (3 - 2 * p);
         }
 
-        private void BuildClearMask()
+        private void BuildClearMask(ReadOnlySpan<TuneLayoutItem> layout)
         {
             Array.Clear(_clear);
             var cols = _plan.Cols;
             var rows = _plan.Rows;
-            foreach (var entry in _layout)
+            foreach (var entry in layout)
             {
                 var banner = entry.Banner;
                 var x0 = Math.Max(0, (int)MathF.Floor(entry.Left) - 1);
@@ -305,7 +302,8 @@ internal sealed class TuneScene : IFoliaScene
 
         // ---------------------------------------------------------------- lyric banners
 
-        private void PaintLyrics(SKCanvas canvas, in FoliaFrame frame, double now, TuneTints tints, float energy)
+        private void PaintLyrics(SKCanvas canvas, in FoliaFrame frame, double now, TuneTints tints, float energy,
+            ReadOnlySpan<TuneLayoutItem> layout)
         {
             var palette = frame.Palette;
             var reduce = frame.ReduceMotion;
@@ -330,7 +328,7 @@ internal sealed class TuneScene : IFoliaScene
                 MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, MathF.Max(2f, ch * .52f))
             };
 
-            foreach (var entry in _layout)
+            foreach (var entry in layout)
             {
                 var banner = entry.Banner;
                 var activeLine = banner.LineIndex == _index;
@@ -651,7 +649,7 @@ internal sealed class TuneScene : IFoliaScene
             }
         }
 
-        public override void Dispose()
+        public void Dispose()
         {
             _raster.Dispose();
         }

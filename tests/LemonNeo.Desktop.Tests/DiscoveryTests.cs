@@ -515,29 +515,23 @@ public sealed class DiscoveryTests(AvaloniaFixture fixture)
         }, restored: true);
 
     [Fact]
-    public Task RadioBoundsSkippedSongsAndStopsOnServiceFailure() =>
+    public Task RadioBoundsSkippedSongsAfterTryingAllQualities() =>
         WithShell(async (_, shell, providers) =>
         {
             var session = shell.SharedContext.Host.Get<PlaybackSessionService>();
             var provider = providers[0];
             var songs = Enumerable.Range(1, 12).Select(provider.Song).ToArray();
-            provider.Failure = PlaybackIssue.Membership;
+            provider.Unavailable = true;
             await session.PlayRadioAsync(songs, _ => Task.FromResult<IReadOnlyList<Track>>([]), default);
-            Assert.Equal(6, provider.PlaybackCalls);
+            Assert.Equal(6 * AudioQualities.Descending.Count, provider.PlaybackCalls);
             Assert.Equal("6", session.Snapshot.CurrentTrack?.Id.RemoteId);
-            Assert.Equal(PlaybackIssue.Membership, session.Snapshot.Issue);
-
-            provider.Failure = PlaybackIssue.SourceError;
-            await session.NextAsync();
-            Assert.Equal(7, provider.PlaybackCalls);
-            Assert.Equal(PlaybackIssue.SourceError, session.Snapshot.Issue);
+            Assert.Equal(PlaybackResolver.NoPlayableSource, session.Snapshot.Error);
 
             // An explicit selection never skips ahead, even inside a radio queue.
-            provider.Failure = PlaybackIssue.Purchase;
             await Assert.ThrowsAsync<PlaybackSourceUnavailableException>(() => session.PreviousAsync());
-            Assert.Equal("6", session.Snapshot.CurrentTrack?.Id.RemoteId);
-            Assert.Equal(8, provider.PlaybackCalls);
-            Assert.Equal(PlaybackIssue.Purchase, session.Snapshot.Issue);
+            Assert.Equal("5", session.Snapshot.CurrentTrack?.Id.RemoteId);
+            Assert.Equal(7 * AudioQualities.Descending.Count, provider.PlaybackCalls);
+            Assert.Equal(PlaybackResolver.NoPlayableSource, session.Snapshot.Error);
         });
 
     [Fact]
@@ -826,7 +820,7 @@ public sealed class DiscoveryTests(AvaloniaFixture fixture)
         public int RadioCalls;
         public int NewSongCalls;
         public int PlaybackCalls;
-        public PlaybackIssue? Failure { get; set; }
+        public bool Unavailable { get; set; }
         public TaskCompletionSource<DiscoveryResult>? RadioBatch { get; set; }
         public TaskCompletionSource Refilling { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -834,7 +828,7 @@ public sealed class DiscoveryTests(AvaloniaFixture fixture)
             CancellationToken cancellationToken = default)
         {
             Interlocked.Increment(ref PlaybackCalls);
-            if (Failure is { } issue) throw new PlaybackSourceUnavailableException("Unavailable") { Issue = issue };
+            if (Unavailable) return null;
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             return null;
         }

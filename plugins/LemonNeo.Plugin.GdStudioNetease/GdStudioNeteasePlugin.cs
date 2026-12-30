@@ -92,7 +92,7 @@ public sealed class GdStudioNeteasePlugin :
 
         using (response)
         {
-            response.EnsureSuccessStatusCode();
+            if (!response.IsSuccessStatusCode) return null;
             var payload = await JsonSerializer.DeserializeAsync<GdStudioUrlResponse>(
                 await response.Content.ReadAsStreamAsync(cancellationToken),
                 JsonOptions,

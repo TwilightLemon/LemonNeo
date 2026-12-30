@@ -43,41 +43,48 @@ public sealed class PlaybackResolver(
     PlaybackSourceDiscoveryService sourceDiscovery,
     PlaybackAudioCache audioCache)
 {
+    public const string NoPlayableSource = "No playable source was found.";
+
     public async Task<PreparedPlayback> PrepareAsync(Track track, PlaybackRequest request,
         CancellationToken cancellationToken = default, Task? allowNetwork = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!engine.IsAvailable)
             throw new PlaybackResolutionException($"Audio engine unavailable: {engine.InitializationError}");
-        var discovery = await sourceDiscovery.FindAsync(track, request, cancellationToken, allowNetwork: allowNetwork);
-        var candidate = FirstCandidate(discovery, track, request);
-        try
+        var search = sourceDiscovery.StartSearch(track, request, cancellationToken, allowNetwork);
+        await foreach (var (candidate, target) in search.CandidatesAsync(PlaybackSourceDiscoveryService.SearchMode.Playback))
         {
-            return await PrepareSourceAsync(candidate, discovery.UpdatedTrack ?? track, cancellationToken);
-        }
-        catch (PlaybackSourceUnavailableException) when (candidate.IsCached)
-        {
-            audioCache.Invalidate(candidate.SourceId, candidate.Source.Quality!.Value);
-            discovery = await sourceDiscovery.FindAsync(discovery.UpdatedTrack ?? track, request, cancellationToken,
-                !discovery.MetadataExpanded, allowNetwork);
-            candidate = FirstCandidate(discovery, track, request);
-            return await PrepareSourceAsync(candidate, discovery.UpdatedTrack ?? track, cancellationToken);
-        }
-    }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (candidate.Source is HttpPlaybackSource http && http.ExpiresAt <= DateTimeOffset.UtcNow) continue;
 
-    private PlaybackSourceCandidate FirstCandidate(PlaybackSourceDiscoveryResult discovery, Track track,
-        PlaybackRequest request)
-    {
-        if (discovery.Candidates.FirstOrDefault() is { } candidate) return candidate;
+            PreparedPlayback prepared;
+            try
+            {
+                prepared = await PrepareSourceAsync(candidate, candidate.ExpandedTrack ?? track, cancellationToken);
+            }
+            catch (PlaybackSourceUnavailableException)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                search.FailedOpen(candidate);
+                if (candidate.IsCached && candidate.Source.Quality is { } cachedQuality)
+                    audioCache.Invalidate(candidate.SourceId, cachedQuality);
+                continue;
+            }
+
+            // The decoder can contradict a provider's declaration. Keep only the corrected
+            // descriptor for a later tier, never a second live stream or download.
+            var actual = prepared.SourceDetails.Source;
+            if (target is null || actual.Quality >= target) return prepared;
+            prepared.Dispose();
+            search.Defer(candidate with { Source = actual });
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
         if (request.RequiredSourceProviderId is { } required && playbackSources.Get(required) is null)
             throw new PlaybackResolutionException(registry.Get(required) is null
                 ? $"Required source provider '{required}' was not found."
                 : $"Provider '{required}' does not supply playback sources.");
-        if (discovery.AccessFailure is { } failure) throw failure;
-        if (discovery.SignedOutAccountId is { } account)
-            throw new PlaybackSourceUnavailableException(
-                $"Sign in to {registry.Get(account)?.Descriptor.Name ?? account} under Accounts to play from this source.");
-        throw new PlaybackSourceUnavailableException($"No playable source could be found for '{track.Title}'.");
+        throw new PlaybackSourceUnavailableException(NoPlayableSource);
     }
 
     private async Task<PreparedPlayback> PrepareSourceAsync(PlaybackSourceCandidate candidate, Track queueTrack,
@@ -112,7 +119,7 @@ public sealed class PlaybackResolver(
         {
             try { stream?.Dispose(); }
             finally { download?.Dispose(); }
-            if (exception is OperationCanceledException) throw;
+            if (exception is OperationCanceledException or PlaybackResolutionException) throw;
             if (exception is ObjectDisposedException or NotSupportedException or OutOfMemoryException
                 or DllNotFoundException or BadImageFormatException or EntryPointNotFoundException or TypeInitializationException)
                 throw new PlaybackResolutionException($"Could not prepare the audio player for '{queueTrack.Title}'.", exception);

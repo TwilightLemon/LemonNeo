@@ -84,6 +84,34 @@ public sealed class LyricStageTests(AvaloniaFixture fixture)
     });
 
     [Fact]
+    public Task TuneHitTargetsFollowTheBannerInPresenterCoordinates() => WithEffects(effects =>
+    {
+        using var renderer = effects.Single(effect => effect.Name == "Tune").CreateRenderer();
+        var frame = new LyricEffectFrame([new("Moon", 0, 8000)], 0, 1000, 0, 8000,
+            null, null, null, null, 1, new Size(960, 540), Typeface.Default, 24, TextAlignment.Center,
+            false, false, true, false, default, null, Colors.White, Colors.Gold, Colors.Black, default);
+        using var bitmap = new RenderTargetBitmap(new PixelSize(960, 540));
+        var targets = new List<(Rect Area, int Index)>();
+        Rect TargetAt(double position)
+        {
+            targets.Clear();
+            using var context = bitmap.CreateDrawingContext();
+            renderer.Render(context, frame with { PositionMs = position }, [], targets);
+            var (area, index) = Assert.Single(targets);
+            Assert.Equal(0, index);
+            Assert.True(area.Width > 0 && area.Height > 0);
+            Assert.True(area.Top >= 0 && area.Bottom < frame.Size.Height / 2);
+            Assert.True(area.Left >= 0 && area.Right <= frame.Size.Width);
+            return area;
+        }
+
+        var first = TargetAt(1000);
+        Assert.True(first.Left > frame.Size.Width / 2);
+        Assert.True(TargetAt(5000).Left < first.Left);
+        Assert.Equal(first, TargetAt(1000));
+    });
+
+    [Fact]
     public Task StylesShareSelectionAndPreserveBrowsingAndAuxiliaryText() => WithEffects(effects =>
     {
         var presenter = new LyricsPresenter

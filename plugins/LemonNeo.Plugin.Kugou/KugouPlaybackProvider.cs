@@ -1,6 +1,7 @@
 using System.Text.Json;
 using LemonNeo.Abstractions.Playback;
 using LemonNeo.Abstractions.Providers;
+using LemonNeo.Core.Exceptions;
 using LemonNeo.Core.Music;
 using LemonNeo.Core.Playback;
 
@@ -12,7 +13,6 @@ internal sealed class KugouPlaybackProvider(HttpClient http, KugouApiClient api,
     private const string AuthorizationRouter = "trackercdngz.kugou.com";
 
     public string Id => "kugou-playback";
-    public string? SignedOutAccountId => plugin.State.IsAuthenticated ? null : plugin.Id;
     public ProviderDescriptor Descriptor { get; } =
         new("Kugou Music Playback Source", "Resolves authorized audio for a Kugou Music recording.");
 
@@ -34,10 +34,18 @@ internal sealed class KugouPlaybackProvider(HttpClient http, KugouApiClient api,
             AudioQuality.HiRes or AudioQuality.Automatic => "high",
             _ => null
         };
-        if (quality is null || SignedOutAccountId is not null) return null;
+        if (quality is null || !plugin.State.IsAuthenticated) return null;
 
-        return await plugin.WithSessionAsync((session, ct) =>
-            ResolveAsync(hash.ToLowerInvariant(), songId, quality, session, ct), cancellationToken);
+        try
+        {
+            return await plugin.WithSessionAsync((session, ct) =>
+                ResolveAsync(hash.ToLowerInvariant(), songId, quality, session, ct), cancellationToken);
+        }
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested &&
+            error is ProviderException or KugouSessionExpiredException)
+        {
+            return null;
+        }
     }
 
     private async Task<HttpPlaybackSource?> ResolveAsync(string hash, string songId, string quality,

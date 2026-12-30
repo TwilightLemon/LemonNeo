@@ -46,9 +46,6 @@ public abstract class TrackListViewModel : PageViewModel
         ToggleSelectionCommand = new RelayCommand(() => IsSelectionMode = !IsSelectionMode);
         SelectAllCommand = new RelayCommand(() => SetSelection(true));
         ClearSelectionCommand = new RelayCommand(() => SetSelection(false));
-        SignInForPlaybackCommand = new AsyncRelayCommand(() => SignedOutAccount is { } account
-            ? Navigation.OpenAccountAsync(account.Id) : Task.CompletedTask);
-        Context.AuthenticationChanged += OnAuthenticationChanged;
         Context.LibraryChanged += OnLibraryChanged;
         Playback.PropertyChanged += OnPlaybackPropertyChanged;
         Playback.MetadataChanged += OnPlaybackChanged;
@@ -83,20 +80,6 @@ public abstract class TrackListViewModel : PageViewModel
     }
 
     public bool HasTracks => Tracks.Count > 0;
-    public AsyncRelayCommand SignInForPlaybackCommand { get; }
-    private IMusicProvider? SignedOutAccount =>
-        (SelectedTrack ?? Tracks.FirstOrDefault())?.Track.Id.ProviderId is { } id &&
-        _host.Get<IPlaybackSourceProviderRegistry>().Sources.Any(s => s.PlaybackProvider.SignedOutAccountId == id)
-            ? _host.Get<IProviderRegistry>().Get(id) : null;
-    public string? PlaybackLoginHint => SignedOutAccount is { } account
-        ? _text.Format(LanguageManager.Keys.PlaybackLogin, account.Descriptor.Name) : null;
-
-    private void OnAuthenticationChanged(string providerId)
-    {
-        if ((SelectedTrack ?? Tracks.FirstOrDefault())?.Track.Id.ProviderId == providerId)
-            OnPropertyChanged(nameof(PlaybackLoginHint));
-    }
-
     internal bool ReduceMotion => Context.Appearance.Current.ReduceMotion;
     public bool CanPlay => CanInteract && Playback.CanInteract && HasPlayableTracks;
     protected virtual bool HasPlayableTracks => HasTracks;
@@ -319,7 +302,6 @@ public abstract class TrackListViewModel : PageViewModel
 
     public override Task ActivateAsync()
     {
-        OnPropertyChanged(nameof(PlaybackLoginHint));
         if (_needsRefresh) RefreshTracks();
         else RefreshPlayingTracks();
         return Task.CompletedTask;
@@ -335,7 +317,7 @@ public abstract class TrackListViewModel : PageViewModel
         base.RaiseInteractionProperties();
         foreach (var name in new[]
                  {
-                     nameof(CanPlay), nameof(CanInspectTrack), nameof(HasActionTracks), nameof(PlaybackLoginHint),
+                     nameof(CanPlay), nameof(CanInspectTrack), nameof(HasActionTracks),
                      nameof(SelectionSummary), nameof(SelectionModeLabel)
                  }) OnPropertyChanged(name);
     }
@@ -350,7 +332,6 @@ public abstract class TrackListViewModel : PageViewModel
     public override async ValueTask DisposeAsync()
     {
         Context.LibraryChanged -= OnLibraryChanged;
-        Context.AuthenticationChanged -= OnAuthenticationChanged;
         Playback.PropertyChanged -= OnPlaybackPropertyChanged;
         Playback.MetadataChanged -= OnPlaybackChanged;
         _filterTimer.Stop();

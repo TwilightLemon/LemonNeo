@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using LemonNeo.Core.Exceptions;
 using LemonNeo.Core.Music;
 using LemonNeo.Core.Playback;
 using Microsoft.Extensions.Logging;
@@ -242,7 +243,8 @@ public sealed partial class AudioEngine(ILogger<AudioEngine> logger, IWebProxy n
         CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (!BassApi.BASS_SetDevice(_device)) throw BassFailure("select the audio device");
+        if (!BassApi.BASS_SetDevice(_device))
+            throw new PlaybackResolutionException("Could not select the audio device.", BassFailure("select the audio device"));
         var forwarder = sink is null ? null : new BassDownloadForwarder(sink);
         var stream = InvalidStream;
         try
@@ -261,7 +263,8 @@ public sealed partial class AudioEngine(ILogger<AudioEngine> logger, IWebProxy n
             forwarder?.SetStream(decodedSource);
             const BASSFlag flags = BASSFlag.BASS_FX_FREESOURCE | StreamFlags;
             var tempo = BassFx.BASS_FX_TempoCreate(decodedSource, flags);
-            if (tempo == 0) throw BassFailure("create the tempo stream");
+            if (tempo == 0)
+                throw new PlaybackResolutionException("Could not initialize the tempo stream.", BassFailure("create the tempo stream"));
             stream = tempo; // Freeing this handle also releases the original download/decoder.
             lock (_gate)
             {

@@ -477,7 +477,12 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
         var failure = (snapshot.RequestId, error);
         if (_notifiedPlaybackFailure == failure) return;
         _notifiedPlaybackFailure = failure;
-        var message = snapshot.Issue is { } issue ? _text["PlaybackIssue" + issue] : error;
+        var message = error switch
+        {
+            PlaybackResolver.NoPlayableSource => _text[LanguageManager.Keys.NoPlayableSource],
+            PlaybackSessionService.EmptyRadio => _text[LanguageManager.Keys.EmptyRadio],
+            _ => error
+        };
         Notify(NotificationLevel.Error, LanguageManager.Keys.OperationFailed, message);
     }
 

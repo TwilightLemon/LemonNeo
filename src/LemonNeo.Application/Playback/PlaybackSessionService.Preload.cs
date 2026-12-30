@@ -150,8 +150,8 @@ public sealed partial class PlaybackSessionService
                 _logger.LogDebug(exception, "Preload failed for {Item}.", plan.Item.Id);
                 lock (_gate)
                 {
-                    if (exception is not PlaybackSourceUnavailableException unavailable ||
-                        !CanSkipUnavailable(unavailable, _radio, plan.Skipped + 1) ||
+                    if (exception is not PlaybackSourceUnavailableException ||
+                        !CanSkipUnavailable(_radio, plan.Skipped + 1) ||
                         !ReferenceEquals(_preload, plan) || !IsCurrentLocked(plan) || !plan.TryNext()) return;
                 }
             }

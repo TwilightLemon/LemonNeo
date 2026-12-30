@@ -11,6 +11,7 @@ public sealed partial class PlaybackSessionService
     private const int RadioLowWater = 3;
     private const int RadioHistory = 24;
     private const int RadioBatchLimit = 20;
+    public const string EmptyRadio = "No new radio tracks.";
     private const int RadioSkipLimit = 6;
     private static readonly TimeSpan RadioSkipDelay = TimeSpan.FromMilliseconds(100);
     private static readonly TimeSpan RadioRetryDelay = TimeSpan.FromSeconds(2);
@@ -204,7 +205,7 @@ public sealed partial class PlaybackSessionService
                     if (ended is not null) TrackCleanupLocked(Task.Run(() => DisposePlayback(ended)));
                     PublishLocked(_snapshot with
                     {
-                        State = PlaybackState.Failed, Error = "No new radio tracks.", Issue = PlaybackIssue.RadioEmpty
+                        State = PlaybackState.Failed, Error = EmptyRadio
                     });
                 }
                 return null;

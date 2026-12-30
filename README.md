@@ -92,11 +92,11 @@ In Kugou and Netease Personal FM, **Dislike** sends feedback to the station and 
 A track is not tied to one service: it carries its own identity plus the external IDs it has been matched to (ISRC, or per-service IDs such as `netease`, `qqmusic`, or `spotify`). When you press play:
 
 1. A **local file** wins, if one exists.
-2. Otherwise a **cached copy** is used.
-3. Otherwise every plugin that accepts the track's identity is asked, from the **highest quality down**.
-4. If no source is found, the player can **expand the track through metadata matching** and try again.
+2. The player checks the cache and matching providers in the preferred quality order. **Prefer cached resources** checks all eligible cached qualities first.
+3. The player opens the audio stream before selecting it. Broken links are skipped. Lower-quality results are saved for later in the search.
+4. If the known IDs yield no playable source, the player can expand them through metadata matching.
 
-When signed in to Netease, the player checks the account's access before generic sources for that recording. A restricted high-quality stream can fall back to standard quality. If the service denies access or offers only a preview, the player reports the restriction and skips metadata expansion.
+Each service handles its own authorization. A failed request leaves other sources eligible, including providers for the same recording.
 
 The playback details panel shows the source, decoder, quality, and cache state actually in use.
 
@@ -140,9 +140,8 @@ In **Accounts → Kugou Music**, scan the sign-in code with 酷狗概念版 and 
 Open **Import playlists** to play or import your playlists, saved albums and purchased albums.
 You can also follow changes to an imported collection. Under **Search → Playlists**, enter a
 keyword or a full Kugou collection ID (`collection_…`) to browse public playlists without signing in.
-The sign-in shortcut above the track list opens the matching account. Playback depends on the rights
-of the signed-in account. Click the quality badge beside the track title to request a different
-quality for this track. LemonNeo checks available sources and falls back to another quality
+Kugou playback depends on the rights of the signed-in account. Click the quality badge beside
+the track title to request a different quality for this track. LemonNeo checks available sources and falls back to another quality
 when necessary. The badge shows the actual quality. Global preferences stay unchanged.
 QQ and WeChat web sign-in are experimental and disabled by default. See [Kugou integration notes](docs/plugins.md#kugou-music).
 

@@ -61,9 +61,6 @@
                 </Button>
             </StackPanel>
         </Grid>
-        <Button Classes="ghost compact" HorizontalAlignment="Left"
-                IsVisible="{Binding PlaybackLoginHint, Converter={x:Static converters:ObjectConverters.IsNotNull}}"
-                Command="{Binding SignInForPlaybackCommand}" Content="{Binding PlaybackLoginHint}" />
         <Border Classes="selectionBar" Background="{DynamicResource Brush.AccentSoft}"
                 CornerRadius="10" IsVisible="{Binding IsSelectionMode}" Padding="12,5,8,5">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">

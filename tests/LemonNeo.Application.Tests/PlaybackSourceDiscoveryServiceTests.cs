@@ -91,70 +91,103 @@ public sealed class PlaybackSourceDiscoveryServiceTests
         finally { directory.Delete(recursive: true); }
     }
 
-    [Fact]
-    public async Task SignedOutSourceExplainsFailureOnlyWhenNoOtherSourceCanPlay()
-    {
-        var directory = Directory.CreateTempSubdirectory("LemonNeo-login-");
-        try
-        {
-            var source = new SourceProvider { SignedOutAccountId = "kugou", PrimaryIdScheme = new("kugou", "audio-hash") };
-            var registry = new ProviderRegistry([source]);
-            var cache = new PlaybackAudioCache(() => directory.FullName, NullLogger<PlaybackAudioCache>.Instance);
-            var discovery = new PlaybackSourceDiscoveryService(registry,
-                new MetadataService(registry, new TrackLookupService(registry)), cache);
-            var id = new ExternalMusicId("kugou", "abc", "audio-hash");
-            var track = new Track { Id = new("kugou", "42"), Title = "Test", ExternalIds = [id] };
-            Assert.Equal("kugou", (await discovery.FindAsync(track)).SignedOutAccountId);
-            var unrelated = track with { Id = new("library", "42") };
-            Assert.Null((await discovery.FindAsync(unrelated)).SignedOutAccountId);
-            var file = Path.Combine(directory.FullName, "cached.flac");
-            await File.WriteAllTextAsync(file, "test");
-            var local = track with { ExternalIds = [id, new(MusicIdNamespaces.File, file, "path")] };
-            var result = await discovery.FindAsync(local);
-            Assert.Null(result.SignedOutAccountId);
-            Assert.Single(result.Candidates);
-            Assert.Empty(source.Attempts);
-        }
-        finally { directory.Delete(recursive: true); }
-    }
-
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task SignedInAccountOwnsDowngradeAndDenialBeforeGenericProvider(bool denied)
+    [InlineData("null")]
+    [InlineData("throw")]
+    [InlineData("timeout")]
+    [InlineData("downgrade")]
+    [InlineData("expired")]
+    public async Task OneProviderCannotBlockAnotherForTheSameId(string outcome)
     {
-        var directory = Directory.CreateTempSubdirectory("LemonNeo-access-");
-        try
+        var first = new SourceProvider { Id = "a", Resolve = quality => outcome switch
         {
-            var fallback = new SourceProvider { Id = "a-generic" };
-            var account = new SourceProvider { Id = "stream", ManagesAccountAccess = true, Denied = denied };
-            var registry = new ProviderRegistry([fallback, account]);
-            var cache = new PlaybackAudioCache(() => directory.FullName, NullLogger<PlaybackAudioCache>.Instance);
-            var discovery = new PlaybackSourceDiscoveryService(registry,
-                new MetadataService(registry, new TrackLookupService(registry)), cache);
-            var result = await discovery.FindAsync(new Track { Id = new("stream", "42"), Title = "Test" });
-            Assert.Single(account.Attempts);
-            Assert.Empty(fallback.Attempts);
-            if (denied)
-            {
-                Assert.Empty(result.Candidates);
-                Assert.Equal(PlaybackIssue.Membership, result.AccessFailure?.Issue);
-                Assert.False(result.MetadataExpanded);
-            }
-            else Assert.Equal(AudioQuality.Low, Assert.Single(result.Candidates).Source.Quality);
-        }
-        finally { directory.Delete(recursive: true); }
+            "throw" => throw new PlaybackSourceUnavailableException("Provider failed"),
+            "timeout" => throw new TaskCanceledException("Provider timeout"),
+            "downgrade" => Audio(AudioQuality.Low),
+            "expired" => Audio(quality) with { ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1) },
+            _ => null
+        }};
+        var second = new SourceProvider { Id = "b" };
+        var track = new Track { Id = new("stream", "42"), Title = "Test" };
+        var result = await Discovery(first, second).FindAsync(track);
+        Assert.Equal("b", Assert.Single(result.Candidates).ProviderId);
+        Assert.Single(first.Attempts);
+        Assert.Single(second.Attempts);
     }
 
     [Fact]
-    public async Task AccountDenialIsScopedToTheRequestedRecording()
+    public async Task DowngradeIsReusedAtItsTierAndPinnedSourceNeverLeaks()
+    {
+        var first = new SourceProvider { Id = "a", Resolve = _ => Audio(AudioQuality.Lossless) };
+        var second = new SourceProvider { Id = "b", Resolve = _ => null };
+        var track = new Track { Id = new("stream", "42"), Title = "Test" };
+        var discovery = Discovery(first, second);
+        var candidate = Assert.Single((await discovery.FindAsync(track)).Candidates);
+        Assert.Equal(AudioQuality.Lossless, candidate.Source.Quality);
+        Assert.Single(first.Attempts);
+        Assert.Single(second.Attempts);
+        second.Attempts.Clear();
+        var pinned = await discovery.FindAsync(track, new(RequiredSourceProviderId: second.Id));
+        Assert.Empty(pinned.Candidates);
+        Assert.Single(first.Attempts);
+        Assert.Equal(AudioQualities.Descending.Count, second.Calls);
+    }
+
+    [Fact]
+    public async Task FailedOpenOnlyEliminatesTheExactResourceForThisSearch()
+    {
+        var link = Audio(AudioQuality.HiRes);
+        var refreshed = link with { Headers = new Dictionary<string, string> { ["X-Grant"] = "new" } };
+        var provider = new SourceProvider { Resolve = quality => quality == AudioQuality.High ? refreshed : link };
+        var track = new Track { Id = new("stream", "42"), Title = "Test" };
+        var discovery = Discovery(provider);
+        var search = discovery.StartSearch(track, new(), default, null);
+        await using var candidates = search.CandidatesAsync(PlaybackSourceDiscoveryService.SearchMode.Playback)
+            .GetAsyncEnumerator();
+        Assert.True(await candidates.MoveNextAsync());
+        search.FailedOpen(candidates.Current.Candidate);
+        Assert.True(await candidates.MoveNextAsync());
+        Assert.Equal(AudioQuality.High, candidates.Current.Target);
+        Assert.Same(refreshed, candidates.Current.Candidate.Source);
+        Assert.Equal(3, provider.Calls);
+        Assert.Same(link, Assert.Single((await discovery.FindAsync(track)).Candidates).Source);
+    }
+
+    [Fact]
+    public async Task CancellationDuringProviderCallDoesNotFallThrough()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var first = new SourceProvider { Id = "a", Resolve = _ =>
+        {
+            cancellation.Cancel();
+            return Audio(AudioQuality.HiRes);
+        }};
+        var second = new SourceProvider { Id = "b" };
+        var track = new Track { Id = new("stream", "42"), Title = "Test" };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            Discovery(first, second).FindAsync(track, cancellationToken: cancellation.Token));
+        Assert.Empty(second.Attempts);
+    }
+
+    private static PlaybackSourceDiscoveryService Discovery(params SourceProvider[] providers)
+    {
+        var registry = new ProviderRegistry(providers);
+        var cache = new PlaybackAudioCache(() => Path.GetTempPath(), NullLogger<PlaybackAudioCache>.Instance);
+        return new(registry, new MetadataService(registry, new TrackLookupService(registry)), cache);
+    }
+
+    private static HttpPlaybackSource Audio(AudioQuality quality) =>
+        new() { Uri = new("https://example.invalid/song.flac"), Quality = quality };
+
+    [Fact]
+    public async Task FailureDoesNotSuppressAnotherRecordingSharingThePrimaryId()
     {
         var directory = Directory.CreateTempSubdirectory("LemonNeo-recordings-");
         try
         {
             var source = new SourceProvider
             {
-                PrimaryIdScheme = new("stream", "audio-hash"), ManagesAccountAccess = true, DeniedSongId = "1"
+                PrimaryIdScheme = new("stream", "audio-hash"), FailingSongId = "1"
             };
             var registry = new ProviderRegistry([source]);
             var cache = new PlaybackAudioCache(() => directory.FullName, NullLogger<PlaybackAudioCache>.Instance);
@@ -174,18 +207,15 @@ public sealed class PlaybackSourceDiscoveryServiceTests
             var result = await discovery.FindAsync(track);
             Assert.Equal(track.ExternalIdentities[1], Assert.Single(result.Candidates).Identity);
             Assert.Equal(track.ExternalIdentities, source.Attempts);
-            Assert.Null(result.AccessFailure);
         }
         finally { directory.Delete(recursive: true); }
     }
 
     private sealed class SourceProvider : IMusicProvider, IPlaybackProvider
     {
-        public string? SignedOutAccountId { get; init; }
         public string Id { get; init; } = "stream";
-        public bool ManagesAccountAccess { get; init; }
-        public bool Denied { get; init; }
-        public string? DeniedSongId { get; init; }
+        public Func<AudioQuality, PlaybackSource?> Resolve { get; init; } = Audio;
+        public string? FailingSongId { get; init; }
         public ProviderDescriptor Descriptor => new("Test", "Test playback source");
         public MusicIdScheme PrimaryIdScheme { get; init; } = new("stream", "track-id");
         public List<ExternalMusicIdentity> Attempts { get; } = [];
@@ -195,15 +225,9 @@ public sealed class PlaybackSourceDiscoveryServiceTests
             CancellationToken cancellationToken = default)
         {
             Attempts.Add(identity);
-            if (Denied || DeniedSongId is not null && identity.GetValue("song-id") == DeniedSongId)
-                throw new PlaybackSourceUnavailableException("Membership required.") { Issue = PlaybackIssue.Membership };
-            if (ManagesAccountAccess) quality = AudioQuality.Low;
-            if (identity.GetValue("song-id") == "5") return Task.FromResult<PlaybackSource?>(null);
-            return Task.FromResult<PlaybackSource?>(new HttpPlaybackSource
-            {
-                Uri = new Uri("https://example.invalid/song.flac"),
-                Quality = quality
-            });
+            if (FailingSongId is not null && identity.GetValue("song-id") == FailingSongId)
+                throw new ProviderException("Unavailable");
+            return Task.FromResult(identity.GetValue("song-id") == "5" ? null : Resolve(quality));
         }
     }
 

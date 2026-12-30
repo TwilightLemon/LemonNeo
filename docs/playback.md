@@ -43,14 +43,20 @@ Inspecting and then playing a source pins its group as well as its primary ID.
 
 The resolver checks known IDs across the requested quality order before expanding. Cache
 preference checks all eligible cached qualities first. Otherwise each ID checks its cache at
-the current quality before asking providers. Desktop source inspection uses the
-same preferences and first choice, then lists remaining known alternatives without committing
-any changes. Playing an inspected source pins the selection.
+the current quality before asking providers. Desktop source inspection follows the same order
+without opening decoders. Playing an inspected source pins the selection.
 
-For a given recording, an account source that manages access takes priority over generic
-providers. Its reported quality is authoritative for that request. A typed access failure
-rules out retries for that recording and suppresses metadata expansion. Other known recording
-groups remain eligible, including groups sharing a primary ID.
+Providers request a single quality and manage their own credentials. Each attempt is scoped
+to a recording group, provider and requested quality. An unavailable result or a plugin failure
+leaves the other candidates eligible, including sources for the same ID. The host retains
+passive downgrades for their actual tier within the current search.
+
+During playback, quality switches and preloading, the resolver opens each eligible candidate
+with the audio engine. It passes through the source headers and reuses the prepared stream on
+success. An expired URL, failed open or invalid audio advances the same search. A bad cache
+entry is evicted. If measured audio falls below the requested tier, the resolver releases the
+stream and retains the corrected descriptor for later. Only the winning recording contributes
+new metadata. Exhausting eligible candidates produces one playback error.
 
 Playback and lyrics share exact identity lookup. A known song ID or MID can be
 looked up directly to complete another scheme for that recording. The response must contain
@@ -148,9 +154,9 @@ tracks the session requests one new batch of metadata. It filters duplicates, ap
 audio preloading. Rapid skips share a pending refill and only the current request can advance.
 
 Radio start, Next and automatic advancement can try up to six unavailable tracks per transition.
-Explicit selections and Previous stay on the chosen item. A service outage stops the attempt
-immediately, including during gapless preparation. Replacing the queue, stopping, choosing a
-regular mode or ending the login cancels the feed.
+Explicit selections and Previous stay on the chosen item. Each track exhausts its eligible
+sources before it counts toward the skip limit. Replacing the queue, stopping, choosing a regular
+mode or ending the login cancels the feed.
 
 ## Lyrics
 
