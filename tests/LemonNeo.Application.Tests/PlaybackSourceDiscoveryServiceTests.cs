@@ -246,6 +246,12 @@ public sealed class PlaybackSourceDiscoveryServiceTests
             var discovery = new PlaybackSourceDiscoveryService(registry,
                 new MetadataService(registry, new TrackLookupService(registry)), cache);
             var request = new PlaybackRequest(RequiredSourceProviderId: requiredProvider) { PreferCachedResources = true };
+            if (requiredProvider is not null)
+            {
+                // Matching the track namespace alone cannot satisfy a provider restriction.
+                Assert.Empty((await discovery.FindAsync(track, request, expandMetadata: false)).Candidates);
+                registry.Register(new SourceProvider());
+            }
 
             // Local playback and preferred cache hits must finish in the offline preload stage.
             if (!localExists && requiredProvider is null)

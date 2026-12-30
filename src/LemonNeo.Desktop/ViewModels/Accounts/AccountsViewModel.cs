@@ -1,11 +1,11 @@
 using System.Collections.ObjectModel;
-using System.Collections.Specialized;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LemonNeo.Abstractions.Plugins;
 using LemonNeo.Abstractions.Providers;
+using LemonNeo.Desktop.Config;
 using LemonNeo.Desktop.Services;
 using LemonNeo.Desktop.ViewModels.Shared;
 using LemonNeo.Desktop.Views.Accounts;
@@ -37,7 +37,6 @@ public sealed partial class AccountsViewModel : PageViewModel
         WebLoginCommand = new AsyncRelayCommand(WebLoginAsync);
         LogoutCommand = new AsyncRelayCommand(LogoutAsync);
         Context.AuthenticationChanged += OnAuthenticationChanged;
-        Context.DiscoveryAccounts.CollectionChanged += OnAccountsChanged;
         RefreshServices();
     }
 
@@ -80,11 +79,29 @@ public sealed partial class AccountsViewModel : PageViewModel
         : "";
 
     public bool IsAuthenticated => Provider?.State.IsAuthenticated == true;
-    public AccountFeedback? Feedback => Context.DiscoveryAccounts
-        .FirstOrDefault(account => account.Provider == Provider && account.IsValid)?.Feedback;
+    public bool SupportsListening => Provider is IListeningHistoryProvider && IsAuthenticated &&
+                                     !string.IsNullOrWhiteSpace(AccountId);
 
-    private void OnAccountsChanged(object? sender, NotifyCollectionChangedEventArgs args) =>
-        OnPropertyChanged(nameof(Feedback));
+    public bool Listening
+    {
+        get => Provider is IListeningHistoryProvider provider && SupportsListening &&
+               Context.Settings.Get<FeedbackPreferences>().For(provider.Id, AccountId).Listening;
+        set
+        {
+            if (!SupportsListening || Provider is not IListeningHistoryProvider provider || value == Listening) return;
+            var options = new AccountFeedbackOptions(provider.Id, AccountId, value);
+            Context.Settings.Apply<FeedbackPreferences>(settings => settings.Update(options));
+            Context.ConfigureHistory(provider);
+            OnPropertyChanged();
+            _ = SaveListeningAsync(provider.Descriptor.Name);
+        }
+    }
+
+    private async Task SaveListeningAsync(string name)
+    {
+        try { await _host.Settings.SaveAsync(); }
+        catch (Exception) { Notify(NotificationLevel.Warning, LanguageManager.Keys.FeedbackSaveFailed, name); }
+    }
 
     public string AuthenticationStatus => _text[IsAuthenticated
         ? LanguageManager.Keys.Authenticated
@@ -260,7 +277,8 @@ public sealed partial class AccountsViewModel : PageViewModel
 
     private void RaiseAccountProperties()
     {
-        OnPropertyChanged(nameof(Feedback));
+        OnPropertyChanged(nameof(SupportsListening));
+        OnPropertyChanged(nameof(Listening));
         UpdateAvatar();
         foreach (var name in new[]
                  {
@@ -340,7 +358,6 @@ public sealed partial class AccountsViewModel : PageViewModel
     {
         _closing = true;
         Context.AuthenticationChanged -= OnAuthenticationChanged;
-        Context.DiscoveryAccounts.CollectionChanged -= OnAccountsChanged;
         await _avatarLifetime.CancelAsync();
         await base.DisposeAsync();
         await Task.WhenAll(_avatarTasks);

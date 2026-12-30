@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Headless;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using LemonNeo.Abstractions.Providers;
@@ -26,7 +25,7 @@ using Xunit;
 namespace LemonNeo.Desktop.Tests;
 
 [Collection("Avalonia")]
-public sealed class DiscoveryTests
+public sealed class DiscoveryTests(AvaloniaFixture fixture)
 {
     [Fact]
     public Task PlatformsAreIndependentAndExpiryPurgesHistory() => WithShell(async (window, shell, providers) =>
@@ -506,67 +505,37 @@ public sealed class DiscoveryTests
         {
             var nav = shell.Navigation;
             var source = providers[0];
-            var feedback = Assert.Single(nav.DiscoveryAccounts).Feedback!;
-            Assert.False(feedback.Listening);
             await nav.OpenAccountAsync(source.Id);
             window.UpdateLayout();
-            Assert.Same(feedback, Assert.IsType<AccountsViewModel>(nav.Current).Feedback);
+            var page = Assert.IsType<AccountsViewModel>(nav.Current);
+            Assert.True(page.SupportsListening);
+            Assert.False(page.Listening);
             var toggles = window.GetVisualDescendants().OfType<ToggleSwitch>()
-                .Where(toggle => toggle.DataContext == feedback && toggle.IsEffectivelyVisible).ToArray();
+                .Where(toggle => toggle.DataContext == page && toggle.IsEffectivelyVisible).ToArray();
             Assert.Single(toggles).IsChecked = true;
-            Assert.True(feedback.Listening);
+            Assert.True(page.Listening);
             Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(),
                 button => button.Name is "PlatformFavoriteButton" or "RefreshFavoritesButton");
 
             var context = shell.SharedContext;
             providers[1].SignIn("42");
             context.NotifyAuthenticationChanged(providers[1].Id);
-            var other = nav.DiscoveryAccounts.Single(a => a.Provider == providers[1]).Feedback!;
-            Assert.False(other.Listening);
+            await nav.OpenAccountAsync(providers[1].Id);
+            Assert.False(Assert.IsType<AccountsViewModel>(nav.Current).Listening);
+            await nav.OpenAccountAsync(source.Id);
+            page = Assert.IsType<AccountsViewModel>(nav.Current);
             source.SignIn("43");
             context.NotifyAuthenticationChanged(source.Id);
-            Assert.False(nav.DiscoveryAccounts.Single(a => a.Provider == source).Feedback!.Listening);
+            Assert.False(page.Listening);
             source.SignIn("42");
             context.NotifyAuthenticationChanged(source.Id);
-            Assert.True(nav.DiscoveryAccounts.Single(a => a.Provider == source).Feedback!.Listening);
-        }, restored: true);
-
-    [Fact]
-    public Task ReportingRequiresTheActualSourceAndLogin() =>
-        WithShell(async (_, shell, providers) =>
-        {
-            var source = providers[0];
-            var feedback = Assert.Single(shell.Navigation.DiscoveryAccounts).Feedback!;
-            var record = new ListeningRecord(new([new(source.Id, "1", "song-id")]), TimeSpan.FromSeconds(3), null, false);
-            var segment = new ListeningSegment(source.PlaybackProviderId, Environment.TickCount64, record);
-            feedback.Report(segment);
-            feedback.Listening = true;
-            feedback.Report(segment with { StartedAt = 0 });
-            feedback.Report(segment with { ProviderId = providers[1].PlaybackProviderId });
-            feedback.Report(segment with { StartedAt = Environment.TickCount64 });
-            await WaitUntilAsync(() => !source.History.IsEmpty);
-            Assert.Equal(record, Assert.Single(source.History));
-            Assert.Empty(providers[1].History);
-        }, restored: true);
-
-    [Fact]
-    public Task ChangingAccountsCancelsOldWorkEvenForTheSameUserAndNoEarlierListeningLeaks() =>
-        WithShell(async (_, shell, providers) =>
-        {
-            var source = providers[0];
-            var context = shell.SharedContext;
-            var old = Assert.Single(shell.Navigation.DiscoveryAccounts).Feedback!;
-            old.Listening = true;
-            source.SignIn("42");
-            context.NotifyAuthenticationChanged(source.Id);
-            var current = Assert.Single(shell.Navigation.DiscoveryAccounts).Feedback!;
-            Assert.NotSame(old, current);
-            await old.PendingAsync();
-            var record = new ListeningRecord(new([new(source.Id, "2", "song-id")]), TimeSpan.FromSeconds(5), null, false);
-            current.Report(new ListeningSegment(source.PlaybackProviderId, 0, record));
-            old.Report(new ListeningSegment(source.PlaybackProviderId, Environment.TickCount64, record));
-            Assert.Empty(source.History);
-            Assert.True(current.Listening);
+            Assert.True(page.Listening);
+            await context.Host.Settings.SaveAsync();
+            var path = context.Host.Paths.GetEntityConfigurationFile(PackageNames.Desktop, nameof(FeedbackPreferences));
+            Assert.Contains("\"userId\": \"42\"", await File.ReadAllTextAsync(path));
+            page.Listening = false;
+            await context.Host.Settings.SaveAsync();
+            Assert.DoesNotContain("42", await File.ReadAllTextAsync(path));
         }, restored: true);
 
     [Fact]
@@ -613,14 +582,13 @@ public sealed class DiscoveryTests
         catch (PlaybackResolutionException) { }
     }
 
-    private static async Task WithShell(Func<MainWindow, MainViewModel, DiscoveryProvider[], Task> test, bool restored = false)
+    private async Task WithShell(Func<MainWindow, MainViewModel, DiscoveryProvider[], Task> test, bool restored = false)
     {
         using var paths = new TestPaths();
         var proxy = HttpClient.DefaultProxy;
         try
         {
-            await using var session = HeadlessUnitTestSession.StartNew(typeof(App));
-            await session.Dispatch<bool>(async () =>
+            await fixture.Session.Dispatch<bool>(async () =>
             {
                 DiscoveryProvider[] providers = [new("kugou"), new("netease"), new("qqmusic")];
                 await using var host = new DesktopHost(paths, paths.MusicLibraryDirectory, paths.CacheDirectory, paths, providers);
@@ -631,7 +599,6 @@ public sealed class DiscoveryTests
                 await using var shell = new MainViewModel(host, text, appearance, host.Get<ArtworkService>());
                 await host.Settings.LoadAsync();
                 settings.Apply<AppearancePreferences>(value => value with { ReduceMotion = true, Theme = ThemePreference.Light });
-                text.Apply(LanguagePreference.Chinese);
                 await host.Get<LibraryService>().EnsureCreatedAsync();
                 await host.Get<PlaybackSessionService>().InitializeAsync();
                 if (restored) providers[0].SignIn("42");

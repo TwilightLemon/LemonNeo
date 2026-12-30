@@ -128,6 +128,18 @@ list of distinct items. Unavailable sources are skipped without changing the aud
 Host configuration errors, such as an unavailable audio engine, fail the advance. Cancellation is
 neither an error nor a reason to skip. A user selection replaces the whole automatic advance.
 
+## Listening time
+
+The account switch defaults to off. The desktop saves enabled provider and user IDs in
+`LemonNeo.Desktop/FeedbackPreferences.json`. Enabling applies to new playback. Disabling or
+changing the login cancels pending reports and discards the current recording for that login.
+
+Only active online streams qualify. The session samples the audio cursor every 250 ms and
+counts elapsed time on a monotonic clock while playing and advancing. A seek resets the cursor
+baseline. Changing quality on the same recording keeps the accumulated time. Switching sources
+ends the previous recording. Natural end and gapless advancement mark a recording complete.
+Reports under one second are discarded. Delivery is best effort, with no persistent queue.
+
 ## Personal FM
 
 Radio plays in provider order while retaining the regular queue's saved mode. At three remaining

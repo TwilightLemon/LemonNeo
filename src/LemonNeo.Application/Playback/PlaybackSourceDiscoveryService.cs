@@ -149,8 +149,6 @@ public sealed class PlaybackSourceDiscoveryService(
 
     private sealed record SourceIdentity(ExternalMusicId Id, ExternalMusicIdentity Group, Track Track, string Method)
     {
-        public string? NativeProviderId => string.Equals(Id.Kind, "track-id", StringComparison.OrdinalIgnoreCase)
-            ? Id.Namespace : null;
         public bool Matches(PlaybackSourceCandidate candidate) => Id == candidate.SourceId && Group.Equals(candidate.Identity);
     }
 
@@ -209,16 +207,13 @@ public sealed class PlaybackSourceDiscoveryService(
             cancellationToken.ThrowIfCancellationRequested();
             var provider = owner.ProvidersFor(identity, request).FirstOrDefault();
             // A required provider restricts eligible identities, not the cache key.
-            var allowed = request.RequiredSourceProviderId is null || request.RequiredSourceId is not null ||
-                          provider is not null ||
-                          string.Equals(identity.NativeProviderId, request.RequiredSourceProviderId,
-                              StringComparison.OrdinalIgnoreCase);
-            if (!allowed) return null;
+            if (request.RequiredSourceProviderId is not null && request.RequiredSourceId is null && provider is null)
+                return null;
             var key = (identity.Id, quality);
             if (!_cacheChecks.TryGetValue(key, out var cached))
                 _cacheChecks[key] = cached = await owner._audioCache.TryGetAsync(identity.Id, quality, cancellationToken);
             return cached is null ? null : new PlaybackSourceCandidate(
-                provider?.ProviderId ?? identity.NativeProviderId ?? identity.Id.Namespace,
+                provider?.ProviderId ?? identity.Id.Namespace,
                 identity.Track, cached, identity.Id, "cache", true) { Identity = identity.Group };
         }
 

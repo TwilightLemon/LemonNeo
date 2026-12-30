@@ -139,6 +139,8 @@ public sealed partial class ToolsViewModel : PageViewModel
             Capability(provider is IPlaylistProvider, "CapabilityPlaylist");
             Capability(provider is IPlaylistCollectionProvider, "CapabilityCollections");
             Capability(provider is IDiscoveryProvider, "CapabilityDiscovery");
+            Capability(provider is IListeningHistoryProvider, "ReportListening");
+            Capability(provider is IRadioFeedbackProvider, "CapabilityRadioFeedback");
             Capability(provider is IPlaybackProvider, "CapabilityPlayback");
             Capability(provider is ICatalogProvider, "CapabilityCatalog");
             Capability(provider is ILyricsProvider, "CapabilityLyrics");

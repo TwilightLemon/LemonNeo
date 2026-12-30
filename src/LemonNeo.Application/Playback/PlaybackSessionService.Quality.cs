@@ -91,6 +91,8 @@ public sealed partial class PlaybackSessionService
                             previous.Stream.Activate(_snapshot.Volume, false, paused);
                             throw;
                         }
+                        History.Switch(previous.SourceDetails, replacement.SourceDetails, _snapshot.Timeline.Duration,
+                            position, replacement.Stream.Timeline.Position, !paused);
                         _active = replacement;
                         replacement = null;
                         _completionHandled = false;

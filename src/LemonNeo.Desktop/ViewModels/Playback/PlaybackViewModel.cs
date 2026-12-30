@@ -79,7 +79,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
             mode => ExecutePlaybackAsync(ct => _session.SetModeAsync(Enum.Parse<PlaybackMode>(mode!), ct), false),
             commandOptions);
         _session.MetadataChanged += OnMetadataChanged;
-        _session.ListeningEnded += OnListeningEnded;
+        _session.History.ReportFailed += OnReportFailed;
         DismissRadioCommand = new AsyncRelayCommand(DismissRadioAsync);
         _session.StateChanged += OnStateChanged;
         _session.TimelineChanged += OnTimelineChanged;
@@ -144,38 +144,32 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
         ? Context.DiscoveryAccounts.FirstOrDefault(a => a.Token == Snapshot.RadioAccount && a.IsValid &&
             a.Provider is IRadioFeedbackProvider && a.Provider.Id == Snapshot.CurrentTrack?.Id.ProviderId)
         : null;
-    public bool CanDismissRadio => RadioAccount?.Feedback is not null;
+    public bool CanDismissRadio => RadioAccount?.Provider.State.UserId is { Length: > 0 };
     public AsyncRelayCommand DismissRadioCommand { get; }
 
     private Task DismissRadioAsync() => ExecutePlaybackAsync(ct =>
     {
         var shown = Snapshot;
-        if (RadioAccount?.Feedback is not { } feedback || shown.CurrentTrack is not { } track ||
+        if (RadioAccount is not { Provider: IRadioFeedbackProvider provider } account ||
+            provider.State.UserId is not { Length: > 0 } userId || shown.CurrentTrack is not { } track ||
             _session.DismissRadioTrack(shown, ct) is not { } advance) return Task.CompletedTask;
-        feedback.Dismiss(track.Id);
+        _ = DismissAsync();
         return advance;
-    });
 
-    private void OnListeningEnded(ListeningSegment segment) => Dispatcher.UIThread.Post(() =>
-    {
-        if (!_closing)
-            foreach (var account in Context.DiscoveryAccounts) account.Feedback?.Report(segment);
-    });
-
-    internal async Task FinishFeedbackAsync()
-    {
-        var last = _session.FinishListening();
-        var pending = new List<Task>();
-        foreach (var account in Context.DiscoveryAccounts)
+        async Task DismissAsync()
         {
-            if (account.Feedback is not { } feedback) continue;
-            if (last is not null) feedback.Report(last);
-            pending.Add(feedback.PendingAsync());
+            try { await provider.DismissRecommendationAsync(userId, track.Id, account.Token); }
+            catch (Exception)
+            {
+                if (account.IsValid) Notify(NotificationLevel.Warning, LanguageManager.Keys.RadioDismissFailed, account.Name);
+            }
         }
-        // Never hold up exit for a network timeout or a retry delay.
-        try { await Task.WhenAll(pending).WaitAsync(TimeSpan.FromSeconds(1)); }
-        catch (TimeoutException) { }
-    }
+    });
+
+    private void OnReportFailed(string name) => Dispatcher.UIThread.Post(() =>
+    {
+        if (!_closing) Notify(NotificationLevel.Warning, LanguageManager.Keys.ListeningFailed, name);
+    });
 
     public bool IsRepeatOne => !IsRadio && Snapshot.Mode == PlaybackMode.RepeatOne;
     public bool IsRepeatAll => !IsRadio && Snapshot.Mode == PlaybackMode.RepeatAll;
@@ -670,7 +664,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
     {
         _closing = true;
         _session.MetadataChanged -= OnMetadataChanged;
-        _session.ListeningEnded -= OnListeningEnded;
+        _session.History.ReportFailed -= OnReportFailed;
         _session.StateChanged -= OnStateChanged;
         _session.TimelineChanged -= OnTimelineChanged;
         _session.QueueChanged -= OnQueueChanged;

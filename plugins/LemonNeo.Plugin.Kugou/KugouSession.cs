@@ -167,7 +167,7 @@ public sealed partial class KugouUserPlugin
     }
 
     internal async Task<T> WithSessionAsync<T>(Func<KugouSession, CancellationToken, Task<T>> operation,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool replayAfterRenewal = true)
     {
         const string signIn = "Please sign in to Kugou Music.";
         var session = _session ?? throw new ProviderException(signIn);
@@ -185,6 +185,7 @@ public sealed partial class KugouUserPlugin
             catch (KugouSessionExpiredException)
             {
                 session = await RenewRejectedSessionAsync(session, attempt == 0, token);
+                if (!replayAfterRenewal) throw new ProviderException("Kugou rejected the request before renewal.");
             }
         }
     }

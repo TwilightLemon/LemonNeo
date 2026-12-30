@@ -102,6 +102,25 @@ public sealed class KugouLibraryTests
     }
 
     [Fact]
+    public async Task RejectedHistoryIsNotReplayedAfterRenewal()
+    {
+        var uploads = 0;
+        var plugin = await CreateAsync(request =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/v5/login_by_token")
+                return """{"data":{"userid":42,"token":"updated"}}""";
+            Assert.Equal("/playhistory/v1/upload_songs", request.RequestUri.AbsolutePath);
+            uploads++;
+            return """{"status":0,"error_code":20018}""";
+        });
+        await Assert.ThrowsAsync<ProviderException>(() => plugin.ReportListeningAsync("42",
+            new(new([new("kugou", "4", "song-id")]), TimeSpan.FromSeconds(5), null, false), default));
+        Assert.Equal(1, uploads);
+        Assert.True(plugin.State.IsAuthenticated);
+        await plugin.ShutdownAsync(default);
+    }
+
+    [Fact]
     public async Task UnlikeUsesTheCloudEntryIdAndHistoryUsesOnlyTheRecordingId()
     {
         Task<string>? removal = null, history = null;

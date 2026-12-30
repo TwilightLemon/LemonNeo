@@ -13,7 +13,7 @@ public sealed partial class KugouUserPlugin : IListeningHistoryProvider
     public Task ReportListeningAsync(string userId, ListeningRecord record, CancellationToken cancellationToken) =>
         WithSessionAsync(async (session, ct) =>
         {
-            if (session.UserId != userId || record.Recording.Namespace != ProviderId ||
+            if (session.UserId != userId || !record.Recording.Namespace.Equals(ProviderId, StringComparison.OrdinalIgnoreCase) ||
                 !long.TryParse(record.Recording.GetValue("song-id"), out var mxid) || mxid <= 0 ||
                 record.Played < TimeSpan.FromSeconds(1)) throw new ProviderException("Invalid Kugou listening record.");
 
@@ -26,7 +26,7 @@ public sealed partial class KugouUserPlugin : IListeningHistoryProvider
                     userid = long.Parse(userId, CultureInfo.InvariantCulture)
                 }, session: session);
             return ConfirmFeedback(result);
-        }, cancellationToken);
+        }, cancellationToken, replayAfterRenewal: false);
 
     private static bool ConfirmFeedback(JsonElement result) =>
         result.Number("status") == 1 || result.Number("errcode", "error_code") == 0

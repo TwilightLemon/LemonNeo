@@ -43,8 +43,9 @@ public sealed partial class NeteaseUserPlugin : IListeningHistoryProvider, IRadi
     }
 
     private static string SongId(MusicItemId id) =>
-        id.ProviderId == ProviderId && long.TryParse(id.RemoteId, NumberStyles.None, CultureInfo.InvariantCulture,
-            out var number) && number > 0 ? id.RemoteId : throw new ProviderException("Invalid Netease song ID.");
+        string.Equals(id.ProviderId, ProviderId, StringComparison.OrdinalIgnoreCase) &&
+        long.TryParse(id.RemoteId, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number > 0
+            ? id.RemoteId : throw new ProviderException("Invalid Netease song ID.");
 
     private async Task<JsonElement> FeedbackAsync(string userId, string path, Dictionary<string, string> form,
         CancellationToken ct) =>
@@ -57,6 +58,14 @@ public sealed partial class NeteaseUserPlugin : IListeningHistoryProvider, IRadi
         var (cookie, current) = await RequiredAuthenticationAsync(ct);
         if (userId != current || !ReferenceEquals(account, State))
             throw new ProviderException("Netease account changed.");
+        // The vault and account settings are saved independently. Recheck restored or renewed cookies once.
+        if (_verifiedCookie != cookie)
+        {
+            var profile = await GetAccountAsync(cookie, ct);
+            if (profile.UserId != userId || !ReferenceEquals(account, State) || cookie != _cookie)
+                throw new ProviderException("Netease account changed.");
+            _verifiedCookie = cookie;
+        }
         var csrf = cookie.Split(';', StringSplitOptions.TrimEntries)
             .FirstOrDefault(value => value.StartsWith("__csrf=", StringComparison.Ordinal))?[7..];
         if (csrf is not null) form["csrf_token"] = csrf;

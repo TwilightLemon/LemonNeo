@@ -441,7 +441,6 @@ public sealed partial class MainViewModel : PageViewModel
         await Context.Updates.DisposeAsync();
         IsQueueOpen = false;
         if (QueueDrawer is not null) await QueueDrawer.DisposeAsync();
-        await Playback.FinishFeedbackAsync();
         await Navigation.DisposeAsync();
         await Playback.DisposeAsync();
     }

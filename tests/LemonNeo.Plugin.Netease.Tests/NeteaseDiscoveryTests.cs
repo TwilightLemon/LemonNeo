@@ -8,6 +8,37 @@ namespace LemonNeo.Plugin.Netease.Tests;
 public sealed class NeteaseDiscoveryTests
 {
     [Theory]
+    [InlineData("42", 1)]
+    [InlineData("43", 0)]
+    public async Task RestoredCookieMustBelongToTheOptedInUser(string actualUser, int posts)
+    {
+        var handler = new HistoryHandler(actualUser);
+        using var client = new HttpClient(handler);
+        var plugin = new NeteaseUserPlugin();
+        await plugin.RestoreSessionAsync(client, "MUSIC_U=test", new AccountSettings("42"), default);
+        var record = new ListeningRecord(new([new("netease", "72", "song-id")]), TimeSpan.FromSeconds(3), null, false);
+        var send = plugin.ReportListeningAsync("42", record, default);
+        if (posts == 0) await Assert.ThrowsAsync<ProviderException>(() => send);
+        else await send;
+        Assert.Equal(posts, handler.Posts);
+    }
+
+    private sealed class HistoryHandler(string user) : HttpMessageHandler
+    {
+        internal int Posts;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path == "/api/feedback/weblog") Posts++;
+            var json = path == "/api/nuser/account/get"
+                ? $$$"""{"code":200,"profile":{"userId":{{{user}}}}}"""
+                : """{"code":200}""";
+            return Task.FromResult(new HttpResponseMessage { Content = new StringContent(json) });
+        }
+    }
+
+    [Theory]
     [InlineData(true, "playend")]
     [InlineData(false, "interrupt")]
     public void ListeningUsesTheResolvedSongAndElapsedSeconds(bool completed, string end)

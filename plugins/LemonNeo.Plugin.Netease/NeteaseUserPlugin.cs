@@ -40,6 +40,7 @@ public sealed partial class NeteaseUserPlugin :
         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36";
 
     private string? _cookie;
+    private string? _verifiedCookie;
     private ICredentialVault? _credentials;
 
     private HttpClient? _httpClient;
@@ -71,7 +72,7 @@ public sealed partial class NeteaseUserPlugin :
             await Required(_credentials).SetSecretAsync(CookieKey, cookie, cancellationToken);
             Required(_settings).Apply<AccountSettings>(_ =>
                 new AccountSettings(account.UserId, account.Nickname, account.AvatarUri?.AbsoluteUri));
-            _cookie = cookie;
+            _cookie = _verifiedCookie = cookie;
             _nextRefresh = DateTimeOffset.UtcNow.AddHours(12);
             State = new AuthenticationState(true, account.Nickname, account.UserId, account.AvatarUri);
             _logger?.LogInformation("Authenticated Netease user {UserId}.", account.UserId);
@@ -90,7 +91,7 @@ public sealed partial class NeteaseUserPlugin :
         {
             await Required(_credentials).DeleteSecretAsync(CookieKey, cancellationToken);
             Required(_settings).Apply<AccountSettings>(_ => new AccountSettings());
-            _cookie = null;
+            _cookie = _verifiedCookie = null;
             State = new AuthenticationState(false);
         }
         finally
@@ -106,43 +107,40 @@ public sealed partial class NeteaseUserPlugin :
 
     public async ValueTask InitializeAsync(IPluginContext context, CancellationToken cancellationToken)
     {
-        _httpClient = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false })
-        {
-            Timeout = TimeSpan.FromSeconds(15)
-        };
         _settings = context.Settings;
         await _settings.RegisterAsync(nameof(AccountSettings), new AccountSettings(),
             cancellationToken: cancellationToken);
         _credentials = context.Credentials;
         _logger = context.LoggerFactory.CreateLogger<NeteaseUserPlugin>();
-        _cookie = await _credentials.GetSecretAsync(CookieKey, cancellationToken);
-        var account = _settings.Get<AccountSettings>();
-        var userId = account.UserId;
-        var nickname = account.Nickname;
-        var avatar = account.AvatarUri;
-        if (!string.IsNullOrWhiteSpace(_cookie))
+        var cookie = await _credentials.GetSecretAsync(CookieKey, cancellationToken);
+        var client = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false })
         {
-            if (!string.IsNullOrWhiteSpace(userId))
-                State = new AuthenticationState(true, nickname ?? userId, userId, TryCreateAvatarUri(avatar));
-            using var startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            startup.CancelAfter(TimeSpan.FromSeconds(4));
-            try
-            {
-                await GetCookieAsync(startup.Token);
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                _nextRefresh = default;
-            }
-        }
-
+            Timeout = TimeSpan.FromSeconds(15)
+        };
+        await RestoreSessionAsync(client, cookie, _settings.Get<AccountSettings>(), cancellationToken);
         context.RegisterProvider(this);
+    }
+
+    internal async Task RestoreSessionAsync(HttpClient client, string? cookie, AccountSettings account,
+        CancellationToken cancellationToken)
+    {
+        _httpClient = client;
+        _cookie = cookie;
+        _verifiedCookie = null;
+        if (string.IsNullOrWhiteSpace(cookie)) return;
+        if (!string.IsNullOrWhiteSpace(account.UserId))
+            State = new AuthenticationState(true, account.Nickname ?? account.UserId, account.UserId,
+                TryCreateAvatarUri(account.AvatarUri));
+        using var startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        startup.CancelAfter(TimeSpan.FromSeconds(4));
+        try { await GetCookieAsync(startup.Token); }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { _nextRefresh = default; }
     }
 
     public ValueTask ShutdownAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        _cookie = null;
+        _cookie = _verifiedCookie = null;
         _httpClient?.Dispose();
         _httpClient = null;
         _settings = null;
