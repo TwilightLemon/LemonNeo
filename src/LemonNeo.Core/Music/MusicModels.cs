@@ -57,12 +57,14 @@ public sealed record Artist
     public required MusicItemId Id { get; init; }
     public required string Name { get; init; }
     public Uri? ArtworkUri { get; init; }
+    public string? Biography { get; init; }
 }
 
 public sealed record Album
 {
     public required MusicItemId Id { get; init; }
     public required string Title { get; init; }
+    public DateOnly? ReleaseDate { get; init; }
     public IReadOnlyList<ArtistRef> Artists { get; init; } = [];
     public Uri? ArtworkUri { get; init; }
 }

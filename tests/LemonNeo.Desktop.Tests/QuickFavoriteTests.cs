@@ -1,4 +1,3 @@
-using Avalonia.Headless;
 using LemonNeo.Abstractions.Settings;
 using LemonNeo.Application.Library;
 using LemonNeo.Application.Playback;
@@ -11,7 +10,7 @@ using Xunit;
 namespace LemonNeo.Desktop.Tests;
 
 [Collection("Avalonia")]
-public sealed class QuickFavoriteTests
+public sealed class QuickFavoriteTests(AvaloniaFixture fixture)
 {
     [Fact]
     public async Task PlaybackHeartTogglesOnlyTheCurrentTrackInTheFavoritePlaylist()
@@ -20,8 +19,7 @@ public sealed class QuickFavoriteTests
         var proxy = HttpClient.DefaultProxy;
         try
         {
-            await using var session = HeadlessUnitTestSession.StartNew(typeof(App));
-            await session.Dispatch<bool>(async () =>
+            await fixture.Session.Dispatch<bool>(async () =>
             {
                 await using var host = new DesktopHost(paths, paths.MusicLibraryDirectory, paths.CacheDirectory, paths);
                 var settings = host.Settings.ForPackage(PackageNames.Desktop);

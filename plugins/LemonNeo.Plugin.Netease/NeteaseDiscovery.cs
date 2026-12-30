@@ -16,6 +16,7 @@ public sealed partial class NeteaseUserPlugin
 
     public async Task<DiscoveryResult> GetSectionAsync(DiscoverySection section, CancellationToken cancellationToken = default)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(section.Page, 1);
         var path = section.Kind switch
         {
             DiscoveryKind.Daily => "api/v3/discovery/recommend/songs",
@@ -23,13 +24,16 @@ public sealed partial class NeteaseUserPlugin
             DiscoveryKind.Playlists => "api/v1/discovery/recommend/resource",
             DiscoveryKind.Charts => "api/toplist",
             DiscoveryKind.NewSongs => "api/v1/discovery/new/songs?areaId=0&limit=50",
-            DiscoveryKind.NewAlbums => "api/album/new?area=ALL&limit=30&offset=0&total=true",
+            DiscoveryKind.NewAlbums => $"api/album/new?area=ALL&limit=30&offset={(section.Page - 1L) * 30}&total=true",
             _ => throw new ArgumentOutOfRangeException(nameof(section))
         };
         using var document = await GetAuthenticatedJsonAsync(path, cancellationToken);
         var root = document.RootElement;
         EnsureApiSuccess(root);
-        return MapDiscovery(section.Kind, root);
+        var result = MapDiscovery(section.Kind, root);
+        if (section.Kind != DiscoveryKind.NewAlbums) return result;
+        return result with { HasMore = result.Albums.Count > 0 && (ReadInt32(root, "total") is { } total
+            ? section.Page * 30L < total : result.Albums.Count == 30) };
     }
 
     internal static DiscoveryResult MapDiscovery(DiscoveryKind kind, JsonElement root)
@@ -42,6 +46,7 @@ public sealed partial class NeteaseUserPlugin
             var rows = GetItems(root, kind == DiscoveryKind.Charts ? "list" : "recommend");
             return new DiscoveryResult
             {
+                LocalPageSize = 30,
                 Playlists = rows.Where(r => r.ValueKind == JsonValueKind.Object)
                     .Select(r => ReadMusicId(r) is { } id && ReadString(r, "name") is { Length: > 0 } name
                         ? new RemotePlaylistSummary(id.RemoteId, name, ReadInt32(r, "trackCount"))
@@ -55,6 +60,7 @@ public sealed partial class NeteaseUserPlugin
             ? GetItems(data, "dailySongs") : GetItems(root, "data");
         return new DiscoveryResult
         {
+            LocalPageSize = kind == DiscoveryKind.NewSongs ? 50 : null,
             Tracks = songs.Where(s => s.ValueKind == JsonValueKind.Object).Select(TryMapTrack).OfType<Track>().ToArray()
         };
     }

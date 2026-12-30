@@ -109,6 +109,8 @@ internal static class KugouTrackMapper
             ? new Album
             {
                 Id = id, Title = name, Artists = Artists(item),
+                ReleaseDate = DateTime.TryParse(item.Text("publish_date"), CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var date) ? DateOnly.FromDateTime(date) : null,
                 ArtworkUri = Artwork(item.Text("sizable_cover", "img", "cover", "Image", "ImgUrl", "imgurl"))
             } : null;
 

@@ -378,6 +378,35 @@ public sealed class KugouLibraryTests
     }
 
     [Fact]
+    public async Task ArtistAndSearchPagesUseTheirOwnOrderingAndOneBasedPaging()
+    {
+        var plugin = await CreateAsync(request =>
+        {
+            var uri = request.RequestUri!;
+            if (uri.AbsolutePath.EndsWith("/author/albums"))
+            {
+                using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync().Result);
+                var payload = body.RootElement;
+                Assert.Equal(2, payload.GetProperty("page").GetInt32());
+                Assert.Equal(3, payload.GetProperty("sort").GetInt32());
+                Assert.Equal("7", payload.GetProperty("author_id").GetString());
+                return """{"total":61,"data":[{"album_id":12,"album_name":"Record","publish_date":"2023-01-24"}]}""";
+            }
+            Assert.Contains("page=2", uri.Query);
+            if (uri.AbsolutePath.EndsWith("/search/author"))
+                return """{"data":{"lists":[{"AuthorId":7,"AuthorName":"Singer"}]}}""";
+            Assert.Contains("sort=2", uri.Query);
+            return """{"data":{"songs":[],"total":50}}""";
+        });
+        var albums = await plugin.GetArtistAlbumsAsync("7", 2, ArtistSort.Popular);
+        Assert.True(albums.HasMore);
+        Assert.Equal(new DateOnly(2023, 1, 24), Assert.Single(albums.Albums).ReleaseDate);
+        Assert.False((await plugin.GetArtistTracksAsync("7", 2, ArtistSort.Latest, default)).HasMore);
+        Assert.Single(await plugin.SearchArtistsAsync(new("Singer") { Page = 2 }));
+        await plugin.ShutdownAsync(default);
+    }
+
+    [Fact]
     public async Task ArtistTracksUseTheAuthorIdAndPreserveRecordingCredits()
     {
         var plugin = await CreateAsync(request =>
@@ -395,6 +424,7 @@ public sealed class KugouLibraryTests
                 """;
         });
         var first = await plugin.GetArtistTracksAsync("843540", 1);
+        Assert.Equal(51, first.TotalCount);
         Assert.True(first.HasMore);
         var track = Assert.Single(first.Tracks);
         Assert.Equal("First - Second", track.Title);

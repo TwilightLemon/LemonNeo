@@ -1,0 +1,132 @@
+<UserControl
+    x:Class="LemonNeo.Desktop.Views.Catalog.ArtistDetailView"
+    x:DataType="vm:CatalogDetailViewModel"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:converters="using:Avalonia.Data.Converters"
+    xmlns:i18n="using:LemonNeo.Desktop.Services"
+    xmlns:items="using:LemonNeo.Desktop.ViewModels.Shared"
+    xmlns:shared="using:LemonNeo.Desktop.Controls.Shared"
+    xmlns:vm="using:LemonNeo.Desktop.ViewModels.Catalog"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceInclude Source="ArtistTemplates.axaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <UserControl.Styles>
+        <Style Selector="Button#OtherPlatforms">
+            <Setter Property="Background" Value="{DynamicResource Brush.AccentSoft}" />
+        </Style>
+        <Style Selector="Button#OtherPlatforms:pointerover">
+            <Setter Property="Background" Value="{DynamicResource Brush.SelectionHover}" />
+        </Style>
+        <Style Selector="Button#OtherPlatforms:disabled">
+            <Setter Property="Opacity" Value="1" />
+            <Setter Property="Cursor" Value="Arrow" />
+        </Style>
+        <Style Selector="Button.compact.ghost.active">
+            <Setter Property="Background" Value="{DynamicResource Brush.AccentSoft}" />
+            <Setter Property="Foreground" Value="{DynamicResource Brush.AccentText}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+    </UserControl.Styles>
+    <ScrollViewer Classes="pageScroll" Name="ArtistOverview">
+        <StackPanel Margin="0,0,0,18">
+            <shared:PageHeader Name="ArtistHeader" Title="{Binding PageTitle}" Summary="{Binding PageSummary}"
+                               Margin="0,0,12,0" IsEnabled="{Binding CanInteract}">
+                <shared:PageHeader.Leading>
+                    <Border Width="96" Height="96" CornerRadius="48" Margin="0,0,18,0" Padding="3"
+                            BorderBrush="{DynamicResource Brush.AccentSoft}" BorderThickness="2">
+                        <shared:Artwork Name="ArtistPortrait" Loader="{Binding ArtworkLoader}" SourceUri="{Binding ArtworkUri}"
+                                        DecodeWidth="256" CornerRadius="43">
+                            <shared:Artwork.Template>
+                                <ControlTemplate>
+                                    <Border CornerRadius="{TemplateBinding CornerRadius}" ClipToBounds="True"
+                                            Background="{DynamicResource Brush.AccentSoft}">
+                                        <Panel>
+                                            <Viewbox Width="46" Height="46"
+                                                     IsVisible="{Binding Source, RelativeSource={RelativeSource TemplatedParent}, Converter={x:Static converters:ObjectConverters.IsNull}}">
+                                                <Path Classes="icon" Data="{StaticResource Icon.Account}" Stroke="{DynamicResource Brush.AccentText}" />
+                                            </Viewbox>
+                                            <Image Source="{TemplateBinding Source}" Stretch="UniformToFill" />
+                                        </Panel>
+                                    </Border>
+                                </ControlTemplate>
+                            </shared:Artwork.Template>
+                        </shared:Artwork>
+                    </Border>
+                </shared:PageHeader.Leading>
+                <shared:PageHeader.Actions>
+                    <Button Name="OtherPlatforms" Classes="compact" BorderThickness="0" CornerRadius="16" Padding="12,4"
+                            IsEnabled="{Binding CanFindOtherArtists}"
+                            ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.OtherArtistPlatforms}}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock Classes="caption" Name="ArtistPlatform" Text="{Binding ArtistPlatform}"
+                                       Foreground="{DynamicResource Brush.AccentText}" MaxWidth="154" TextTrimming="CharacterEllipsis" />
+                            <Path Classes="icon small accent" Data="{StaticResource Icon.Forward}" RenderTransform="rotate(90deg)"
+                                  IsVisible="{Binding CanFindOtherArtists}" />
+                        </StackPanel>
+                        <Button.Flyout>
+                            <Flyout Placement="BottomEdgeAlignedRight" Opened="OnPlatformsOpened" Closed="OnPlatformsClosed">
+                                <StackPanel Width="308" Spacing="8" Margin="4">
+                                    <TextBlock FontWeight="SemiBold" TextWrapping="Wrap"
+                                               Text="{Translate {x:Static i18n:LanguageManager+Keys.ChooseArtistPlatform}}" />
+                                    <TextBlock Classes="caption" TextWrapping="Wrap"
+                                               Text="{Translate {x:Static i18n:LanguageManager+Keys.ArtistPlatformHint}}" />
+                                    <ScrollViewer MaxHeight="262" HorizontalScrollBarVisibility="Disabled">
+                                        <ItemsControl ItemsSource="{Binding OtherArtists}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="items:CatalogItem">
+                                                    <Button Classes="ghost" Padding="8,6" HorizontalAlignment="Stretch"
+                                                            HorizontalContentAlignment="Stretch" Click="OnArtistChosen">
+                                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                                            <shared:Artwork Width="38" Height="38" CornerRadius="19"
+                                                                            SourceUri="{Binding ArtworkUri}" Loader="{Binding ArtworkLoader}" />
+                                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                                                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                                                <TextBlock Classes="caption" Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis" />
+                                                            </StackPanel>
+                                                            <Path Grid.Column="2" Classes="icon small" Data="{StaticResource Icon.ArrowRight}" />
+                                                        </Grid>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                    <TextBlock Classes="muted" Text="{Binding OtherArtistsStatus}" TextWrapping="Wrap"
+                                               IsVisible="{Binding OtherArtistsStatus, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}" />
+                                </StackPanel>
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
+                </shared:PageHeader.Actions>
+            </shared:PageHeader>
+            <ContentControl Content="{Binding}" ContentTemplate="{StaticResource PageActivityTemplate}"
+                            IsVisible="{Binding IsBusy}" HorizontalAlignment="Right" />
+            <Button Classes="ghost" Command="{Binding ReloadCommand}" IsVisible="{Binding CanReload}"
+                    Content="{Translate {x:Static i18n:LanguageManager+Keys.ReloadCatalog}}" />
+            <ContentControl Content="{Binding}" ContentTemplate="{StaticResource ArtistSongsHeader}"
+                            HorizontalContentAlignment="Stretch" Margin="0,16,0,0" />
+            <ListBox Classes="trackList" Name="TrackList" ItemsSource="{Binding Tracks}"
+                     ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     IsEnabled="{Binding CanInteract}" SelectedItem="{Binding SelectedTrack}" />
+            <TextBlock Name="EmptyArtist" Classes="muted" Text="{Binding EmptyArtistText}" IsVisible="{Binding ShowEmptyArtist}" />
+            <Button Classes="ghost" IsVisible="{Binding SongsFailed}" Command="{Binding SortSongsCommand}"
+                    CommandParameter="popular" Content="{Translate {x:Static i18n:LanguageManager+Keys.Retry}}" />
+            <StackPanel IsVisible="{Binding CanSortArtist}" Margin="0,18,0,0">
+                <ContentControl Content="{Binding}" ContentTemplate="{StaticResource ArtistAlbumsHeader}" HorizontalContentAlignment="Stretch" />
+                <ContentControl Content="{Binding}" ContentTemplate="{StaticResource ArtistAlbumGrid}" HorizontalContentAlignment="Stretch" />
+                <Button Classes="ghost" IsVisible="{Binding AlbumsFailed}" Command="{Binding SortAlbumsCommand}"
+                        CommandParameter="popular" Content="{Translate {x:Static i18n:LanguageManager+Keys.Retry}}" />
+            </StackPanel>
+            <Expander Name="BiographyPanel" Margin="0,18,12,0" IsExpanded="False"
+                      IsVisible="{Binding Biography, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}"
+                      Header="{Translate {x:Static i18n:LanguageManager+Keys.ArtistBiography}}">
+                <SelectableTextBlock Text="{Binding Biography}" TextWrapping="Wrap"
+                                     IsVisible="{Binding #BiographyPanel.IsExpanded}" />
+            </Expander>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

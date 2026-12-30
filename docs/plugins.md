@@ -17,6 +17,7 @@ authentication together.
 | --- | --- | --- |
 | Music provider | `IMusicProvider` | Identity for a source of tracks |
 | Search | `ISearchProvider` | Keyword search with limits and selectable source namespaces |
+| Paged search | `IPagedSearchProvider` | One-based search pages and per-source continuation |
 | Track lookup | `ITrackLookupProvider` | Exact retrieval by native ID, without approximating through search |
 | Playlist source | `IPlaylistProvider` | Remote playlists and their tracks |
 | Online playlist editing | `IEditablePlaylistProvider` | Creates, renames, deletes and changes membership of owned playlists; read playlists remain source-driven |
@@ -29,6 +30,8 @@ authentication together.
 | Lyrics | `ILyricsProvider` | Timed lyrics, translations, romanization |
 | Desktop lyric effects | `ILyricEffectPlugin` | Optional native renderers in the lyric effects window |
 | Catalog | `ICatalogProvider` | Album and artist search and detail lookup |
+| Artist tracks | `IArtistTrackProvider` | Ordered pages of recordings for a catalog artist |
+| Artist discography | `IArtistDiscographyProvider` | Independently sorted track and album pages |
 | Authentication | `IAuthenticationProvider` | Cookie, browser, QR code, device code, or password sign-in |
 | System integration | `IInteractivePlugin` | Publishes playback to the OS and routes its controls back |
 
@@ -48,6 +51,32 @@ account and playlist ownership on each write, including after credential renewal
 the complete playlist to confirm membership and refresh the local copy.
 
 ### How capabilities are combined at runtime
+
+- **Scrolling** is shared by pages implementing `IPagedList`. Scroll the primary `pageScroll` region
+  to the bottom to load one more page. The desktop coalesces input, allows one request at a time,
+  and ignores layout changes. Failed pages keep their previous data and can be retried by scrolling again.
+- **Search** providers opt in with `IPagedSearchProvider`. Honor `SearchRequest.Page` and `Limit`
+  for each supported kind. Set `SearchPageSize` and override `HasMoreSearchResults` where necessary.
+  The host keeps separate page numbers for each provider. A short page ends the default sequence.
+  A failed source retains its page number and a repeated batch stops that source.
+- **Discovery** uses `DiscoverySection.Page` starting at 1. Return `DiscoveryResult.HasMore` for
+  a remote continuation. For fixed snapshots set `LocalPageSize` to display batches without
+  refetching the same data. Personal radio continues to request new playback batches independently.
+
+- **Artist pages** use the same provider and opaque artist ID for `GetArtistAsync` and
+  `GetArtistTracksAsync`. Implement both `ICatalogProvider` and `IArtistTrackProvider`.
+  Start at page 1, use a consistent page size and preserve the service's order, credits and
+  recording IDs. Return `ArtistTrackPage(Tracks, HasMore)` with optional `TotalCount` for the
+  service's full catalog count before deduplication. Use the service's continuation flag
+  when available. Report malformed pages as errors so the same page can be retried.
+  The desktop deduplicates by track ID and plays or imports the visible rows. Catalog counts
+  do not imply playback availability. Providers with only catalog and keyword search get
+  a limited set of results filtered by artist ID. The platform picker searches other catalogs
+  on demand and opens the artist selected by the user. It never combines catalogs by name.
+  Implement `IArtistDiscographyProvider` to enable album previews and **Popular** and **Latest**
+  ordering. Supply `Artist.Biography` and `Album.ReleaseDate` where available. The overview and
+  full lists share the initial pages. Use `ArrangeAlbums` for provider-specific local ordering
+  of the merged release list and `SortDescription` to explain an estimated ranking.
 
 - **Recommendations** (`IDiscoveryProvider`). A signed-in provider declares available sections through
   `GetSectionsAsync`. The library home page orders sections by kind and loads them independently.

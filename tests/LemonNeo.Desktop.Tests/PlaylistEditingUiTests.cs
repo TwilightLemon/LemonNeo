@@ -1,5 +1,4 @@
 using Avalonia.Controls;
-using Avalonia.Headless;
 using Avalonia.Media;
 using CommunityToolkit.Mvvm.Input;
 using LemonNeo.Abstractions.Providers;
@@ -20,7 +19,7 @@ using Xunit;
 namespace LemonNeo.Desktop.Tests;
 
 [Collection("Avalonia")]
-public sealed class PlaylistEditingUiTests
+public sealed class PlaylistEditingUiTests(AvaloniaFixture fixture)
 {
     [Fact]
     public void SelectingAnOnlineDestinationClearsHiddenFolderImport()
@@ -42,8 +41,7 @@ public sealed class PlaylistEditingUiTests
         var proxy = HttpClient.DefaultProxy;
         try
         {
-            await using var session = HeadlessUnitTestSession.StartNew(typeof(App));
-            await session.Dispatch<bool>(async () =>
+            await fixture.Session.Dispatch<bool>(async () =>
             {
                 var provider = new EditableOnlineProvider();
                 await using var host = new DesktopHost(paths, paths.MusicLibraryDirectory, paths.CacheDirectory, paths,

@@ -19,7 +19,8 @@ public sealed partial class QqMusicUserPlugin :
     IEditablePlaylistProvider,
     IPlaylistCollectionProvider,
     IWebAuthenticationProvider,
-    ISearchProvider,
+    IPagedSearchProvider,
+    IArtistDiscographyProvider,
     IDiscoveryProvider,
     ICatalogProvider
 {

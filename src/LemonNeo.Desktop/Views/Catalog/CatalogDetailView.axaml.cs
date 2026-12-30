@@ -8,7 +8,7 @@ public sealed partial class CatalogDetailView : UserControl
     public CatalogDetailView()
     {
         InitializeComponent();
-        CollapsibleListHeader.Attach(CatalogHeader, CompactTitle, CatalogTools, EmptyArtist, TrackList);
+        CollapsibleListHeader.Attach(CatalogHeader, CompactTitle, CatalogTools, null, TrackList);
         TrackListInteraction.Attach(TrackList);
     }
 }

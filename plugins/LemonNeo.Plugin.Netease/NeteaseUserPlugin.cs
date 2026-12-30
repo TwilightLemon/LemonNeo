@@ -21,7 +21,8 @@ public sealed partial class NeteaseUserPlugin :
     IPlaylistProvider,
     IEditablePlaylistProvider,
     IWebAuthenticationProvider,
-    ISearchProvider,
+    IPagedSearchProvider,
+    IArtistDiscographyProvider,
     IDiscoveryProvider,
     IPlaybackProvider,
     ICatalogProvider

@@ -87,6 +87,22 @@ Enable **Share listening history** in **Accounts** separately for each login. It
 
 In Kugou and Netease Personal FM, **Dislike** sends feedback to the station and skips the song. The button is disabled for QQ Music. Ordinary skips and heart removals send no such feedback. Use the top search box for online search.
 
+### Artist pages
+
+Open an artist from search results or a track credit to see featured tracks and albums.
+Expand **Biography** at the bottom of the page to read the artist's profile when available.
+Choose **Popular** or **Latest** separately for songs and albums, then **View all** to browse the full list.
+Some plugins estimate album popularity from the artist's top tracks.
+
+Scroll to the bottom of artist lists, online search results and discovery details to fetch the next page.
+Each platform advances independently. A plugin can also present a fixed selection in batches.
+Filtering searches loaded tracks. Play and import use the rows shown.
+
+If a recording is missing, select the platform name at the top right and check the name, portrait and platform
+before opening another catalog. Back restores the original list. Catalog totals may include
+multiple editions and tracks unavailable to your account. Playback still checks available
+sources for the same recording.
+
 ### Multi-source playback
 
 A track is not tied to one service: it carries its own identity plus the external IDs it has been matched to (ISRC, or per-service IDs such as `netease`, `qqmusic`, or `spotify`). When you press play:

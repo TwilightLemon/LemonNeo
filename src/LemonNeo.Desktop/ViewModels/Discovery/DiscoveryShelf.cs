@@ -25,6 +25,8 @@ public sealed partial class DiscoveryShelf : ObservableObject
     private readonly bool _preview;
     private long _radioLoadedAt;
     private bool _radioConsumed;
+    private int _page = 1;
+    private DiscoveryResult? _snapshot;
 
     internal DiscoveryShelf(DesktopContext context, DesktopNavigation navigation, PlaybackViewModel playback,
         DiscoveryAccount account, DiscoverySection section, CancellationToken lifetime, bool preview,
@@ -37,7 +39,7 @@ public sealed partial class DiscoveryShelf : ObservableObject
         _lifetime = lifetime;
         _preview = preview;
         Section = section;
-        Result = initial;
+        if (initial is not null) StartSection(initial);
         Loader = context.Host.Get<ArtworkService>();
         PlayAllCommand = IsRadio ? OpenCommand : new AsyncRelayCommand(() => PlayAsync(0));
     }
@@ -81,7 +83,7 @@ public sealed partial class DiscoveryShelf : ObservableObject
         {
             var result = await _account.Provider.GetSectionAsync(Section, linked.Token);
             if (linked.IsCancellationRequested || !_account.IsValid) return;
-            Result = result;
+            StartSection(result);
             if (IsRadio)
             {
                 _radioLoadedAt = Environment.TickCount64;
@@ -97,6 +99,53 @@ public sealed partial class DiscoveryShelf : ObservableObject
             if (!linked.IsCancellationRequested && _account.IsValid) HasFailed = true;
         }
         finally { IsLoading = false; }
+    }
+
+    private void StartSection(DiscoveryResult result)
+    {
+        _page = 1;
+        _snapshot = !_preview && !result.HasMore && result.LocalPageSize > 0
+            ? result : null;
+        Result = _snapshot is null ? result : Slice(result, 1);
+    }
+
+    private static DiscoveryResult Slice(DiscoveryResult all, int page)
+    {
+        var count = page * all.LocalPageSize!.Value;
+        if (all.Tracks.Count <= count && all.Albums.Count <= count &&
+            all.Playlists.Count <= count && all.Links.Count <= count) return all;
+        return all with
+        {
+            HasMore = true, Tracks = all.Tracks.Take(count).ToArray(), Albums = all.Albums.Take(count).ToArray(),
+            Playlists = all.Playlists.Take(count).ToArray(), Links = all.Links.Take(count).ToArray()
+        };
+    }
+
+    internal async Task AppendAsync(CancellationToken cancellationToken)
+    {
+        if (_preview || !_account.IsValid || Result is not { HasMore: true } current || IsLoading) return;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _account.Token, _lifetime);
+        if (_snapshot is { } all)
+        {
+            linked.Token.ThrowIfCancellationRequested();
+            Result = Slice(all, ++_page);
+            RefreshCards();
+            return;
+        }
+        var next = await _account.Provider.GetSectionAsync(Section with { Page = _page + 1 }, linked.Token);
+        if (linked.IsCancellationRequested || !_account.IsValid || !ReferenceEquals(Result, current)) return;
+        var combined = new DiscoveryResult
+        {
+            Tracks = current.Tracks.Concat(next.Tracks).DistinctBy(t => t.Id).ToArray(),
+            Albums = current.Albums.Concat(next.Albums).DistinctBy(a => a.Id).ToArray(),
+            Playlists = current.Playlists.Concat(next.Playlists).DistinctBy(p => p.Id).ToArray(),
+            Links = current.Links.Concat(next.Links).DistinctBy(l => (l.Kind, l.Id)).ToArray()
+        };
+        var advanced = combined.Tracks.Count > current.Tracks.Count || combined.Albums.Count > current.Albums.Count ||
+                       combined.Playlists.Count > current.Playlists.Count || combined.Links.Count > current.Links.Count;
+        Result = combined with { HasMore = advanced && next.HasMore };
+        _page++;
+        RefreshCards();
     }
 
     internal void RefreshCards()

@@ -11,6 +11,17 @@ public sealed partial class KugouUserPlugin
     private const string CatalogRouter = "openapi.kugou.com";
     public IReadOnlyCollection<string> SearchNamespaces { get; } = [ProviderId];
 
+    public bool HasMoreSearchResults(SearchKind kind, SearchRequest request, int returnedCount)
+    {
+        if (kind == SearchKind.Playlist)
+        {
+            var key = request.Keyword.Trim();
+            if (IsPublicId(key.StartsWith("public:", StringComparison.Ordinal) ? key["public:".Length..] : key))
+                return false;
+        }
+        return returnedCount >= request.Limit;
+    }
+
     public async Task<SearchResult> SearchAsync(SearchRequest request, CancellationToken cancellationToken = default)
     {
         var rows = await SearchRowsAsync(request, "song", cancellationToken);
@@ -63,7 +74,8 @@ public sealed partial class KugouUserPlugin
         var limit = Math.Min(request.Limit, 100);
         var query = new Dictionary<string, string>
         {
-            ["keyword"] = request.Keyword.Trim(), ["page"] = "1", ["pagesize"] = limit.ToString(CultureInfo.InvariantCulture),
+            ["keyword"] = request.Keyword.Trim(), ["page"] = request.Page.ToString(CultureInfo.InvariantCulture),
+            ["pagesize"] = limit.ToString(CultureInfo.InvariantCulture),
             ["platform"] = "AndroidFilter", ["iscorrection"] = "1"
         };
         if (kind == "song")
@@ -147,18 +159,22 @@ public sealed partial class KugouUserPlugin
         var response = await Api.RequestAsync("kmr/v3/author", cancellationToken, CatalogRouter,
             body: new { author_id = artistId }, tid: "36");
         var artist = KugouTrackMapper.Artist(response.Field("data"));
-        return artist?.Id.RemoteId == artistId ? artist : null;
+        return artist?.Id.RemoteId == artistId
+            ? artist with { Biography = response.Field("data").Text("intro", "long_intro") } : null;
     }
 
-    public async Task<ArtistTrackPage> GetArtistTracksAsync(string artistId, int page,
-        CancellationToken cancellationToken = default)
+    public Task<ArtistTrackPage> GetArtistTracksAsync(string artistId, int page, CancellationToken cancellationToken = default)
+        => GetArtistTracksAsync(artistId, page, ArtistSort.Popular, cancellationToken);
+
+    public async Task<ArtistTrackPage> GetArtistTracksAsync(string artistId, int page, ArtistSort sort,
+        CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(page, 1);
         if (!KugouTrackMapper.ValidId(artistId)) return new([], false);
         const int pageSize = 50;
         var root = await Api.RequestAsync("openapi/kmr/v2/audio_group/author", cancellationToken, query: new()
         {
-            ["author_id"] = artistId, ["area_code"] = "all", ["sort"] = "1",
+            ["author_id"] = artistId, ["area_code"] = "all", ["sort"] = sort == ArtistSort.Latest ? "2" : "1",
             ["page"] = page.ToString(CultureInfo.InvariantCulture),
             ["pagesize"] = pageSize.ToString(CultureInfo.InvariantCulture),
             ["replace_api_version"] = "1", ["mvdata_need"] = "1", ["show_audio_honor"] = "1",
@@ -169,7 +185,7 @@ public sealed partial class KugouUserPlugin
         var songs = data.Field("songs");
         if (songs.ValueKind != JsonValueKind.Array)
         {
-            if (total == 0) return new([], false);
+            if (total == 0) return new([], false) { TotalCount = 0 };
             throw new ProviderException("Missing Kugou artist tracks.");
         }
         var rows = songs.Items().ToArray();
@@ -177,7 +193,28 @@ public sealed partial class KugouUserPlugin
             throw new ProviderException("Empty Kugou artist page with a nonzero track count.");
         var tracks = await MapTracksAsync(rows, cancellationToken, enrichArtwork: true);
         var more = rows.Length > 0 && (total is { } count ? (long)page * pageSize < count : rows.Length == pageSize);
-        return new ArtistTrackPage(ValidateResults(rows, tracks), more);
+        return new ArtistTrackPage(ValidateResults(rows, tracks), more) { TotalCount = total };
+    }
+
+    public async Task<ArtistAlbumPage> GetArtistAlbumsAsync(string artistId, int page, ArtistSort sort,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(page, 1);
+        if (!KugouTrackMapper.ValidId(artistId)) return new([], false);
+        const int size = 30;
+        var root = await Api.RequestAsync("kmr/v1/author/albums", cancellationToken, CatalogRouter, body: new
+        {
+            author_id = artistId, page, pagesize = size, sort = sort == ArtistSort.Latest ? 1 : 3,
+            category = 1, area_code = "all"
+        }, tid: "36");
+        var total = root.Number("total");
+        var data = root.Field("data");
+        if (data.ValueKind != JsonValueKind.Array && total != 0)
+            throw new ProviderException("Missing Kugou artist albums.");
+        var rows = data.Items().ToArray();
+        var albums = rows.Select(KugouTrackMapper.Album).OfType<Album>().ToArray();
+        return new(ValidateResults(rows, albums), rows.Length > 0 &&
+            (total is { } n ? (long)page * size < n : rows.Length == size), total);
     }
 
     public async Task<AlbumDetail?> GetAlbumAsync(string albumId, CancellationToken cancellationToken = default)

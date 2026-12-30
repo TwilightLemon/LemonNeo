@@ -7,12 +7,19 @@ using LemonNeo.Desktop.ViewModels.Shared;
 
 namespace LemonNeo.Desktop.ViewModels.Discovery;
 
-public sealed partial class DiscoveryDetailViewModel : TrackListViewModel
+public sealed partial class DiscoveryDetailViewModel : TrackListViewModel, IPagedList
 {
     private readonly DiscoveryAccount _account;
     public DiscoveryShelf Shelf { get; }
     public override string PageTitle => Shelf.Title;
     public override string? PageSummary => Shelf.HasTracks ? TrackSummary : _account.Name;
+    public bool CanLoadMore => CanInteract && _account.IsValid && Shelf.Result?.HasMore == true;
+
+    public Task LoadMoreAsync() => !CanLoadMore ? Task.CompletedTask : RunOperationAsync(async ct =>
+    {
+        await Shelf.AppendAsync(ct);
+        if (_account.IsValid && !ct.IsCancellationRequested) RefreshTracks();
+    }, busyDelay: TimeSpan.FromMilliseconds(300));
 
     internal DiscoveryDetailViewModel(DesktopContext context, DesktopNavigation navigation, PlaybackViewModel playback,
         DiscoveryAccount account, DiscoverySection section, DiscoveryResult? initial)

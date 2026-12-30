@@ -1,0 +1,86 @@
+<UserControl x:Class="LemonNeo.Desktop.Views.Catalog.ArtistListView"
+    x:DataType="vm:CatalogDetailViewModel"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:i18n="using:LemonNeo.Desktop.Services"
+    xmlns:shared="using:LemonNeo.Desktop.Controls.Shared"
+    xmlns:vm="using:LemonNeo.Desktop.ViewModels.Catalog"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceInclude Source="ArtistTemplates.axaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <UserControl.Styles>
+        <Style Selector="Button.compact.ghost.active">
+            <Setter Property="Background" Value="{DynamicResource Brush.AccentSoft}" />
+            <Setter Property="Foreground" Value="{DynamicResource Brush.AccentText}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+    </UserControl.Styles>
+    <Grid RowDefinitions="Auto,Auto,*">
+        <shared:PageHeader Title="{Binding PageTitle}" Summary="{Binding PageSummary}">
+            <shared:PageHeader.Actions>
+                <Panel>
+                    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource PageActivityTemplate}"
+                                    IsVisible="{Binding IsBusy}" />
+                    <Panel IsVisible="{Binding !IsBusy}" IsEnabled="{Binding CanInteract}">
+                        <ContentControl Content="{Binding}" ContentTemplate="{StaticResource ArtistAlbumSort}"
+                                        IsVisible="{Binding IsAlbumList}" />
+                        <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding ShowSongs}">
+                            <Button Classes="primary" Command="{Binding PlayAllCommand}" IsEnabled="{Binding CanPlay}"
+                                    ToolTip.Tip="{Binding ArtistPlayLabel}">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Path Classes="icon small" Data="{StaticResource Icon.PlayOutline}" />
+                                    <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.PlayAll}}" />
+                                </StackPanel>
+                            </Button>
+                            <Button Classes="ghost icon" Classes.active="{Binding LatestTracks}" IsVisible="{Binding CanSortArtist}"
+                                    AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.SortTracks}}"
+                                    ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.SortTracks}}">
+                                <Path Classes="icon" Data="{StaticResource Icon.Sort}" />
+                                <Button.Flyout>
+                                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                        <MenuItem Command="{Binding SortSongsCommand}" CommandParameter="popular"
+                                                  Header="{Translate {x:Static i18n:LanguageManager+Keys.ArtistPopular}}">
+                                            <MenuItem.Icon>
+                                                <Path Classes="icon small" Data="{StaticResource Icon.Done}" IsVisible="{Binding !LatestTracks}" />
+                                            </MenuItem.Icon>
+                                        </MenuItem>
+                                        <MenuItem Command="{Binding SortSongsCommand}" CommandParameter="latest"
+                                                  Header="{Translate {x:Static i18n:LanguageManager+Keys.ArtistLatest}}">
+                                            <MenuItem.Icon>
+                                                <Path Classes="icon small" Data="{StaticResource Icon.Done}" IsVisible="{Binding LatestTracks}" />
+                                            </MenuItem.Icon>
+                                        </MenuItem>
+                                    </MenuFlyout>
+                                </Button.Flyout>
+                            </Button>
+                            <Button Classes="ghost icon" Command="{Binding ImportCommand}" IsEnabled="{Binding CanImport}"
+                                    ToolTip.Tip="{Binding ArtistImportLabel}"
+                                    AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.ImportAlbum}}">
+                                <Path Classes="icon" Data="{StaticResource Icon.AddToPlaylist}" />
+                            </Button>
+                        </StackPanel>
+                    </Panel>
+                </Panel>
+            </shared:PageHeader.Actions>
+        </shared:PageHeader>
+        <shared:TrackListToolbar Grid.Row="1" IsVisible="{Binding ShowSongs}">
+            <shared:TrackListToolbar.LeadingContent>
+                <TextBox Classes="toolbarSearch" Margin="0,0,12,0" Text="{Binding Filter}"
+                         AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.FilterArtistTracks}}"
+                         PlaceholderText="{Translate {x:Static i18n:LanguageManager+Keys.FilterArtistTracks}}" />
+            </shared:TrackListToolbar.LeadingContent>
+        </shared:TrackListToolbar>
+        <ListBox Classes="pageScroll trackList" Name="TrackList" Grid.Row="2" IsVisible="{Binding ShowSongs}"
+                 Classes.managing="{Binding IsSelectionMode}" ItemsSource="{Binding Tracks}"
+                 IsEnabled="{Binding CanInteract}" SelectedItem="{Binding SelectedTrack}" />
+        <TextBlock Grid.Row="2" Classes="muted" VerticalAlignment="Center" HorizontalAlignment="Center"
+                   IsVisible="{Binding ShowEmptyArtist}" Text="{Binding EmptyArtistText}" />
+        <ScrollViewer Grid.Row="2" Classes="pageScroll" IsVisible="{Binding IsAlbumList}" Name="Albums">
+            <ContentControl Content="{Binding}" ContentTemplate="{StaticResource ArtistAlbumGrid}" HorizontalContentAlignment="Stretch" />
+        </ScrollViewer>
+    </Grid>
+</UserControl>

@@ -36,6 +36,8 @@ internal static class PageViewFactory
             SearchViewModel => new SearchView(),
             OnlineViewModel => new OnlineView(),
             AccountsViewModel => new AccountsView(),
+            CatalogDetailViewModel { IsArtistList: true } => new ArtistListView(),
+            CatalogDetailViewModel { IsArtist: true } => new ArtistDetailView(),
             CatalogDetailViewModel => new CatalogDetailView(),
             LyricsViewModel => new LyricsView(),
             TrackEditorPageViewModel => new TrackEditorView(),
@@ -44,6 +46,7 @@ internal static class PageViewFactory
             _ => throw new ArgumentException($"No view registered for {model.GetType().Name}.")
         };
         view.DataContext = model;
+        if (model is IPagedList paged) ScrollPagination.Attach(view, paged);
         if (view is not LibraryView) PageBottomFade.Attach(view);
         return view;
     }

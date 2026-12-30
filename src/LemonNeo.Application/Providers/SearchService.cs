@@ -13,6 +13,7 @@ public sealed record OnlineSearchResult(
     IReadOnlyList<string> FailedSources)
 {
     public bool AllSourcesFailed { get; init; }
+    public IReadOnlyDictionary<string, int> NextPages { get; init; } = new Dictionary<string, int>();
     public IReadOnlyList<PlaylistSearchResult> Playlists { get; init; } = [];
 }
 
@@ -26,19 +27,22 @@ public sealed class SearchService(IProviderRegistry registry, IPlaybackSourcePro
     };
 
     public async Task<OnlineSearchResult> SearchOnlineAsync(string keyword, SearchKind kind, string? providerId,
-        string? sourceNamespace, CancellationToken cancellationToken = default)
+        string? sourceNamespace, CancellationToken cancellationToken = default, OnlineSearchResult? previous = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var request = new SearchRequest(keyword, SourceNamespace: sourceNamespace);
         var providers = registry.Providers.Where(provider =>
+            (previous is null || previous.NextPages.ContainsKey(provider.Id)) &&
             (providerId is null || string.Equals(provider.Id, providerId, StringComparison.OrdinalIgnoreCase)) &&
             Supports(provider, kind) &&
             (sourceNamespace is null || provider is ISearchProvider search && SupportsNamespace(search, sourceNamespace)));
         var batches = await Task.WhenAll(providers.Select(async provider =>
         {
+            var page = previous?.NextPages[provider.Id] ?? 1;
+            var request = new SearchRequest(keyword, (provider as IPagedSearchProvider)?.SearchPageSize ?? 50,
+                sourceNamespace) { Page = page };
             try
             {
-                return kind switch
+                var batch = kind switch
                 {
                     SearchKind.Playlist => new OnlineSearchResult([], [], [], [])
                     {
@@ -52,24 +56,39 @@ public sealed class SearchService(IProviderRegistry registry, IPlaybackSourcePro
                     _ => new OnlineSearchResult((await SearchTracksAsync((ISearchProvider)provider, request,
                         cancellationToken)).Tracks, [], [], [])
                 };
+                var count = batch.Tracks.Count + batch.Artists.Count + batch.Albums.Count + batch.Playlists.Count;
+                var more = provider is IPagedSearchProvider paged && paged.HasMoreSearchResults(kind, request, count) &&
+                           (previous is null || ContainsNewResults(batch, previous));
+                return (provider.Id, Batch: batch, Next: more ? page + 1 : 0);
             }
             catch (Exception) when (!cancellationToken.IsCancellationRequested)
             {
-                return new OnlineSearchResult([], [], [], [provider.Descriptor.Name]);
+                return (provider.Id, Batch: new OnlineSearchResult([], [], [], [provider.Descriptor.Name]),
+                    Next: provider is IPagedSearchProvider ? page : 0);
             }
         }));
         cancellationToken.ThrowIfCancellationRequested();
+        var results = batches.Select(b => b.Batch).ToList();
+        if (previous is not null) results.Insert(0, previous);
         return new OnlineSearchResult(
-            batches.SelectMany(result => result.Tracks).DistinctBy(track => track.Id).ToArray(),
-            batches.SelectMany(result => result.Albums).DistinctBy(album => album.Id).ToArray(),
-            batches.SelectMany(result => result.Artists).DistinctBy(artist => artist.Id).ToArray(),
-            batches.SelectMany(result => result.FailedSources).ToArray())
+            results.SelectMany(result => result.Tracks).DistinctBy(track => track.Id).ToArray(),
+            results.SelectMany(result => result.Albums).DistinctBy(album => album.Id).ToArray(),
+            results.SelectMany(result => result.Artists).DistinctBy(artist => artist.Id).ToArray(),
+            batches.SelectMany(result => result.Batch.FailedSources).ToArray())
         {
-            AllSourcesFailed = batches.Length > 0 && batches.All(result => result.FailedSources.Count > 0),
-            Playlists = batches.SelectMany(batch => batch.Playlists)
+            NextPages = batches.Where(b => b.Next > 0).ToDictionary(b => b.Id, b => b.Next, StringComparer.OrdinalIgnoreCase),
+            AllSourcesFailed = batches.Length > 0 && batches.All(result => result.Batch.FailedSources.Count > 0),
+            Playlists = results.SelectMany(batch => batch.Playlists)
                 .DistinctBy(item => (item.ProviderId, item.Playlist.Id)).ToArray()
         };
     }
+
+    private static bool ContainsNewResults(OnlineSearchResult page, OnlineSearchResult previous) =>
+        page.Tracks.ExceptBy(previous.Tracks.Select(t => t.Id), t => t.Id).Any() ||
+        page.Albums.ExceptBy(previous.Albums.Select(a => a.Id), a => a.Id).Any() ||
+        page.Artists.ExceptBy(previous.Artists.Select(a => a.Id), a => a.Id).Any() ||
+        page.Playlists.ExceptBy(previous.Playlists.Select(p => (p.ProviderId, p.Playlist.Id)),
+            p => (p.ProviderId, p.Playlist.Id)).Any();
 
     /// <summary>Searches every provider within the source capabilities of the loaded playback providers.</summary>
     public async Task<IReadOnlyList<SearchResult>> SearchForPlaybackAsync(

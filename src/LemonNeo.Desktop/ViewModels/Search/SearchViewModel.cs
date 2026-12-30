@@ -11,14 +11,14 @@ using LemonNeo.Desktop.ViewModels.Shared;
 
 namespace LemonNeo.Desktop.ViewModels.Search;
 
-public sealed partial class SearchViewModel : TrackListViewModel
+public sealed partial class SearchViewModel : TrackListViewModel, IPagedList
 {
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanSearch))]
     private string _searchQuery = "";
 
     private IReadOnlyList<Track> _searchTracks = [];
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasResults))]
-    private IReadOnlyList<CatalogItem> _catalogResults = [];
+    private OnlineSearchResult? _results;
+    public System.Collections.ObjectModel.ObservableCollection<CatalogItem> CatalogResults { get; } = [];
     [ObservableProperty] private SearchKindOption? _selectedKind;
     [ObservableProperty] private SearchSourceOption? _selectedSource;
     [ObservableProperty] private IReadOnlyList<SearchKindOption> _kinds = [];
@@ -87,24 +87,36 @@ public sealed partial class SearchViewModel : TrackListViewModel
             : Task.CompletedTask;
     }
 
-    public Task SearchAsync()
+    public Task SearchAsync() => SearchPageAsync(false);
+    public bool CanLoadMore => CanInteract && _results?.NextPages.Count > 0 && SearchQuery.Trim() == _submittedQuery;
+    public Task LoadMoreAsync() => CanLoadMore ? SearchPageAsync(true) : Task.CompletedTask;
+
+    private Task SearchPageAsync(bool append)
     {
-        return ExecuteAsync(async ct =>
+        return RunOperationAsync(async ct =>
         {
             if (string.IsNullOrWhiteSpace(SearchQuery)) throw new ArgumentException(_text[LanguageManager.Keys.SearchQueryRequired]);
             var kind = SelectedKind?.Kind ?? SearchKind.Track;
             var scope = SelectedSource?.Scope ?? new SearchScope();
             var query = SearchQuery.Trim();
+            var version = _resultsVersion;
             var results = await _host.Get<SearchService>()
-                .SearchOnlineAsync(query, kind, scope.ProviderId, scope.Namespace, ct);
+                .SearchOnlineAsync(query, kind, scope.ProviderId, scope.Namespace, ct, append ? _results : null);
             ct.ThrowIfCancellationRequested();
+            if (version != _resultsVersion) return;
+            _results = results;
             _submittedQuery = query;
-            _resultsVersion++;
-            IsSelectionMode = false;
+            if (!append)
+            {
+                _resultsVersion++;
+                IsSelectionMode = false;
+                CatalogResults.Clear();
+                Filter = "";
+            }
             _searchTracks = results.Tracks;
             var artwork = _host.Get<ArtworkService>();
             var registry = _host.Get<IProviderRegistry>();
-            CatalogResults = results.Albums.Select(album => new CatalogItem(SearchKind.Album, album.Id, album.Title,
+            var items = results.Albums.Select(album => new CatalogItem(SearchKind.Album, album.Id, album.Title,
                     album.ArtworkUri, string.Join(" · ", album.Artists.Select(a => a.Name)
                         .Append(registry.Get(album.Id.ProviderId)?.Descriptor.Name).OfType<string>()), artwork))
                 .Concat(results.Artists.Select(artist => new CatalogItem(SearchKind.Artist, artist.Id, artist.Name,
@@ -113,13 +125,13 @@ public sealed partial class SearchViewModel : TrackListViewModel
                     new MusicItemId(result.ProviderId, result.Playlist.Id), result.Playlist.Name, result.Playlist.ArtworkUri,
                     string.Join(" · ", new[] { registry.Get(result.ProviderId)?.Descriptor.Name,
                         result.Playlist.TrackCount is { } count ? _text.Format(LanguageManager.Keys.RemoteTrackCount, count) : null }
-                        .OfType<string>()), artwork))).ToArray();
-            Filter = "";
+                        .OfType<string>()), artwork)));
+            foreach (var item in items.Skip(CatalogResults.Count)) CatalogResults.Add(item);
             RefreshTracks();
             if (results.FailedSources.Count > 0)
                 Notify(results.AllSourcesFailed ? NotificationLevel.Error : NotificationLevel.Warning,
                     LanguageManager.Keys.SearchSourcesFailed, string.Join(", ", results.FailedSources));
-        });
+        }, busyDelay: append ? TimeSpan.FromMilliseconds(300) : TimeSpan.Zero);
     }
 
     private void RefreshOptions()
@@ -169,7 +181,8 @@ public sealed partial class SearchViewModel : TrackListViewModel
     {
         _resultsVersion++;
         _searchTracks = [];
-        CatalogResults = [];
+        _results = null;
+        CatalogResults.Clear();
         IsSelectionMode = false;
         RefreshTracks();
         if (CanSearch && SearchQuery.Trim() == _submittedQuery) SearchCommand.Execute(null);

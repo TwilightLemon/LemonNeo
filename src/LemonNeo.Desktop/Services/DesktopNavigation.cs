@@ -127,12 +127,16 @@ public sealed partial class DesktopNavigation : ObservableObject, IAsyncDisposab
     {
         account ??= _history.Current.Key.Account;
         if (account is not null && !CanOpenDiscovery(account)) return null;
-        if (Current is CatalogDetailViewModel current && current.Item.Id == item.Id &&
+        if (Current is CatalogDetailViewModel { IsArtistList: false } current && current.Item.Id == item.Id &&
             current.Item.Kind == item.Kind && (item.Id is not null ||
                 current.Item.Name == item.Name && current.Item.SourceTrackIds.SequenceEqual(item.SourceTrackIds)))
             return null;
         return Transient(new CatalogDetailViewModel(_context, this, _playback, item), account);
     });
+
+    internal Task OpenArtistListAsync(CatalogDetailViewModel overview, bool albums) =>
+        NavigateAsync(NavigationDirection.New, () => ReferenceEquals(Current, overview)
+            ? Transient(overview.CreateArtistList(albums), _history.Current.Key.Account) : null);
 
     private NavigationEntry Transient(PageViewModel page, DiscoveryAccount? account = null)
     {

@@ -19,8 +19,8 @@ public sealed partial class KugouUserPlugin :
     IPlaylistSearchProvider,
     IEditablePlaylistProvider,
     IPlaylistCollectionProvider,
-    ISearchProvider,
-    IArtistTrackProvider,
+    IPagedSearchProvider,
+    IArtistDiscographyProvider,
     ITrackLookupProvider,
     IDiscoveryProvider,
     ICatalogProvider

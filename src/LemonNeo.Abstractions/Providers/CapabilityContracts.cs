@@ -8,7 +8,11 @@ namespace LemonNeo.Abstractions.Providers;
 public sealed record SearchRequest(
     string Keyword,
     int Limit = 50,
-    string? SourceNamespace = null);
+    string? SourceNamespace = null)
+{
+    /// <summary>One-based, with Limit as the stable page size. Single-result lookups keep the default.</summary>
+    public int Page { get; init; } = 1;
+}
 
 public sealed record SearchResult(string ProviderId, IReadOnlyList<Track> Tracks);
 
@@ -60,6 +64,13 @@ public sealed record AuthenticationState(
 public sealed record AuthenticationRequest(
     AuthMethod Method,
     IReadOnlyDictionary<string, string> Parameters);
+
+/// <summary>Supports SearchRequest.Page for all implemented search kinds. A short page ends that source.</summary>
+public interface IPagedSearchProvider : ISearchProvider
+{
+    int SearchPageSize => 30;
+    bool HasMoreSearchResults(SearchKind kind, SearchRequest request, int returnedCount) => returnedCount >= request.Limit;
+}
 
 public interface ISearchProvider
 {

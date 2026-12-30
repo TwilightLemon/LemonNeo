@@ -128,7 +128,7 @@ internal sealed class PageViewport
     }
 
     // Stop at scroll boundaries so text editors, virtualized rows and lyrics never become page regions.
-    private static IEnumerable<(string Name, ScrollViewer Viewer)> Regions(Control root)
+    internal static IEnumerable<(string Name, ScrollViewer Viewer)> Regions(Control root)
     {
         if (root is ScrollViewer or ListBox)
         {

@@ -12,11 +12,9 @@ using LemonNeo.Desktop.ViewModels.Shared;
 
 namespace LemonNeo.Desktop.ViewModels.Catalog;
 
-public sealed partial class CatalogDetailViewModel : TrackListViewModel
+public sealed partial class CatalogDetailViewModel : TrackListViewModel, IPagedList
 {
     private RemotePlaylist? _collection;
-    private int _artistPage;
-    [ObservableProperty] private bool _hasMoreTracks;
     private bool _loaded;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(PageTitle))]
@@ -37,22 +35,18 @@ public sealed partial class CatalogDetailViewModel : TrackListViewModel
         _artworkUri = IsArtist ? item.ArtworkUri : null;
         ArtworkLoader = _host.Get<ArtworkService>();
         ImportCommand = new AsyncRelayCommand(ImportAsync);
-        LoadMoreCommand = new AsyncRelayCommand(LoadMoreAsync);
         ReloadCommand = new AsyncRelayCommand(LoadAsync);
     }
 
     public CatalogItem Item { get; }
     public ArtworkService ArtworkLoader { get; }
     public bool IsArtist => Item.Kind == SearchKind.Artist;
-    public bool ShowEmptyArtist => IsArtist && _loaded && !HasTracks;
-    public string EmptyArtistText => _text[UnfilteredTracks.Count == 0
-        ? LanguageManager.Keys.NoArtistTracks : LanguageManager.Keys.NoResults];
-    public bool CanImport => CanInteract && _collection is { Tracks.Count: > 0 };
+    public bool CanImport => CanInteract && (IsArtist ? HasTracks : _collection is { Tracks.Count: > 0 });
     public bool CanReload => CanInteract && !_loaded;
-    public override string PageTitle => Name;
-    public override string? PageSummary => _loaded ? TrackSummary : null;
+    public override string PageTitle => IsArtistList
+        ? $"{Name} · {_text[IsAlbumList ? LanguageManager.Keys.SearchAlbums : LanguageManager.Keys.SearchTracks]}" : Name;
+    public override string? PageSummary => !_loaded ? null : IsArtist ? ArtistSummary : TrackSummary;
     public AsyncRelayCommand ImportCommand { get; }
-    public AsyncRelayCommand LoadMoreCommand { get; }
     public AsyncRelayCommand ReloadCommand { get; }
 
     public override async Task ActivateAsync()
@@ -62,14 +56,20 @@ public sealed partial class CatalogDetailViewModel : TrackListViewModel
     }
 
     protected override IEnumerable<TrackRow> GetTracks() =>
-        _collection?.Tracks.Select((track, index) => new TrackRow(track, index + 1, _text)) ?? [];
+        _collection?.Tracks.Take(IsAlbumList ? 0 : IsArtist && !IsArtistList ? 5 : int.MaxValue)
+            .Select((track, index) => new TrackRow(track, index + 1, _text)) ?? [];
 
     protected override string RowKey(TrackRow row) => $"{row.Number}:{row.Identity}";
 
+    // A filtered artist list is the exact set offered by both header actions.
+    private RemotePlaylist? VisibleCollection => IsArtist && _collection is { } artist
+        ? artist with { Tracks = Tracks.Select(row => row.Track).ToArray() } : _collection;
+
     public override Task PlayAsync(TrackRow? selected = null)
     {
-        if (_collection is not { Tracks.Count: > 0 } collection) return Task.CompletedTask;
-        var index = selected is null ? 0 : selected.Number - 1;
+        if (VisibleCollection is not { Tracks.Count: > 0 } collection) return Task.CompletedTask;
+        var index = selected is null ? 0 : IsArtist ? Tracks.IndexOf(selected) : selected.Number - 1;
+        if (index < 0) return Task.CompletedTask;
         return Playback.ExecutePlaybackAsync(ct =>
             _host.Get<PlaybackSessionService>().PlayPlaylistAsync(collection.Tracks, index, cancellationToken: ct));
     }
@@ -95,47 +95,10 @@ public sealed partial class CatalogDetailViewModel : TrackListViewModel
             };
             Name = album.Album.Title;
         }
-        else if (Item.Kind == SearchKind.Artist && source is ICatalogProvider artists &&
-                 await artists.GetArtistAsync(id.RemoteId, ct) is { } artist)
-        {
-            Name = artist.Name;
-            ArtworkUri = artist.ArtworkUri ?? Item.ArtworkUri;
-            var page = source is IArtistTrackProvider catalogue
-                ? await catalogue.GetArtistTracksAsync(id.RemoteId, 1, ct)
-                : await SearchArtistTracksAsync(source, artist, ct);
-            ct.ThrowIfCancellationRequested();
-            _collection = new RemotePlaylist
-            {
-                Id = id.RemoteId, ProviderId = id.ProviderId, Name = artist.Name, ArtworkUri = ArtworkUri,
-                Tracks = page.Tracks.DistinctBy(track => track.Id).ToArray()
-            };
-            _artistPage = 1;
-            HasMoreTracks = page.HasMore && _collection.Tracks.Count > 0;
-        }
+        else if (IsArtist && source is ICatalogProvider artists)
+            await LoadArtistAsync(id, artists, ct);
         else throw new ProviderException(_text[LanguageManager.Keys.CatalogItemUnavailable]);
         _loaded = true;
-        RefreshTracks();
-    });
-
-    private static async Task<ArtistTrackPage> SearchArtistTracksAsync(IMusicProvider? source, Artist artist,
-        CancellationToken ct)
-    {
-        if (source is not ISearchProvider search) return new([], false);
-        var result = await search.SearchAsync(new SearchRequest(artist.Name), ct);
-        // Other providers may only support keyword search. Never merge namesakes.
-        return new(result.Tracks.Where(track => track.Artists.Any(credit => credit.Id == artist.Id)).ToArray(), false);
-    }
-
-    private Task LoadMoreAsync() => ExecuteAsync(async ct =>
-    {
-        if (!HasMoreTracks || _collection is not { } current ||
-            _host.Get<IProviderRegistry>().Get(current.ProviderId) is not IArtistTrackProvider catalogue) return;
-        var next = await catalogue.GetArtistTracksAsync(current.Id, _artistPage + 1, ct);
-        ct.ThrowIfCancellationRequested();
-        var tracks = current.Tracks.Concat(next.Tracks).DistinctBy(track => track.Id).ToArray();
-        HasMoreTracks = next.HasMore && tracks.Length > current.Tracks.Count;
-        _artistPage++;
-        _collection = current with { Tracks = tracks };
         RefreshTracks();
     });
 
@@ -170,7 +133,7 @@ public sealed partial class CatalogDetailViewModel : TrackListViewModel
 
     private Task ImportAsync() => ExecuteAsync(async ct =>
     {
-        if (_collection is not { } collection) return;
+        if (VisibleCollection is not { Tracks.Count: > 0 } collection) return;
         ct.ThrowIfCancellationRequested();
         var library = _host.Get<LibraryService>();
         var local = _host.Get<ImportService>().ImportRemote(collection);
@@ -192,7 +155,6 @@ public sealed partial class CatalogDetailViewModel : TrackListViewModel
         base.RaiseInteractionProperties();
         OnPropertyChanged(nameof(CanImport));
         OnPropertyChanged(nameof(CanReload));
-        OnPropertyChanged(nameof(ShowEmptyArtist));
-        OnPropertyChanged(nameof(EmptyArtistText));
+        if (IsArtist) RaiseArtistProperties();
     }
 }

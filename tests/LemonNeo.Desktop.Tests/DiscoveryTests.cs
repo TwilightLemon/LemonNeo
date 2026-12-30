@@ -299,6 +299,39 @@ public sealed class DiscoveryTests(AvaloniaFixture fixture)
     }, restored: true);
 
     [Fact]
+    public Task DiscoveryAutoPagesAndReusesFixedResponses() => WithShell(async (window, shell, providers) =>
+    {
+        var nav = shell.Navigation;
+        var provider = providers[0];
+        var home = nav.Discovery.Current!;
+        var section = home.Sections.Single(s => s.Section.Kind == DiscoveryKind.NewSongs).Section;
+        var initial = new DiscoveryResult { Tracks = Enumerable.Range(1, 50).Select(provider.Song).ToArray(), HasMore = true };
+        provider.Pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        await nav.OpenSectionAsync(home.Account, section, initial);
+        var detail = Assert.IsType<DiscoveryDetailViewModel>(nav.Current);
+        window.UpdateLayout();
+        var scroll = nav.Host.GetVisualDescendants().OfType<ScrollViewer>()
+            .Single(v => v.TemplatedParent is ListBox { Name: "TrackList" });
+        scroll.ScrollToEnd();
+        window.UpdateLayout();
+        await WaitUntilAsync(() => provider.LastSongPage == 2);
+        var calls = provider.NewSongCalls;
+        await detail.LoadMoreAsync();
+        Assert.Equal(calls, provider.NewSongCalls);
+        provider.Pending.SetResult(new DiscoveryResult { Tracks = [provider.Song(50), provider.Song(51)] });
+        await WaitUntilAsync(() => detail.Tracks.Count == 51);
+        Assert.False(detail.CanLoadMore);
+        await nav.GoBackAsync();
+        await nav.OpenSectionAsync(home.Account, section, new DiscoveryResult
+            { Tracks = Enumerable.Range(1, 95).Select(provider.Song).ToArray(), LocalPageSize = 50 });
+        var fixedList = Assert.IsType<DiscoveryDetailViewModel>(nav.Current);
+        Assert.Equal(50, fixedList.Tracks.Count);
+        await fixedList.LoadMoreAsync();
+        Assert.Equal(95, fixedList.Tracks.Count);
+        Assert.Equal(calls, provider.NewSongCalls);
+    }, restored: true);
+
+    [Fact]
     public Task OpeningPendingSectionReusesRequestAndShowsFullList() =>
         WithShell(async (_, shell, providers) =>
         {
@@ -819,6 +852,7 @@ public sealed class DiscoveryTests(AvaloniaFixture fixture)
         public CancellationToken SongToken;
         public int RadioCalls;
         public int NewSongCalls;
+        public int LastSongPage;
         public int PlaybackCalls;
         public bool Unavailable { get; set; }
         public TaskCompletionSource<DiscoveryResult>? RadioBatch { get; set; }
@@ -855,6 +889,7 @@ public sealed class DiscoveryTests(AvaloniaFixture fixture)
             if (section.Kind == DiscoveryKind.NewSongs)
             {
                 NewSongCalls++;
+                LastSongPage = section.Page;
                 SongToken = cancellationToken;
                 if (FailSongs) throw new HttpRequestException();
                 if (Pending is not null) return Pending.Task;
