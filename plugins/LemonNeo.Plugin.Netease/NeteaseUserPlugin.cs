@@ -19,8 +19,11 @@ public sealed partial class NeteaseUserPlugin :
     IMusicProvider,
     ITrackLookupProvider,
     IPlaylistProvider,
+    IEditablePlaylistProvider,
     IWebAuthenticationProvider,
     ISearchProvider,
+    IDiscoveryProvider,
+    IPlaybackProvider,
     ICatalogProvider
 {
     private const string ProviderId = "netease";
@@ -37,6 +40,7 @@ public sealed partial class NeteaseUserPlugin :
         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36";
 
     private string? _cookie;
+    private string? _verifiedCookie;
     private ICredentialVault? _credentials;
 
     private HttpClient? _httpClient;
@@ -68,7 +72,7 @@ public sealed partial class NeteaseUserPlugin :
             await Required(_credentials).SetSecretAsync(CookieKey, cookie, cancellationToken);
             Required(_settings).Apply<AccountSettings>(_ =>
                 new AccountSettings(account.UserId, account.Nickname, account.AvatarUri?.AbsoluteUri));
-            _cookie = cookie;
+            _cookie = _verifiedCookie = cookie;
             _nextRefresh = DateTimeOffset.UtcNow.AddHours(12);
             State = new AuthenticationState(true, account.Nickname, account.UserId, account.AvatarUri);
             _logger?.LogInformation("Authenticated Netease user {UserId}.", account.UserId);
@@ -87,7 +91,7 @@ public sealed partial class NeteaseUserPlugin :
         {
             await Required(_credentials).DeleteSecretAsync(CookieKey, cancellationToken);
             Required(_settings).Apply<AccountSettings>(_ => new AccountSettings());
-            _cookie = null;
+            _cookie = _verifiedCookie = null;
             State = new AuthenticationState(false);
         }
         finally
@@ -103,43 +107,40 @@ public sealed partial class NeteaseUserPlugin :
 
     public async ValueTask InitializeAsync(IPluginContext context, CancellationToken cancellationToken)
     {
-        _httpClient = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false })
-        {
-            Timeout = TimeSpan.FromSeconds(15)
-        };
         _settings = context.Settings;
         await _settings.RegisterAsync(nameof(AccountSettings), new AccountSettings(),
             cancellationToken: cancellationToken);
         _credentials = context.Credentials;
         _logger = context.LoggerFactory.CreateLogger<NeteaseUserPlugin>();
-        _cookie = await _credentials.GetSecretAsync(CookieKey, cancellationToken);
-        var account = _settings.Get<AccountSettings>();
-        var userId = account.UserId;
-        var nickname = account.Nickname;
-        var avatar = account.AvatarUri;
-        if (!string.IsNullOrWhiteSpace(_cookie))
+        var cookie = await _credentials.GetSecretAsync(CookieKey, cancellationToken);
+        var client = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false })
         {
-            if (!string.IsNullOrWhiteSpace(userId))
-                State = new AuthenticationState(true, nickname ?? userId, userId, TryCreateAvatarUri(avatar));
-            using var startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            startup.CancelAfter(TimeSpan.FromSeconds(4));
-            try
-            {
-                await GetCookieAsync(startup.Token);
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                _nextRefresh = default;
-            }
-        }
-
+            Timeout = TimeSpan.FromSeconds(15)
+        };
+        await RestoreSessionAsync(client, cookie, _settings.Get<AccountSettings>(), cancellationToken);
         context.RegisterProvider(this);
+    }
+
+    internal async Task RestoreSessionAsync(HttpClient client, string? cookie, AccountSettings account,
+        CancellationToken cancellationToken)
+    {
+        _httpClient = client;
+        _cookie = cookie;
+        _verifiedCookie = null;
+        if (string.IsNullOrWhiteSpace(cookie)) return;
+        if (!string.IsNullOrWhiteSpace(account.UserId))
+            State = new AuthenticationState(true, account.Nickname ?? account.UserId, account.UserId,
+                TryCreateAvatarUri(account.AvatarUri));
+        using var startup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        startup.CancelAfter(TimeSpan.FromSeconds(4));
+        try { await GetCookieAsync(startup.Token); }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { _nextRefresh = default; }
     }
 
     public ValueTask ShutdownAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        _cookie = null;
+        _cookie = _verifiedCookie = null;
         _httpClient?.Dispose();
         _httpClient = null;
         _settings = null;
@@ -151,9 +152,9 @@ public sealed partial class NeteaseUserPlugin :
 
     public string Id => ProviderId;
 
-    ProviderDescriptor IMusicProvider.Descriptor { get; } = new(
-        "Netease Music",
-        "Imports the authenticated user's Netease Music playlists.");
+    ProviderDescriptor IMusicProvider.Descriptor => new(
+        CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? "网易云音乐" : "Netease Music",
+        "Netease Music library, recommendations and account-authorized playback.");
 
     public async IAsyncEnumerable<RemotePlaylistSummary> GetUserPlaylistsAsync(
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
@@ -177,10 +178,13 @@ public sealed partial class NeteaseUserPlugin :
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!TryReadId(playlist, "id", out var id) || !seen.Add(id)) continue;
+                var (owned, favorites) = Ownership(playlist, userId);
                 yield return new RemotePlaylistSummary(id, ReadString(playlist, "name") ?? id,
                     ReadInt32(playlist, "trackCount"))
                 {
-                    ArtworkUri = TryCreateAvatarUri(ReadString(playlist, "coverImgUrl"))
+                    ArtworkUri = TryCreateAvatarUri(ReadString(playlist, "coverImgUrl")),
+                    IsEditable = owned && !favorites,
+                    IsFavorites = favorites
                 };
             }
 
@@ -254,6 +258,8 @@ public sealed partial class NeteaseUserPlugin :
                          allTracks.ValueKind == JsonValueKind.Array && allTracks.GetArrayLength() == tracks.Count;
         }
 
+        var (_, accountId) = await RequiredAuthenticationAsync(cancellationToken);
+        var (ownedPlaylist, favoritesPlaylist) = Ownership(playlist, accountId);
         return new RemotePlaylist
         {
             Id = ReadString(playlist, "id") ?? playlistId,
@@ -262,8 +268,20 @@ public sealed partial class NeteaseUserPlugin :
             Description = ReadString(playlist, "description"),
             ArtworkUri = TryCreateAvatarUri(ReadString(playlist, "coverImgUrl")),
             IsComplete = isComplete,
+            IsEditable = ownedPlaylist && !favoritesPlaylist,
+            IsFavorites = favoritesPlaylist,
             Tracks = tracks
         };
+    }
+
+    private static (bool Owned, bool Favorites) Ownership(JsonElement playlist, string userId)
+    {
+        var owner = ReadString(playlist, "userId");
+        if (owner is null && playlist.TryGetProperty("creator", out var creator) && creator.ValueKind == JsonValueKind.Object)
+            owner = ReadString(creator, "userId");
+        var owned = owner == userId;
+        // specialType 5 is the personal "liked music" list, whose membership is the like API.
+        return (owned, owned && ReadInt32(playlist, "specialType") == 5);
     }
 
     public async Task<Track?> GetTrackAsync(
@@ -315,12 +333,13 @@ public sealed partial class NeteaseUserPlugin :
         string cookie,
         CancellationToken cancellationToken,
         CookieContainer? responseCookies = null,
-        HttpMethod? method = null)
+        HttpMethod? method = null,
+        Dictionary<string, string>? form = null)
     {
         using var request = new HttpRequestMessage(
             method ?? HttpMethod.Get,
             new Uri(Site, relativePath));
-        if (method == HttpMethod.Post) request.Content = new FormUrlEncodedContent([]);
+        if (method == HttpMethod.Post) request.Content = new FormUrlEncodedContent(form ?? []);
         request.Headers.TryAddWithoutValidation("Accept", "application/json, text/plain, */*");
         request.Headers.TryAddWithoutValidation("Accept-Language", "zh-CN,zh;q=0.9");
         request.Headers.TryAddWithoutValidation("Cookie", cookie);

@@ -108,7 +108,13 @@ public sealed partial class PlaylistService(
     }
 
     /// <summary>Removes every occurrence of the same source track, including previously saved duplicates.</summary>
-    public async Task RemoveTrackAsync(Guid playlistId, MusicItemId trackId, CancellationToken cancellationToken = default)
+    public Task RemoveTrackAsync(Guid playlistId, MusicItemId trackId, CancellationToken cancellationToken = default) =>
+        RemoveMatchingAsync(playlistId, item => item.Track.Id == trackId, cancellationToken);
+
+    public Task RemoveItemsAsync(Guid playlistId, IReadOnlySet<Guid> itemIds, CancellationToken cancellationToken = default) =>
+        RemoveMatchingAsync(playlistId, item => itemIds.Contains(item.Id), cancellationToken);
+
+    private async Task RemoveMatchingAsync(Guid playlistId, Predicate<PlaylistItem> match, CancellationToken cancellationToken)
     {
         Playlist playlist;
         (PlaylistItem Item, int Index)[] removed;
@@ -119,10 +125,10 @@ public sealed partial class PlaylistService(
             EnsureEditable(playlistId);
             playlist = GetRequired(playlistId);
             removed = playlist.Items.Select((item, index) => (item, index))
-                .Where(entry => entry.item.Track.Id == trackId).ToArray();
+                .Where(entry => match(entry.item)).ToArray();
             if (removed.Length == 0) return;
             before = playlist.UpdatedAt;
-            playlist.Items.RemoveAll(item => item.Track.Id == trackId);
+            playlist.Items.RemoveAll(match);
             Touch(playlist);
             after = playlist.UpdatedAt;
         }

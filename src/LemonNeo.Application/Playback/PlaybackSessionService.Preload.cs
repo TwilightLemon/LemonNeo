@@ -98,7 +98,7 @@ public sealed partial class PlaybackSessionService
         if (_preload is null)
         {
             if (remaining > 30) return;
-            var candidates = _queue.GetNextCandidates();
+            var candidates = NextCandidatesLocked();
             if (candidates.Count == 0) return;
             _preload = new Preload(_queue.Snapshot(), candidates, EffectiveRequest(), _resolver);
             _preload.Start();
@@ -150,7 +150,8 @@ public sealed partial class PlaybackSessionService
                 _logger.LogDebug(exception, "Preload failed for {Item}.", plan.Item.Id);
                 lock (_gate)
                 {
-                    if (exception is not PlaybackSourceUnavailableException ||
+                    if (exception is not PlaybackSourceUnavailableException unavailable ||
+                        !CanSkipUnavailable(unavailable, _radio, plan.Skipped + 1) ||
                         !ReferenceEquals(_preload, plan) || !IsCurrentLocked(plan) || !plan.TryNext()) return;
                 }
             }
@@ -207,6 +208,7 @@ public sealed partial class PlaybackSessionService
         }
         if (_snapshot.State != PlaybackState.Playing || !previous.Stream.TryAdvanceTo(next.Stream)) return;
 
+        History.End(_snapshot.Timeline.Duration, completed: true);
         _preload = null;
         plan.Cancellation.Dispose();
         _active = next;

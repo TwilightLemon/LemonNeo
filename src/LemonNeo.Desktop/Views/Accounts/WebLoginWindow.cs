@@ -1,3 +1,4 @@
+using System.Net;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -117,18 +118,21 @@ internal sealed class WebLoginWindow : Window
             while (await timer.WaitForNextTickAsync(lifetime.Token))
             {
                 var option = _options[_methods.SelectedIndex];
-                if (option.CallbackUri is not null && _callback is null &&
-                    _webView.TryGetCookieManager() is not null) continue;
-
-                var manager = _webView.TryGetCookieManager();
-                if (manager is null)
+                IReadOnlyList<Cookie> cookies = [];
+                if (option.RequiresCookies)
                 {
-                    if (DateTimeOffset.UtcNow - started > TimeSpan.FromSeconds(15))
-                        throw new ProviderException(_text[LanguageManager.Keys.WebLoginUnavailable]);
-                    continue;
+                    var manager = _webView.TryGetCookieManager();
+                    if (manager is null)
+                    {
+                        if (DateTimeOffset.UtcNow - started > TimeSpan.FromSeconds(15))
+                            throw new ProviderException(_text[LanguageManager.Keys.WebLoginUnavailable]);
+                        continue;
+                    }
+                    if (option.CallbackUri is not null && _callback is null) continue;
+                    cookies = await manager.GetCookiesAsync().WaitAsync(TimeSpan.FromSeconds(10), lifetime.Token);
                 }
+                else if (_callback is null) continue;
 
-                var cookies = await manager.GetCookiesAsync().WaitAsync(TimeSpan.FromSeconds(10), lifetime.Token);
                 if (option != _options[_methods.SelectedIndex]) continue;
                 var state = await _provider.CompleteWebLoginAsync(new WebLoginRequest(option, _callback, cookies), lifetime.Token);
                 if (state is { IsAuthenticated: true }) return state;

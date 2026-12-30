@@ -506,19 +506,21 @@ public partial class MainWindow : Window
     internal async Task ShowCreatePlaylistAsync(bool importFolder = false)
     {
         if (DataContext is not MainViewModel { CanInteract: true } shell) return;
-        var result = await new PlaylistDialog(null, importFolder).ShowDialog<PlaylistEditResult?>(this);
+        var result = await new PlaylistDialog(null, importFolder,
+            onlineDestinations: shell.GetEditableProviders()).ShowDialog<PlaylistEditResult?>(this);
         if (result is not null) await shell.CreatePlaylistAsync(result.Name, result.Description, result.FolderPath,
-            result.Synchronize);
+            result.Synchronize, result.ProviderId);
     }
 
     public async Task EditPlaylistAsync()
     {
         if (DataContext is not MainViewModel
             {
-                Navigation.Current: LibraryViewModel { CanEditPlaylistArtwork: true, SelectedPlaylist: { } playlist } vm
+                Navigation.Current: LibraryViewModel { CanEditPlaylistDetails: true, SelectedPlaylist: { } playlist } vm
             }) return;
         var result = await new PlaylistDialog(playlist, artworkLoader: vm.ArtworkLoader, artworkUri: vm.CustomPlaylistArtworkUri,
-            canEditDetails: vm.CanEditPlaylist).ShowDialog<PlaylistEditResult?>(this);
+            canEditDetails: vm.CanEditPlaylistDetails,
+            canEditArtwork: vm.CanEditPlaylistArtwork).ShowDialog<PlaylistEditResult?>(this);
         if (result is not null)
             await vm.UpdatePlaylistAsync(playlist, result.Name, result.Description, result.ArtworkChanged, result.ArtworkFile);
     }
@@ -529,7 +531,7 @@ public partial class MainWindow : Window
             {
                 Navigation.Current: LibraryViewModel { CanInteract: true, SelectedPlaylist: { } playlist } vm
             }) return;
-        if (await new ConfirmationDialog(vm.GetDeletePlaylistPrompt(playlist.Name)).ShowDialog<bool>(this))
+        if (await new ConfirmationDialog(vm.GetDeletePlaylistPrompt(playlist.Id, playlist.Name)).ShowDialog<bool>(this))
             await vm.DeletePlaylistAsync(playlist.Id);
     }
 

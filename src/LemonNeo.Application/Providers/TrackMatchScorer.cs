@@ -114,6 +114,53 @@ internal static partial class TrackMatchScorer
         return string.IsNullOrWhiteSpace(result) ? text.Trim() : WhiteSpace().Replace(result.Trim(), " ");
     }
 
+    // Some stores put the characters in a feat. suffix and their performers in a CV annotation.
+    // Other catalogues list the performers alongside the main artist. Only project a search copy.
+    internal static Track? ExpandFeaturedCredits(Track track)
+    {
+        if (track.Duration is not { TotalSeconds: > 0 } || track.Artists.Count == 0) return null;
+        var title = track.Title.Normalize(NormalizationForm.FormKC);
+        var feature = FeaturedCredits().Match(title);
+        if (!feature.Success || NormalizeArtists(track).Count == 0) return null;
+        var shortTitle = title[..feature.Index].Trim();
+        var credits = feature.Groups["credits"].Value;
+        if (Normalize(shortTitle).Length == 0 || EditionPattern().IsMatch(credits)) return null;
+
+        var voices = VoiceCredits().Match(credits);
+        var performers = voices.Success ? voices.Groups["names"].Value : credits;
+        var guests = performers.Split(['&', '/', '、', ',', ';'], StringSplitOptions.RemoveEmptyEntries |
+            StringSplitOptions.TrimEntries);
+        if (guests.Length == 0 || guests.Any(name => Normalize(name).Length == 0)) return null;
+        return track with
+        {
+            Title = shortTitle,
+            Artists = [.. track.Artists, .. guests.Select(name => new ArtistRef { Name = name })]
+        };
+    }
+
+    internal static Track? MatchFeaturedRecording(Track reference, IEnumerable<Track> candidates)
+    {
+        if (reference.Duration is not { TotalSeconds: > 0 } duration) return null;
+        var title = Normalize(reference.Title);
+        var artists = NormalizeArtists(reference);
+        // A short title alone is insufficient for an account write. Require every credited performer,
+        // close timing and a single recording that passes the usual version and identity checks.
+        var found = candidates.Where(candidate =>
+                candidate.Duration is { TotalSeconds: > 0 } length && Math.Abs((duration - length).TotalSeconds) <= 2 &&
+                Normalize(candidate.Title) == title && artists.SetEquals(NormalizeArtists(candidate)) &&
+                Compare(reference, candidate).Confidence >= MetadataService.BatchThreshold)
+            .DistinctBy(candidate => candidate.Id).Take(2).ToArray();
+        return found.Length == 1 ? found[0] : null;
+    }
+
+    [GeneratedRegex(@"\s+(?:feat(?:uring)?|ft)(?:\.\s*|\s+)(?<credits>.+)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex FeaturedCredits();
+
+    [GeneratedRegex(@"\(\s*CV\s*:\s*(?<names>[^()]+)\)\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking)]
+    private static partial Regex VoiceCredits();
+
     private static double CompareTitle(string left, string right)
     {
         var fullLeft = Normalize(left);

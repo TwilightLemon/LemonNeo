@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
+using LemonNeo.Abstractions.Providers;
 using LemonNeo.Abstractions.Settings;
+using LemonNeo.Application.Playback;
 using LemonNeo.Application.Library;
 using LemonNeo.Core.Library;
 using LemonNeo.Desktop.Config;
@@ -31,11 +33,17 @@ public sealed class DesktopContext(DesktopHost host, LocalizationService text, A
     public ShortcutService? Shortcuts { get; internal set; }
 
     public ObservableCollection<Playlist> Playlists { get; } = [];
+    internal ObservableCollection<DiscoveryAccount> DiscoveryAccounts { get; } = [];
 
     public bool IsInitialized
     {
         get => _initialized;
-        internal set => SetProperty(ref _initialized, value);
+        internal set
+        {
+            if (!SetProperty(ref _initialized, value) || !value) return;
+            foreach (var provider in Host.Get<IProviderRegistry>().Providers.OfType<IListeningHistoryProvider>())
+                ConfigureHistory(provider);
+        }
     }
 
     public event EventHandler? LibraryChanged;
@@ -43,7 +51,16 @@ public sealed class DesktopContext(DesktopHost host, LocalizationService text, A
 
     public void NotifyAuthenticationChanged(string providerId)
     {
+        if (Host.Get<IProviderRegistry>().Get(providerId) is IListeningHistoryProvider provider)
+            ConfigureHistory(provider);
         AuthenticationChanged?.Invoke(providerId);
+    }
+
+    internal void ConfigureHistory(IListeningHistoryProvider provider)
+    {
+        var user = provider.State.UserId;
+        var enabled = user != null && Settings.Get<FeedbackPreferences>().For(provider.Id, user).Listening;
+        Host.Get<PlaybackSessionService>().History.Configure(provider, enabled ? user : null);
     }
 
     public void RefreshLibrary()

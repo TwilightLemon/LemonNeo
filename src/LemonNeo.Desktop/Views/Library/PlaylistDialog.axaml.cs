@@ -14,10 +14,18 @@ public partial class PlaylistDialog : Window
     }
 
     public PlaylistDialog(Playlist? playlist, bool importFolderOnOpen = false, ArtworkService? artworkLoader = null,
-        Uri? artworkUri = null, bool canEditDetails = true)
+        Uri? artworkUri = null, bool canEditDetails = true, bool canEditArtwork = true,
+        IReadOnlyList<(string Id, string Name)>? onlineDestinations = null)
     {
         InitializeComponent();
-        DataContext = new PlaylistDialogViewModel(playlist, artworkLoader, artworkUri, canEditDetails);
+        var destinations = new List<PlaylistDestination>
+        {
+            new(null, LanguageManager.GetCurrentValue(LanguageManager.Keys.LocalLists), false)
+        };
+        if (onlineDestinations is not null)
+            destinations.AddRange(onlineDestinations.Select(item => new PlaylistDestination(item.Id, item.Name, true)));
+        DataContext = new PlaylistDialogViewModel(playlist, artworkLoader, artworkUri, canEditDetails, destinations,
+            canEditArtwork);
         if (playlist is not null)
         {
             Bind(TitleProperty, LanguageManager.Instance.EditPlaylist);
@@ -108,7 +116,9 @@ public partial class PlaylistDialog : Window
             Close(new PlaylistEditResult(model.Name.Trim(),
                 string.IsNullOrWhiteSpace(model.Description) ? null : model.Description.Trim(), model.FolderPath,
                 model.HasFolder && model.Synchronize, model.ArtworkChanged,
-                model.ArtworkChanged ? model.ArtworkUri : null));
+                model.ArtworkChanged ? model.ArtworkUri : null,
+                model.IsNew && model.SelectedDestination is { IsOnline: true } destination
+                    ? destination.ProviderId : null));
     }
 
     private void OnCancel(object? sender, RoutedEventArgs args)

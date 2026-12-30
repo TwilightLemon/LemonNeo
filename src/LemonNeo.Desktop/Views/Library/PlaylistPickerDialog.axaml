@@ -18,9 +18,12 @@
             <StackPanel Name="Rows" Spacing="4" />
         </ScrollViewer>
         <TextBlock Name="Empty" Grid.Row="2" Classes="caption" HorizontalAlignment="Center" VerticalAlignment="Center" />
-        <ToggleSwitch Grid.Row="3" Name="AtStart"
+        <StackPanel Grid.Row="3" Spacing="4">
+            <ToggleSwitch Name="AtStart"
                       OffContent="{Translate {x:Static i18n:LanguageManager+Keys.InsertAtEnd}}"
                       OnContent="{Translate {x:Static i18n:LanguageManager+Keys.InsertAtStart}}" />
+            <TextBlock Name="AppendOnly" Classes="caption" Text="{Translate {x:Static i18n:LanguageManager+Keys.OnlineAppendOnly}}" />
+        </StackPanel>
         <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
             <Button Name="CancelButton" Classes="ghost" IsCancel="True" Content="{Translate {x:Static i18n:LanguageManager+Keys.Cancel}}" />
             <Button Classes="primary" Name="Confirm">

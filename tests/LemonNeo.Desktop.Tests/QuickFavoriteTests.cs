@@ -64,9 +64,20 @@ public sealed class QuickFavoriteTests
                 var custom = playlists.Create("Custom");
                 playlists.Add(custom.Id, track);
                 var other = playlists.Add(custom.Id, track with { Id = new("other", "1") });
-                playlists.Add(custom.Id, track with { Title = "Old title" });
+                var duplicate = playlists.Add(custom.Id, track with { Title = "Old title" });
                 context.RefreshLibrary();
                 await shell.SetFavoriteAsync(custom);
+                await ToggleAsync(); // Multiple occurrences require an explicit selection.
+                Assert.True(shell.IsFavorite);
+                Assert.Equal(3, custom.Items.Count);
+                await shell.ToggleQuickFavoriteAsync((_, _, incoming) => Task.FromResult<Track[]?>(incoming),
+                    members =>
+                    {
+                        Assert.Equal(2, members.Count);
+                        return Task.FromResult<Guid?>(duplicate.Id);
+                    });
+                Assert.True(shell.IsFavorite);
+                Assert.DoesNotContain(custom.Items, item => item.Id == duplicate.Id);
                 await ToggleAsync();
                 Assert.False(shell.IsFavorite);
                 Assert.Equal(custom.Id, shell.Preferences.FavoritePlaylistId);

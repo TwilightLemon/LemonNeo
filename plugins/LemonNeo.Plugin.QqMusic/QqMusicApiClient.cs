@@ -6,13 +6,9 @@ using LemonNeo.Core.Music;
 
 namespace LemonNeo.Plugin.QqMusic;
 
-internal sealed record QqMusicCredentials(string Cookie, string UserId, long Gtk);
+internal sealed record QqMusicCredentials(string Cookie, string UserId, long Gtk, string MobileUid);
 
-internal sealed record QqMusicProfile(
-    string UserId,
-    string Nickname,
-    Uri? AvatarUri,
-    IReadOnlyList<RemotePlaylistSummary> CreatedPlaylists);
+internal sealed record QqMusicProfile(string UserId, string Nickname, Uri? AvatarUri);
 
 internal sealed partial class QqMusicApiClient(HttpClient httpClient)
 {
@@ -39,45 +35,10 @@ internal sealed partial class QqMusicApiClient(HttpClient httpClient)
             !TryGetObject(data, out var creator, "creator") ||
             string.IsNullOrWhiteSpace(ReadString(creator, "nick")))
             throw new ProviderException(
-                "The cookie is not associated with an authenticated QQ Music profile.");
+                "QQ Music returned an invalid user profile.");
 
-        var created = new List<RemotePlaylistSummary>();
-        if (TryGetArray(data, out var myMusic, "mymusic"))
-            foreach (var item in myMusic.EnumerateArray())
-                if (ReadString(item, "type") == "1" &&
-                    TryReadIdentifier(item, out var id, "id"))
-                    created.Add(new RemotePlaylistSummary(
-                        $"playlist:{id}",
-                        ReadString(item, "title") ?? "我喜欢",
-                        ReadTrackCount(item) ?? ReadInt32(item, "num0"))
-                    {
-                        ArtworkUri = ParseHttpsUri(ReadString(item, "picurl"))
-                    });
-
-        if (TryGetObject(data, out var myDiss, "mydiss") &&
-            TryGetArray(myDiss, out var playlists, "list"))
-            foreach (var item in playlists.EnumerateArray())
-            {
-                if (!TryReadIdentifier(item, out var id, "dissid")) continue;
-
-                created.Add(new RemotePlaylistSummary(
-                    $"playlist:{id}",
-                    ReadString(item, "title") ?? id,
-                    ReadTrackCount(item))
-                {
-                    ArtworkUri = ParseHttpsUri(ReadString(item, "picurl"))
-                });
-            }
-
-        var deduplicated = created
-            .GroupBy(item => item.Id, StringComparer.OrdinalIgnoreCase)
-            .Select(group => group.First())
-            .ToArray();
-        return new QqMusicProfile(
-            authentication.UserId,
-            ReadString(creator, "nick")!,
-            ParseHttpsUri(ReadString(creator, "headpic")),
-            deduplicated);
+        return new QqMusicProfile(authentication.UserId, ReadString(creator, "nick")!,
+            ParseHttpsUri(ReadString(creator, "headpic")));
     }
 
     public async Task<IReadOnlyList<RemotePlaylistSummary>> GetFollowedPlaylistsAsync(
@@ -421,12 +382,11 @@ internal sealed partial class QqMusicApiClient(HttpClient httpClient)
         };
     }
 
-    private static void EnsureApiSuccess(JsonElement root, string operation)
+    internal static void EnsureApiSuccess(JsonElement root, string operation)
     {
-        if (ReadInt64(root, "code") is 1000 or 104400 or 104401)
-            throw new QqSessionExpiredException();
-        if (ReadInt64(root, "code") is { } code && code != 0)
-            throw new ProviderException($"QQ Music {operation} API returned code {code}.");
+        if (ReadInt64(root, "code") is not { } code || code == 0) return;
+        if (code is 1000 or 104400 or 104401) throw new QqSessionExpiredException(operation, code);
+        throw new ProviderException($"QQ Music {operation} API returned code {code}.");
     }
 
     private static int? ReadTrackCount(JsonElement value)

@@ -25,6 +25,7 @@ public sealed record PlaybackSourceDiscoveryResult(
     bool MetadataExpanded = false)
 {
     public string? SignedOutAccountId { get; init; }
+    public PlaybackSourceUnavailableException? AccessFailure { get; init; }
 }
 
 public sealed class PlaybackSourceDiscoveryService(
@@ -66,7 +67,8 @@ public sealed class PlaybackSourceDiscoveryService(
         known.RemoveAll(i => LocalFileScheme.Accepts(i.Id));
         first ??= await ResolveBestAsync(known);
         IdentityExpansion? expansion = null;
-        if (first is null && expandMetadata && request.RequiredSourceId is null && request.RequiredIdentity is null)
+        if (first is null && search.AccessFailure is null && expandMetadata &&
+            request.RequiredSourceId is null && request.RequiredIdentity is null)
         {
             var schemes = SelectedProviders(request).SelectMany(p => p.AcceptedIdSchemes).ToArray();
             if (schemes.Length > 0)
@@ -97,6 +99,7 @@ public sealed class PlaybackSourceDiscoveryService(
         return new PlaybackSourceDiscoveryResult(candidates, search.Errors,
             candidates.FirstOrDefault()?.ExpandedTrack ?? track, expansion is not null)
         {
+            AccessFailure = candidates.Count == 0 ? search.AccessFailure : null,
             SignedOutAccountId = candidates.Count == 0 ? search.SignedOutAccountId : null
         };
 
@@ -140,13 +143,12 @@ public sealed class PlaybackSourceDiscoveryService(
     private IEnumerable<PlaybackSourceProviderRegistration> ProvidersFor(SourceIdentity identity,
         PlaybackRequest request)
     {
-        return SelectedProviders(request).Where(p => p.PlaybackProvider.PrimaryIdScheme.Accepts(identity.Id));
+        return SelectedProviders(request).Where(p => p.PlaybackProvider.PrimaryIdScheme.Accepts(identity.Id))
+            .OrderByDescending(p => p.PlaybackProvider.ManagesAccountAccess);
     }
 
     private sealed record SourceIdentity(ExternalMusicId Id, ExternalMusicIdentity Group, Track Track, string Method)
     {
-        public string? NativeProviderId => string.Equals(Id.Kind, "track-id", StringComparison.OrdinalIgnoreCase)
-            ? Id.Namespace : null;
         public bool Matches(PlaybackSourceCandidate candidate) => Id == candidate.SourceId && Group.Equals(candidate.Identity);
     }
 
@@ -162,13 +164,15 @@ public sealed class PlaybackSourceDiscoveryService(
 
         private readonly List<PlaybackSourceCandidate> _deferred = [];
         private readonly Dictionary<(ExternalMusicId, AudioQuality), FilePlaybackSource?> _cacheChecks = [];
+        private readonly HashSet<ExternalMusicIdentity> _denied = [];
 
         public Dictionary<string, string> Errors { get; } = new(StringComparer.OrdinalIgnoreCase);
         public string? SignedOutAccountId { get; private set; }
+        public PlaybackSourceUnavailableException? AccessFailure { get; private set; }
 
         public PlaybackSourceCandidate? UnknownFor(SourceIdentity identity)
         {
-            return _deferred.FirstOrDefault(c =>
+            return _denied.Contains(identity.Group) ? null : _deferred.FirstOrDefault(c =>
                 identity.Matches(c) &&
                 c.Source.Quality is null);
         }
@@ -193,7 +197,8 @@ public sealed class PlaybackSourceDiscoveryService(
         {
             foreach (var quality in qualities)
             foreach (var identity in identities)
-                if (await ResolveCachedAsync(identity, quality) is { } candidate) return candidate;
+                if (!_denied.Contains(identity.Group) && await ResolveCachedAsync(identity, quality) is { } candidate)
+                    return candidate;
             return null;
         }
 
@@ -202,21 +207,19 @@ public sealed class PlaybackSourceDiscoveryService(
             cancellationToken.ThrowIfCancellationRequested();
             var provider = owner.ProvidersFor(identity, request).FirstOrDefault();
             // A required provider restricts eligible identities, not the cache key.
-            var allowed = request.RequiredSourceProviderId is null || request.RequiredSourceId is not null ||
-                          provider is not null ||
-                          string.Equals(identity.NativeProviderId, request.RequiredSourceProviderId,
-                              StringComparison.OrdinalIgnoreCase);
-            if (!allowed) return null;
+            if (request.RequiredSourceProviderId is not null && request.RequiredSourceId is null && provider is null)
+                return null;
             var key = (identity.Id, quality);
             if (!_cacheChecks.TryGetValue(key, out var cached))
                 _cacheChecks[key] = cached = await owner._audioCache.TryGetAsync(identity.Id, quality, cancellationToken);
             return cached is null ? null : new PlaybackSourceCandidate(
-                provider?.ProviderId ?? identity.NativeProviderId ?? identity.Id.Namespace,
+                provider?.ProviderId ?? identity.Id.Namespace,
                 identity.Track, cached, identity.Id, "cache", true) { Identity = identity.Group };
         }
 
         public async Task<PlaybackSourceCandidate?> ResolveAsync(SourceIdentity identity, AudioQuality quality)
         {
+            if (_denied.Contains(identity.Group)) return null;
             if (await ResolveCachedAsync(identity, quality) is { } cached) return cached;
 
             var retained = _deferred
@@ -227,7 +230,9 @@ public sealed class PlaybackSourceDiscoveryService(
             {
                 if (_deferred.Any(c => identity.Matches(c) &&
                                        c.ProviderId == provider.ProviderId && c.Source.Quality is null)) continue;
+                var account = provider.PlaybackProvider.ManagesAccountAccess;
                 var candidate = await ResolveProviderAsync(identity, provider, quality);
+                if (_denied.Contains(identity.Group) || account && candidate is not null) return candidate;
                 if (candidate is null) continue;
                 if (candidate.Source.Quality >= quality) return candidate;
                 _deferred.Add(candidate);
@@ -253,6 +258,13 @@ public sealed class PlaybackSourceDiscoveryService(
                 {
                     if (allowNetwork is not null) await allowNetwork.WaitAsync(cancellationToken);
                     source = await provider.PlaybackProvider.ResolvePlaybackAsync(identity.Group, quality, cancellationToken);
+                }
+                catch (PlaybackSourceUnavailableException exception) when (exception.Issue is not null)
+                {
+                    // A rejected recording must not be retried through another bitrate or mirror.
+                    _denied.Add(identity.Group);
+                    AccessFailure ??= exception;
+                    Errors[$"{provider.ProviderId}/{identity.Id.Value}"] = exception.Message;
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException)
                 {

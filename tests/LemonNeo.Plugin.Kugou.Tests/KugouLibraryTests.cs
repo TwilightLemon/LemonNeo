@@ -1,7 +1,12 @@
+using System.Text.Json;
 using LemonNeo.Abstractions.Providers;
+using LemonNeo.Abstractions.Storage;
+using LemonNeo.Application.Library;
 using LemonNeo.Application.Providers;
 using LemonNeo.Core.Exceptions;
+using LemonNeo.Core.Library;
 using LemonNeo.Core.Music;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace LemonNeo.Plugin.Kugou.Tests;
@@ -27,6 +32,223 @@ public sealed class KugouLibraryTests
             request.RequestUri!.AbsolutePath == "/v3/get_my_info" ? Profile : respond(request)));
         await plugin.InitializeAsync(KugouAuthenticationTests.SignedIn(), default);
         return plugin;
+    }
+
+    [Fact]
+    public async Task HashOnlyRemovalCannotChooseBetweenReleases()
+    {
+        const string hash = "1234567890abcdef1234567890abcdef";
+        var plugin = await CreateAsync(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/v7/get_all_list" => """
+                {"data":{"info":[{"listid":2,"list_create_userid":42,"name":"我喜欢","list_ver":17,"count":2}]}}
+                """,
+            "/v4/get_list_all_file_v3" => $$$"""
+                {"data":{"total":2,"list_ver":17,"info":[{"mixsongid":4,"fileid":10,"hash":"{{{hash}}}"},
+                    {"mixsongid":5,"fileid":11,"hash":"{{{hash}}}"}]}}
+                """,
+            _ => throw new InvalidOperationException("No delete should be made.")
+        });
+        var recording = new ExternalMusicIdentity([new("kugou", hash, "audio-hash")]);
+        await Assert.ThrowsAsync<ProviderException>(() => plugin.RemoveTracksAsync("42", "cloud:2", [recording]));
+    }
+
+    [Fact]
+    public async Task PlaylistRemovalChecksAllPagesAndPreservesRecordingIdentity()
+    {
+        var pages = 0;
+        var plugin = await CreateAsync(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/v7/get_all_list" => """
+                {"data":{"info":[{"listid":2,"list_create_userid":42,"name":"我喜欢","list_ver":17,"count":2}]}}
+                """,
+            "/v4/get_list_all_file_v3" when ++pages == 1 => """
+                {"data":{"total":2,"list_ver":17,"info":[{"mixsongid":27,"fileid":10,"hash":"1234567890abcdef1234567890abcdef"}]}}
+                """,
+            "/v4/get_list_all_file_v3" => """{"data":{"total":2,"list_ver":17,"info":[{"mixsongid":4,"fileid":11}]}}""",
+            _ => throw new InvalidOperationException()
+        });
+        var edition = new Track { Title = "Song", Id = new("kugou", "5"), ExternalIds = [new("kugou", "5", "song-id"),
+            new("kugou", "1234567890abcdef1234567890abcdef", "audio-hash")] };
+        await plugin.RemoveTracksAsync("42", "cloud:2", edition.ExternalIdentities, default);
+        Assert.Equal(2, pages);
+    }
+
+    [Theory]
+    [InlineData("4", """{"fileid":1,"hash":"1234567890abcdef1234567890abcdef"}""")]
+    [InlineData("1234567890abcdef1234567890abcdef", """{"fileid":1,"mixsongid":4}""")]
+    public async Task IncomparableFavoriteIdsDoNotMeanTheSongWasRemoved(string id, string row)
+    {
+        var plugin = await CreateAsync(request => request.RequestUri!.AbsolutePath == "/v7/get_all_list"
+            ? """{"data":{"info":[{"listid":2,"list_create_userid":42,"name":"我喜欢","count":1}]}}"""
+            : $$$"""{"data":{"total":1,"info":[{{{row}}}]}}""");
+        var song = new ExternalMusicIdentity([plugin.GetNativePlaylistId(id)!]);
+        await Assert.ThrowsAsync<ProviderException>(() => plugin.RemoveTracksAsync("42", "cloud:2", [song], default));
+    }
+
+    [Theory]
+    [InlineData(0, """{"data":{"info":[]}}""")]
+    [InlineData(0, """{"data":{"listid":19,"total":0,"info":[]}}""")]
+    [InlineData(1, """{"data":{"total":1,"info":[]}}""")]
+    [InlineData(1, """{"data":{"total":1,"list_ver":19,"info":[{"mixsongid":4,"fileid":123}]}}""")]
+    [InlineData(2, """{"data":{"total":2,"info":[{"mixsongid":4,"fileid":123}]}}""")]
+    public async Task IncompleteOrUnstableFavoritesCannotAuthorizeRemoval(int count, string page)
+    {
+        var plugin = await CreateAsync(request => request.RequestUri!.AbsolutePath == "/v7/get_all_list"
+            ? $$$"""{"data":{"info":[{"listid":2,"list_create_userid":42,"name":"我喜欢","list_ver":17,"count":{{{count}}}}]}}"""
+            : page);
+        await Assert.ThrowsAsync<ProviderException>(() => plugin.RemoveTracksAsync("42", "cloud:2",
+            [new([new("kugou", "4", "song-id")])], default));
+    }
+
+    [Theory]
+    [InlineData("4", "songid")]
+    [InlineData("1234567890abcdef1234567890abcdef", "hash")]
+    public async Task DislikeTargetsOnlyThePersonalRadio(string remoteId, string field)
+    {
+        Task<string>? payload = null;
+        var plugin = await CreateAsync(request =>
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Assert.Equal("/v2/personal_recommend", request.RequestUri!.AbsolutePath);
+            Assert.Equal("persnfm.service.kugou.com", Assert.Single(request.Headers.GetValues("x-router")));
+            Assert.Null(payload);
+            payload = request.Content!.ReadAsStringAsync();
+            return """{"status":1}""";
+        });
+        IRadioFeedbackProvider radio = plugin;
+        await Assert.ThrowsAsync<ProviderException>(() => radio.DismissRecommendationAsync("99", new("kugou", remoteId), default));
+        await Assert.ThrowsAsync<ProviderException>(() => radio.DismissRecommendationAsync("42", new("other", remoteId), default));
+        await Assert.ThrowsAsync<ProviderException>(() => radio.DismissRecommendationAsync("42", new("kugou", "invalid"), default));
+        Assert.Null(payload);
+        await radio.DismissRecommendationAsync("42", new("kugou", remoteId), default);
+        using var body = JsonDocument.Parse(await payload!);
+        Assert.Equal("garbage", body.RootElement.GetProperty("action").GetString());
+        Assert.Equal(42, body.RootElement.GetProperty("userid").GetInt64());
+        Assert.Equal(remoteId, body.RootElement.GetProperty(field).GetString());
+        await plugin.ShutdownAsync(default);
+    }
+
+    [Fact]
+    public async Task RejectedRadioFeedbackIsNotReplayedAfterRenewal()
+    {
+        var requests = 0;
+        var plugin = await CreateAsync(request =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/v5/login_by_token")
+                return """{"data":{"userid":42,"token":"updated"}}""";
+            Assert.Equal("/v2/personal_recommend", request.RequestUri.AbsolutePath);
+            requests++;
+            return """{"status":0,"error_code":20018}""";
+        });
+        await Assert.ThrowsAsync<ProviderException>(() => plugin.DismissRecommendationAsync("42", new("kugou", "4"), default));
+        Assert.Equal(1, requests);
+        Assert.True(plugin.State.IsAuthenticated);
+        await plugin.ShutdownAsync(default);
+    }
+
+    [Fact]
+    public async Task RejectedHistoryIsNotReplayedAfterRenewal()
+    {
+        var uploads = 0;
+        var plugin = await CreateAsync(request =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/v5/login_by_token")
+                return """{"data":{"userid":42,"token":"updated"}}""";
+            Assert.Equal("/playhistory/v1/upload_songs", request.RequestUri.AbsolutePath);
+            uploads++;
+            return """{"status":0,"error_code":20018}""";
+        });
+        await Assert.ThrowsAsync<ProviderException>(() => plugin.ReportListeningAsync("42",
+            new(new([new("kugou", "4", "song-id")]), TimeSpan.FromSeconds(5), null, false), default));
+        Assert.Equal(1, uploads);
+        Assert.True(plugin.State.IsAuthenticated);
+        await plugin.ShutdownAsync(default);
+    }
+
+    [Fact]
+    public async Task UnlikeUsesTheCloudEntryIdAndHistoryUsesOnlyTheRecordingId()
+    {
+        Task<string>? removal = null, history = null;
+        var plugin = await CreateAsync(request =>
+        {
+            switch (request.RequestUri!.AbsolutePath)
+            {
+                case "/v7/get_all_list":
+                    return """{"data":{"info":[{"listid":2,"list_create_userid":42,"name":"我喜欢","is_def":2,"count":1}]}}""";
+                case "/v4/get_list_all_file_v3":
+                    return """{"data":{"total":1,"info":[{"mixsongid":4,"fileid":123}]}}""";
+                case "/v4/delete_songs":
+                    removal = request.Content!.ReadAsStringAsync();
+                    return """{"status":1}""";
+                case "/playhistory/v1/upload_songs":
+                    history = request.Content!.ReadAsStringAsync();
+                    return """{"status":1}""";
+                default: throw new InvalidOperationException();
+            }
+        });
+        var track = new ExternalMusicIdentity([new("kugou", "4", "song-id")]);
+        await plugin.RemoveTracksAsync("42", "cloud:2", [track], default);
+        using var delete = JsonDocument.Parse(await removal!);
+        Assert.Equal("2", delete.RootElement.GetProperty("listid").GetString());
+        Assert.Equal(123, delete.RootElement.GetProperty("data")[0].GetProperty("fileid").GetInt32());
+        await plugin.ReportListeningAsync("42", new(new([new("kugou", "4", "song-id")]),
+            TimeSpan.FromSeconds(25), null, false), default);
+        using var play = JsonDocument.Parse(await history!);
+        var song = play.RootElement.GetProperty("songs")[0];
+        Assert.Equal(4, song.GetProperty("mxid").GetInt32());
+        Assert.Equal(1, song.GetProperty("pc").GetInt32());
+    }
+
+    [Fact]
+    public async Task AUserPlaylistNamedLikeFavoritesOrADifferentUserCannotAuthorizeAWrite()
+    {
+        var plugin = await CreateAsync(request =>
+        {
+            Assert.Equal("/v7/get_all_list", request.RequestUri!.AbsolutePath);
+            return """{"data":{"info":[{"listid":13,"list_create_userid":42,"name":"我喜欢","count":0}]}}""";
+        });
+        var track = new ExternalMusicIdentity([new("kugou", "4", "song-id")]);
+        await Assert.ThrowsAsync<ProviderException>(() => plugin.AddTracksAsync("42", "cloud:13", [track], default));
+        await Assert.ThrowsAsync<ProviderException>(() => plugin.RemoveTracksAsync("43", "cloud:13", [track], default));
+    }
+
+    [Fact]
+    public async Task DiscoveryUsesNativeChartAndPlaylistIdsAndRequiresLogin()
+    {
+        const string row = """
+            {"mixsongid":4,"filename":"Singer - Song.mp3","hash":"1234567890abcdef1234567890abcdef",
+             "sizable_cover":"//example.org/{size}/art","timelen":120000}
+            """;
+        var plugin = await CreateAsync(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/everyday_song_recommend" or "/v2/personal_recommend" =>
+                $$$"""{"data":{"song_list":[{{{row}}}]}}""",
+            "/ocean/v6/rank/list" => """{"data":{"info":[{"rankid":22,"rankname":"Chart"}]}}""",
+            "/openapi/kmr/v2/rank/audio" => $$$"""{"data":{"songlist":[{{{row}}}]}}""",
+            "/v2/special_recommend" => """
+                {"data":{"special_list":[{"gid":"collection_3_89_12_0","specialname":"List",
+                    "pic":"//example.org/avatar","flexible_cover":"//example.org/{size}/art"}]}}
+                """,
+            "/musicadservice/container/v1/newsong_publish" => $$"""{"data":[{{row}}]}""",
+            "/musicadservice/v1/mobile_newalbum_sp" => """{"data":{"chn":[{"album_id":36,"album_name":"Album"}]}}""",
+            _ => throw new InvalidOperationException(request.RequestUri.AbsolutePath)
+        });
+        foreach (var kind in new[] { DiscoveryKind.Daily, DiscoveryKind.Radio, DiscoveryKind.NewSongs })
+        {
+            var track = Assert.Single((await plugin.GetSectionAsync(new(kind))).Tracks);
+            Assert.Equal("https://example.org/400/art", track.ArtworkUri?.AbsoluteUri);
+        }
+        var chart = Assert.Single((await plugin.GetSectionAsync(new(DiscoveryKind.Charts))).Links);
+        Assert.Equal("22", chart.Id);
+        Assert.Single((await plugin.GetSectionAsync(chart)).Tracks);
+        var list = Assert.Single((await plugin.GetSectionAsync(new(DiscoveryKind.Playlists))).Playlists);
+        Assert.Equal("public:collection_3_89_12_0", list.Id);
+        Assert.Equal("https://example.org/400/art", list.ArtworkUri?.AbsoluteUri);
+        Assert.Equal("36", Assert.Single((await plugin.GetSectionAsync(new(DiscoveryKind.NewAlbums))).Albums).Id.RemoteId);
+        await plugin.SignOutAsync(default);
+        await Assert.ThrowsAsync<ProviderException>(() => plugin.GetSectionAsync(new(DiscoveryKind.Daily)));
+        await plugin.ShutdownAsync(default);
     }
 
     [Fact]
@@ -300,6 +522,133 @@ public sealed class KugouLibraryTests
         Assert.Equal("301", list.Tracks[^1].Title);
         Assert.Equal(2, trackPages);
         Assert.Equal(2, listReads);
+        await plugin.ShutdownAsync(default);
+    }
+
+    [Fact]
+    public async Task LikesWithMissingDurationsCanRelinkAddAndRefreshWithoutLosingExistingSongs()
+    {
+        const int originalCount = 1107;
+        var writes = 0;
+        var pageReads = 0;
+        var plugin = await CreateAsync(request =>
+        {
+            var count = originalCount + writes;
+            switch (request.RequestUri!.AbsolutePath)
+            {
+                case "/v7/get_all_list":
+                    return JsonSerializer.Serialize(new { data = new { info = new[]
+                    {
+                        new { listid = 2, list_create_userid = 42, name = "我喜欢", is_def = 2, count, list_ver = 7 + writes }
+                    } } });
+                case "/v4/get_list_all_file_v3":
+                    using (var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync().Result))
+                    {
+                        pageReads++;
+                        var page = body.RootElement.GetProperty("page").GetInt32();
+                        var size = body.RootElement.GetProperty("pagesize").GetInt32();
+                        var offset = (page - 1) * size;
+                        var rows = Enumerable.Range(1, count).Skip(offset).Take(size).Select(id => new
+                        {
+                            fileid = id + 2000, mixsongid = id, hash = id.ToString("x32"),
+                            filename = $"Artist - Song {id}", timelen = id <= 10 ? 0 : 120000
+                        });
+                        return JsonSerializer.Serialize(new { data = new { listid = 2, list_ver = 7 + writes, info = rows } });
+                    }
+                case "/kmr/v2/audio":
+                    return JsonSerializer.Serialize(new { data = new[] { new { mixsongid = originalCount + 1,
+                        hash = (originalCount + 1).ToString("x32"), filename = "Artist - Song", timelen = 120000 } } });
+                case "/cloudlist.service/v6/add_song":
+                    using (var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync().Result))
+                    {
+                        Assert.Equal("2", body.RootElement.GetProperty("listid").GetString());
+                        var song = Assert.Single(body.RootElement.GetProperty("data").EnumerateArray());
+                        Assert.Equal(originalCount + 1, song.GetProperty("mixsongid").GetInt32());
+                        writes++;
+                        return """{"status":1}""";
+                    }
+                default: throw new InvalidOperationException();
+            }
+        });
+        var library = new LibraryService(new MemoryRepository());
+        var playlists = new PlaylistService(library, new FractionalPlaylistOrderingService());
+        var registry = new Registry(plugin);
+        var folders = new FolderImportService(new HashSet<string>(), playlists, Path.GetTempPath,
+            NullLogger<FolderImportService>.Instance);
+        var sync = new PlaylistSyncService(library, playlists, new ImportService(registry, playlists), folders, registry);
+        Track SongAt(int id) => new()
+        {
+            Id = new("kugou", id.ToString()), Title = $"Song {id}", Duration = TimeSpan.FromMinutes(2),
+            ExternalIds = [new("kugou", id.ToString(), "song-id"), new("kugou", id.ToString("x32"), "audio-hash")]
+        };
+        // A pre-editing mirror must be upgraded through a complete read before the first write.
+        var previous = sync.ImportRemote(new RemotePlaylist
+        {
+            ProviderId = plugin.Id, Id = "cloud:2", Name = "我喜欢", IsComplete = true, Tracks = [SongAt(1)]
+        }, "42");
+        var linked = await sync.LinkEditableAsync(plugin.Id, "cloud:2", expectedAccountId: "42");
+        Assert.Same(previous, linked);
+        Assert.Equal(originalCount, linked.Items.Count);
+        Assert.Equal(TimeSpan.FromMinutes(2), linked.Items[0].Track.Duration);
+        Assert.Null(linked.Items[1].Track.Duration);
+        var editing = new PlaylistEditingService(sync, library, playlists, new PlaylistRecordingResolver());
+        var result = await editing.AddTracksAsync(linked.Id, [SongAt(originalCount + 1)]);
+        Assert.True(result.LocalRefreshed);
+        Assert.Equal(1, result.Modified);
+        Assert.Equal(originalCount + 1, linked.Items.Count);
+        Assert.Equal(1, writes);
+        Assert.Equal(8, pageReads);
+        Assert.True(sync.GetMirror(linked.Id)!.IsFavorites);
+        Assert.Null(sync.GetMirror(linked.Id)!.LastError);
+        await plugin.ShutdownAsync(default);
+    }
+
+    private sealed class MemoryRepository : ILibraryRepository
+    {
+        public Task EnsureCreatedAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<MusicLibrary> LoadAsync(CancellationToken cancellationToken = default) => Task.FromResult(new MusicLibrary());
+        public Task SaveAsync(LibrarySaveSnapshot snapshot, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+    }
+
+    [Theory]
+    [InlineData("2", "1", "1234567890abcdef1234567890abcdef", true)]
+    [InlineData("2", "1", "", false)]
+    [InlineData("2", "0", "1234567890abcdef1234567890abcdef", false)]
+    [InlineData("9", "1", "1234567890abcdef1234567890abcdef", false)]
+    public async Task OptionalCloudMetadataCannotMaskMissingIdentityOrAnotherList(
+        string listId, string songId, string hash, bool complete)
+    {
+        var plugin = await CreateAsync(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/v7/get_all_list" => Lists,
+            "/v4/get_list_all_file_v3" => JsonSerializer.Serialize(new
+            {
+                data = new { listid = listId, info = new[] { new { mixsongid = songId, hash, filename = "Song" } } }
+            }),
+            "/kmr/v2/audio" or "/v1/audio/audio" => """{"data":[]}""",
+            _ => throw new InvalidOperationException()
+        });
+        var playlist = await plugin.GetPlaylistAsync("cloud:2");
+        Assert.Equal(complete, playlist!.IsComplete);
+        await plugin.ShutdownAsync(default);
+    }
+
+    [Fact]
+    public async Task CloudMembershipSurvivesOptionalDetailLookupFailure()
+    {
+        var plugin = await CreateAsync(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/v7/get_all_list" => Lists,
+            "/v4/get_list_all_file_v3" => """
+                {"data":{"info":[{"mixsongid":4,"filename":"Song","hash":"1234567890abcdef1234567890abcdef"}]}}
+                """,
+            "/kmr/v2/audio" => """{"status":0,"error_code":1}""",
+            _ => throw new InvalidOperationException()
+        });
+        var playlist = await plugin.GetPlaylistAsync("cloud:2");
+        Assert.True(playlist!.IsComplete);
+        Assert.Null(Assert.Single(playlist.Tracks).Duration);
         await plugin.ShutdownAsync(default);
     }
 

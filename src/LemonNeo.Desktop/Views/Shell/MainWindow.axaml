@@ -216,52 +216,41 @@
                         Text="{Translate {x:Static i18n:LanguageManager+Keys.AppName}}"
                         VerticalAlignment="Center" />
                 </StackPanel>
-                <StackPanel
-                    Grid.Row="1"
-                    Margin="0,0,0,12"
-                    Spacing="4">
-                    <Button
-                        Classes="nav"
-                        Classes.active="{Binding Navigation.IsLibrary}"
-                        Command="{Binding Navigation.NavigateCommand}"
-                        CommandParameter="Library">
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <Path Classes="icon" Data="{StaticResource Icon.Library}" />
-                            <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.Library}}" />
-                        </StackPanel>
-                    </Button>
-                    <Button
-                        Classes="nav"
-                        Classes.active="{Binding Navigation.IsSearch}"
-                        Command="{Binding Navigation.NavigateCommand}"
-                        CommandParameter="Search">
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <Path Classes="icon" Data="{StaticResource Icon.Search}" />
-                            <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.Search}}" />
-                        </StackPanel>
-                    </Button>
-                    <Button
-                        Classes="nav"
-                        Classes.active="{Binding Navigation.IsAccounts}"
-                        Command="{Binding Navigation.NavigateCommand}"
-                        CommandParameter="Accounts"
-                        Name="AccountsNavigationButton">
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <Path Classes="icon" Data="{StaticResource Icon.Account}" />
-                            <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.Accounts}}" />
-                        </StackPanel>
-                    </Button>
-                    <Button
-                        Classes="nav"
-                        Classes.active="{Binding Navigation.IsOnline}"
-                        Command="{Binding Navigation.NavigateCommand}"
-                        CommandParameter="Online">
-                        <StackPanel Orientation="Horizontal" Spacing="12">
-                            <Path Classes="icon" Data="{StaticResource Icon.Folder}" />
-                            <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.Online}}" />
-                        </StackPanel>
-                    </Button>
-                </StackPanel>
+                <ScrollViewer Grid.Row="1" MaxHeight="360" Margin="0,0,0,12" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Spacing="4">
+                        <Button
+                            Classes="nav"
+                            Classes.active="{Binding Navigation.IsLibrary}"
+                            Name="LibraryNavigationButton"
+                            Command="{Binding Navigation.NavigateCommand}" CommandParameter="Library">
+                            <StackPanel Orientation="Horizontal" Spacing="12">
+                                <Path Classes="icon" Data="{StaticResource Icon.Library}" />
+                                <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.Library}}" />
+                            </StackPanel>
+                        </Button>
+                        <Button
+                            Classes="nav"
+                            Classes.active="{Binding Navigation.IsAccounts}"
+                            Command="{Binding Navigation.NavigateCommand}"
+                            CommandParameter="Accounts"
+                            Name="AccountsNavigationButton">
+                            <StackPanel Orientation="Horizontal" Spacing="12">
+                                <Path Classes="icon" Data="{StaticResource Icon.Account}" />
+                                <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.Accounts}}" />
+                            </StackPanel>
+                        </Button>
+                        <Button
+                            Classes="nav"
+                            Classes.active="{Binding Navigation.IsOnline}"
+                            Command="{Binding Navigation.NavigateCommand}"
+                            CommandParameter="Online">
+                            <StackPanel Orientation="Horizontal" Spacing="12">
+                                <Path Classes="icon" Data="{StaticResource Icon.Folder}" />
+                                <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.Online}}" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </ScrollViewer>
                 <Grid Grid.Row="2" RowDefinitions="Auto,Auto,*">
                     <Grid ColumnDefinitions="*,Auto,Auto,Auto" Margin="8,0,0,4">
                         <TextBlock
@@ -441,7 +430,7 @@
                     Width="40" />
             </Grid>
         </Border>
-        <Grid Classes.lyricsExpanded="{Binding IsLyricsExpanded}" Name="PageArea" RowDefinitions="Auto,*">
+        <Grid Classes.lyricsExpanded="{Binding IsLyricsExpanded}" Name="PageArea" RowDefinitions="Auto,Auto,*">
             <Border
                 Background="{DynamicResource Brush.AccentSoft}"
                 CornerRadius="10"
@@ -470,14 +459,43 @@
                     </Button>
                 </Grid>
             </Border>
+            <Border
+                Background="{DynamicResource Brush.AccentSoft}"
+                CornerRadius="10"
+                Grid.Row="1"
+                IsVisible="{Binding Navigation.ShowLoginReminder}"
+                Margin="0,0,0,12"
+                Padding="12,6">
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                    <TextBlock TextWrapping="Wrap" VerticalAlignment="Center">
+                        <TextBlock.Text>
+                            <FormatTranslate FormatKey="{x:Static i18n:LanguageManager+Keys.DiscoveryExpired}">
+                                <TranslateEntry Binding="{Binding Navigation.ExpiredAccount.Name}" />
+                            </FormatTranslate>
+                        </TextBlock.Text>
+                    </TextBlock>
+                    <Button
+                        Classes="primary compact"
+                        Command="{Binding Navigation.SignInAgainCommand}"
+                        Content="{Translate {x:Static i18n:LanguageManager+Keys.DiscoverySignInAgain}}"
+                        Grid.Column="1" />
+                    <Button
+                        AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.DiscoveryDismiss}}"
+                        Classes="ghost compact icon"
+                        Command="{Binding Navigation.DismissLoginReminderCommand}"
+                        Grid.Column="2">
+                        <Path Classes="icon small" Data="{StaticResource Icon.Close}" />
+                    </Button>
+                </Grid>
+            </Border>
             <ContentControl
                 Content="{Binding Navigation.Host}"
-                Grid.Row="1"
+                Grid.Row="2"
                 HorizontalContentAlignment="Stretch"
                 Name="PageContent"
                 VerticalContentAlignment="Stretch" />
             <Grid
-                Grid.Row="1"
+                Grid.Row="2"
                 HorizontalAlignment="Left"
                 IsVisible="{Binding ShowLyricsExpansion}"
                 VerticalAlignment="Top"
@@ -586,11 +604,20 @@
                             ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.Next}}">
                             <Path Classes="icon transport" Data="{StaticResource Icon.Playback.Next}" />
                         </Button>
-                        <Button Classes="ghost icon compact favorite" Classes.active="{Binding IsFavorite}" Click="OnQuickFavorite"
-                                IsEnabled="{Binding Playback.HasCurrentTrack}"
+                        <Button Name="QuickFavoriteButton" Classes="ghost icon compact favorite" Classes.active="{Binding IsFavorite}" Click="OnQuickFavorite"
+                                IsEnabled="{Binding CanToggleFavorite}"
                                 AutomationProperties.Name="{Binding QuickFavoriteLabel}"
                                 ToolTip.Tip="{Binding QuickFavoriteLabel}">
                             <Path Classes="icon" Data="{StaticResource Icon.Heart}" />
+                        </Button>
+                        <Button
+                            AutomationProperties.Name="{Binding Playback.DismissRadioLabel}"
+                            Classes="ghost icon compact"
+                            Command="{Binding Playback.DismissRadioCommand}"
+                            Name="DismissRadioButton"
+                            IsVisible="{Binding Playback.ShowDismissRadio}"
+                            ToolTip.Tip="{Binding Playback.DismissRadioLabel}">
+                            <Path Classes="icon" Data="{StaticResource Icon.NotInterested}" />
                         </Button>
                         <Button
                             AutomationProperties.Name="{Binding Playback.ModeLabel}"
@@ -599,6 +626,13 @@
                             IsEnabled="{Binding Playback.CanInteract}"
                             ToolTip.Tip="{Binding Playback.ModeLabel}">
                             <Grid>
+                                <TextBlock
+                                    FontSize="12"
+                                    FontWeight="Bold"
+                                    Foreground="{DynamicResource Brush.AccentText}"
+                                    IsVisible="{Binding Playback.IsRadio}"
+                                    Text="{Translate {x:Static i18n:LanguageManager+Keys.DiscoveryRadioShort}}"
+                                    VerticalAlignment="Center" />
                                 <Path
                                     Classes="icon accent"
                                     Data="{StaticResource Icon.RepeatOne}"
@@ -620,7 +654,7 @@
                         Name="NowPlaying"
                         RowDefinitions="50,12">
                         <Grid ClipToBounds="True">
-                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="3,2,3,0" Name="TrackInfo">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="3,2,3,0" Name="TrackInfo">
                                 <Button
                                     AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.Lyrics}}"
                                     Classes="ghost"
@@ -671,6 +705,17 @@
                                         TextTrimming="CharacterEllipsis"
                                         ToolTip.Tip="{Binding Playback.NowSubtitle}" />
                                 </StackPanel>
+                                <Button
+                                    AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.NowPlayingMore}}"
+                                    Classes="ghost icon compact"
+                                    Click="OnNowPlayingMore"
+                                    Grid.Column="2"
+                                    IsEnabled="{Binding Playback.HasCurrentTrack}"
+                                    Name="NowPlayingMoreButton"
+                                    ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.NowPlayingMore}}"
+                                    VerticalAlignment="Center">
+                                    <Path Classes="icon" Data="{StaticResource Icon.More}" />
+                                </Button>
                             </Grid>
                         </Grid>
                         <Grid

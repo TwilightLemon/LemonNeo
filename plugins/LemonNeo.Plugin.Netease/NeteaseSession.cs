@@ -68,8 +68,9 @@ public sealed partial class NeteaseUserPlugin
                         var profileCode = ReadInt32(profile.RootElement, "code");
                         if (IsExpiredSession(profileCode) || profileCode == 200)
                         {
-                            _cookie = null;
+                            _cookie = _verifiedCookie = null;
                             State = new AuthenticationState(false);
+                            SessionExpired?.Invoke();
                             return null;
                         }
                         EnsureApiSuccess(profile.RootElement);

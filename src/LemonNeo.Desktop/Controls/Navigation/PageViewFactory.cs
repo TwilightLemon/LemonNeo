@@ -1,7 +1,8 @@
 using Avalonia.Controls;
 using LemonNeo.Desktop.Controls.Shared;
-using LemonNeo.Desktop.ViewModels.Catalog;
 using LemonNeo.Desktop.ViewModels.Accounts;
+using LemonNeo.Desktop.ViewModels.Catalog;
+using LemonNeo.Desktop.ViewModels.Discovery;
 using LemonNeo.Desktop.ViewModels.Library;
 using LemonNeo.Desktop.ViewModels.Lyrics;
 using LemonNeo.Desktop.ViewModels.Metadata;
@@ -12,6 +13,7 @@ using LemonNeo.Desktop.ViewModels.Shared;
 using LemonNeo.Desktop.ViewModels.Tools;
 using LemonNeo.Desktop.Views.Accounts;
 using LemonNeo.Desktop.Views.Catalog;
+using LemonNeo.Desktop.Views.Discovery;
 using LemonNeo.Desktop.Views.Library;
 using LemonNeo.Desktop.Views.Lyrics;
 using LemonNeo.Desktop.Views.Metadata;
@@ -28,6 +30,7 @@ internal static class PageViewFactory
     {
         Control view = model switch
         {
+            DiscoveryDetailViewModel => new DiscoveryDetailView(),
             LibraryHomeViewModel => new LibraryHomeView(),
             LibraryViewModel => new LibraryView(),
             SearchViewModel => new SearchView(),

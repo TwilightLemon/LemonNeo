@@ -10,6 +10,11 @@ public static class DesktopPreferences
     public static void Register(ISettingsScope settings)
     {
         settings.Register(nameof(SearchPreferences), new SearchPreferences());
+        settings.Register(nameof(FeedbackPreferences), new FeedbackPreferences(), value => value with
+        {
+            Accounts = (value.Accounts ?? []).Where(a => a is { Listening: true } &&
+                !string.IsNullOrWhiteSpace(a.ProviderId) && !string.IsNullOrWhiteSpace(a.UserId)).ToArray()
+        });
         settings.Register(nameof(TrackExportPreferences), new TrackExportPreferences(), value => value with
         {
             Directory = NormalizeOptionalPath(value.Directory),

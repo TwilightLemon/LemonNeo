@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using LemonNeo.Abstractions.Plugins;
 using LemonNeo.Abstractions.Providers;
@@ -16,10 +17,12 @@ public sealed partial class KugouUserPlugin :
     IQrCodeAuthenticationProvider,
     IWebAuthenticationProvider,
     IPlaylistSearchProvider,
+    IEditablePlaylistProvider,
     IPlaylistCollectionProvider,
     ISearchProvider,
     IArtistTrackProvider,
     ITrackLookupProvider,
+    IDiscoveryProvider,
     ICatalogProvider
 {
     private const string ProviderId = MusicIdNamespaces.KugouMusic;
@@ -46,8 +49,9 @@ public sealed partial class KugouUserPlugin :
     public string Id => ProviderId;
     public PluginDescriptor Descriptor { get; } = new("LemonNeo.Plugin.Kugou", "Kugou Music User Library", "1.0.0");
 
-    ProviderDescriptor IMusicProvider.Descriptor { get; } =
-        new("Kugou Music", "Searches Kugou Music and imports playlists, saved albums and purchases.");
+    ProviderDescriptor IMusicProvider.Descriptor => new(
+        CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? "酷狗音乐" : "Kugou Music",
+        "Searches Kugou Music and imports playlists, saved albums and purchases.");
 
     private KugouApiClient Api => _api ?? throw new InvalidOperationException("Kugou Music is not initialized.");
 

@@ -19,7 +19,11 @@ authentication together.
 | Search | `ISearchProvider` | Keyword search with limits and selectable source namespaces |
 | Track lookup | `ITrackLookupProvider` | Exact retrieval by native ID, without approximating through search |
 | Playlist source | `IPlaylistProvider` | Remote playlists and their tracks |
+| Online playlist editing | `IEditablePlaylistProvider` | Creates, renames, deletes and changes membership of owned playlists; read playlists remain source-driven |
 | Playlist collections | `IPlaylistCollectionProvider` | Named groups of user playlists (owned, followed, purchased, …) |
+| Recommendations | `IDiscoveryProvider` | Signed-in home sections, chart links and radio batches |
+| Listening history | `IListeningHistoryProvider` | Opt-in history for an authenticated account |
+| Personal radio feedback | `IRadioFeedbackProvider` | Explicit dismissal of a recommendation |
 | Playlist export | `IPlaylistExportProvider` | Pushes a local playlist back to the service |
 | Playback source | `IPlaybackProvider` | Resolves a track to a playable stream at a requested quality |
 | Lyrics | `ILyricsProvider` | Timed lyrics, translations, romanization |
@@ -37,9 +41,40 @@ the complete ordered membership and all track details. Partial pages, unmapped t
 details, or unknown completeness must leave it `false` (the default). One-time imports still work
 with incomplete snapshots. Authenticated providers must expose a stable `AuthenticationState.UserId`
 so source bindings cannot silently follow another account. See [playlist sync](playlist-sync.md).
+Set **IsEditable** only for a signed-in owner's ordinary created playlists. Mark the account's verified
+personal likes with **IsFavorites** and allow only additions and removals. Include both kinds in
+**GetEditablePlaylistsAsync**. Reject changes to followed lists and albums. Recheck the signed-in
+account and playlist ownership on each write, including after credential renewal. The host reads back
+the complete playlist to confirm membership and refresh the local copy.
 
 ### How capabilities are combined at runtime
 
+- **Recommendations** (`IDiscoveryProvider`). A signed-in provider declares available sections through
+  `GetSectionsAsync`. The library home page orders sections by kind and loads them independently.
+  Return tracks or browsable collections from `GetSectionAsync`. Playlist and album cards use
+  `IPlaylistProvider` and `ICatalogProvider` for details. Links carry opaque provider IDs back to
+  `GetSectionAsync`. Return daily picks as tracks in `Daily`, even when the service exposes them as a playlist.
+  Use `Radio` for all continuous personalized stations. Each call supplies a new batch in playback order.
+  Plugins built with the former `PersonalMix` value should switch to `Radio` and rebuild.
+  Raise `SessionExpired` after confirmed sign-out due to expiry. The host cancels requests and
+  removes that login's pages from the navigation history.
+- **Online playlist membership** (`IEditablePlaylistProvider`). Declare accepted recording schemes in
+  `AcceptedPlaylistIdSchemes`. Classify one native catalogue ID in `GetNativePlaylistId` without network
+  access. Return null for unsupported IDs. The host chooses one `ExternalMusicIdentity` per recording
+  and passes those groups to `AddTracksAsync` and `RemoveTracksAsync`. Each group contains identifiers
+  for a single catalogue entry. Reject foreign namespaces, conflicting identifiers and unauthorized
+  targets. Exact lookup may supply required metadata, but must preserve the selected recording.
+  Rebuild providers that used the previous `Track`-based membership interface.
+- **Listening history**. Implement `IListeningHistoryProvider` on the account provider whose ID
+  matches the recording namespace. Discovery is optional. Set `PlaybackProviderId` to the ID of
+  the resolver that supplies audio. The host checks both IDs when playback starts and binds the
+  recording to that login's opt-in. Verify the expected user against the credentials used for the
+  write, including after restore or renewal. Use the supplied recording IDs, honor cancellation
+  and never replay a history write. See [listening time](playback.md#listening-time).
+- **Personal radio feedback**. Implement `IRadioFeedbackProvider` on a discovery provider only
+  when it offers a dedicated dismissal action. Verify the user and use the recommended song ID.
+  Only the explicit button on a recommendation from that login invokes this action. It works
+  independently of the listening history preference.
 - **Playback resolution** (`PlaybackSourceDiscoveryService`). A track carries a native ID plus any
   number of external IDs (ISRC, and per-service namespaces such as `netease`, `qqmusic`, `spotify`).
   Playback tries all eligible qualities of the track's known identities before asking the host
@@ -186,6 +221,10 @@ Notes for plugin authors:
   CancellationToken cancellationToken)`. The host passes one recording from one catalogue
   per call. Use `identity.GetValue("song-id")` to read a sibling ID. Return null for an
   incomplete or unsupported recording. Report the actual stream quality if it differs.
+- A signed-in playback provider that controls access for a recording can set
+  `ManagesAccountAccess`. Its response takes priority over generic providers for that identity.
+  Report an explicit refusal with a `PlaybackSourceUnavailableException` carrying a `PlaybackIssue`.
+  Use `SourceError` for a service outage so the queue stops issuing requests.
 - Catalogue plugins should populate `Track.ExternalIdentities` with one group per recording.
   Each group has a single namespace and at most one value per ID kind. Different groups may
   share individual IDs. Keep the groups intact when editing or copying a track.
@@ -231,9 +270,9 @@ Notes for plugin authors:
 | --- | --- | --- |
 | `LemonNeo.Plugin.WindowsSmtc` | System Media Transport Controls integration | Windows |
 | `LemonNeo.Plugin.MacNowPlaying` | macOS Now Playing integration | macOS |
-| `LemonNeo.Plugin.Netease` | Netease Cloud Music user library | all |
-| `LemonNeo.Plugin.QqMusic` | QQ Music user library | all |
-| `LemonNeo.Plugin.Kugou` | Kugou Music library, catalogue and authorized playback | all |
+| `LemonNeo.Plugin.Netease` | Netease Cloud Music library, recommendations and authorized playback | all |
+| `LemonNeo.Plugin.QqMusic` | QQ Music library and recommendations | all |
+| `LemonNeo.Plugin.Kugou` | Kugou Music library, catalogue, recommendations and authorized playback | all |
 | `LemonNeo.Plugin.GdStudioNetease` | Alternative Netease playback source | all |
 | `LemonNeo.Plugin.Lyricify` | Lyrics | all |
 | `LemonNeo.Plugin.LyricEffects` | Optional desktop lyric animations | all desktop platforms |

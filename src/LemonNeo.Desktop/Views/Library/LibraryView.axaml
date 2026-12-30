@@ -64,14 +64,14 @@
                                     <MenuItem.Icon><Path Classes="icon small" Data="{StaticResource Icon.PlayOutline}" /></MenuItem.Icon>
                                 </MenuItem>
                                 <MenuItem Command="{Binding NewTrackCommand}" IsEnabled="{Binding CanEditPlaylist}" Header="{Translate {x:Static i18n:LanguageManager+Keys.NewTrack}}" />
-                                <MenuItem Click="OnDuplicates" IsVisible="{Binding CanEditPlaylist}"
+                                <MenuItem Click="OnDuplicates" IsVisible="{Binding CanEditMembership}"
                                           Header="{Translate {x:Static i18n:LanguageManager+Keys.CheckDuplicates}}">
                                     <MenuItem.Icon><Path Classes="icon small" Data="{StaticResource Icon.Duplicates}" /></MenuItem.Icon>
                                 </MenuItem>
                                 <MenuItem Click="OnMatchPlaylist" IsEnabled="{Binding CanMatchPlaylist}" Header="{Translate {x:Static i18n:LanguageManager+Keys.MatchPlaylist}}">
                                     <MenuItem.Icon><Path Classes="icon small" Data="{StaticResource Icon.MatchTracks}" /></MenuItem.Icon>
                                 </MenuItem>
-                                <MenuItem Click="OnEditPlaylist" IsEnabled="{Binding CanEditPlaylistArtwork}" Header="{Translate {x:Static i18n:LanguageManager+Keys.EditPlaylist}}" />
+                                <MenuItem Click="OnEditPlaylist" IsEnabled="{Binding CanEditPlaylistDetails}" Header="{Translate {x:Static i18n:LanguageManager+Keys.EditPlaylist}}" />
                                 <Separator IsVisible="{Binding IsMirrored}" />
                                 <MenuItem Command="{Binding SyncPlaylistCommand}" IsVisible="{Binding IsMirrored}" IsEnabled="{Binding Synchronization.CanSync}" Header="{Translate {x:Static i18n:LanguageManager+Keys.SyncPlaylistNow}}" />
                                 <MenuItem Command="{Binding ToggleSyncPauseCommand}" IsVisible="{Binding IsMirrored}" Header="{Binding SyncPauseLabel}" />
@@ -113,7 +113,7 @@
                     </StackPanel>
                 </sharedControls:TrackListToolbar.SelectionActions>
                 <sharedControls:TrackListToolbar.RemoveAction>
-                    <StackPanel Orientation="Horizontal" IsVisible="{Binding CanEditPlaylist}">
+                    <StackPanel Orientation="Horizontal" IsVisible="{Binding CanEditMembership}">
                         <Border Classes="actionDivider" />
                         <Button Classes="danger icon compact ghost" Command="{Binding RemoveTrackCommand}"
                                 IsEnabled="{Binding CanRemoveTracks}"

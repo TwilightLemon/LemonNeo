@@ -15,6 +15,10 @@ public sealed record SearchResult(string ProviderId, IReadOnlyList<Track> Tracks
 public sealed record RemotePlaylistSummary(string Id, string Name, int? TrackCount = null)
 {
     public Uri? ArtworkUri { get; init; }
+    /// <summary>True only for playlists the signed-in user owns and may change in place.</summary>
+    public bool IsEditable { get; init; }
+    /// <summary>The account’s personal likes. Only membership can be changed.</summary>
+    public bool IsFavorites { get; init; }
 }
 
 public sealed record RemotePlaylistCollection(
@@ -32,6 +36,10 @@ public sealed record RemotePlaylist
     public IReadOnlyList<Track> Tracks { get; init; } = [];
     /// <summary>True only when membership, order and track details were fully retrieved. Required for synchronization.</summary>
     public bool IsComplete { get; init; }
+    /// <summary>True when the signed-in owner can change this playlist through IEditablePlaylistProvider.</summary>
+    public bool IsEditable { get; init; }
+    /// <summary>The account’s personal likes. Only membership can be changed.</summary>
+    public bool IsFavorites { get; init; }
 }
 
 public enum AuthMethod
@@ -106,6 +114,9 @@ public interface IPlaybackProvider
 {
     /// <summary>Account provider to sign in to when this source is currently signed out.</summary>
     string? SignedOutAccountId => null;
+
+    /// <summary>Use this account's access decision and actual quality for this identity before generic sources.</summary>
+    bool ManagesAccountAccess => false;
 
     /// <summary>The ID used for source selection and audio caching.</summary>
     MusicIdScheme PrimaryIdScheme { get; }

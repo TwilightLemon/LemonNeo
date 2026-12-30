@@ -16,7 +16,7 @@ public sealed record HomeChartRow(string Name, string Count, double Fraction);
 
 public sealed class LibraryHomeViewModel : PageViewModel
 {
-    private const int PreviewCount = 4;
+    private const int PreviewCount = 3;
     private readonly DesktopNavigation _navigation;
     private readonly PlaybackViewModel _playback;
     private readonly AsyncRelayCommand<Guid> _openPlaylist;
@@ -47,6 +47,8 @@ public sealed class LibraryHomeViewModel : PageViewModel
         if (Context.IsInitialized) Refresh();
     }
 
+    public DiscoveryService Discovery => _navigation.Discovery;
+    internal override object? ScrollScope => Discovery.Current?.Account.Token;
     public AsyncRelayCommand<string> NavigateCommand => _navigation.NavigateCommand;
     public AsyncRelayCommand SurpriseCommand { get; }
     public RelayCommand ToggleAllCommand { get; }
@@ -65,7 +67,7 @@ public sealed class LibraryHomeViewModel : PageViewModel
     public string Duration { get; private set; } = "";
     public bool HasTracks { get; private set; }
     public bool HasPlaylists => Playlists.Count != 0;
-    public int PlaylistColumns => Playlists.Count == 1 ? 1 : 2;
+    public int PlaylistColumns => Math.Clamp(Playlists.Count, 1, 3);
     public bool IsExpanded => _expanded;
     public bool CanExpand => Context.Playlists.Count > PreviewCount;
     public string ListHeading => _text[_expanded ? "HomeAll" : "HomeRecent"];
@@ -99,6 +101,7 @@ public sealed class LibraryHomeViewModel : PageViewModel
     {
         if (_dirty) Refresh();
         UpdateClock();
+        Discovery.Activate();
         return Task.CompletedTask;
     }
 
@@ -106,6 +109,7 @@ public sealed class LibraryHomeViewModel : PageViewModel
     {
         var now = DateTime.Now;
         if (_now.Date == now.Date && _now.Hour == now.Hour) return;
+        if (_now.Date != now.Date && IsNavigationActive) Discovery.Activate();
         _now = now;
         OnPropertyChanged(nameof(Greeting));
         OnPropertyChanged(nameof(DateLabel));

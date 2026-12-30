@@ -1,0 +1,81 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+    xmlns:converters="using:Avalonia.Data.Converters"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:i18n="using:LemonNeo.Desktop.Services"
+    xmlns:shared="using:LemonNeo.Desktop.Controls.Shared"
+    xmlns:vm="using:LemonNeo.Desktop.ViewModels.Discovery">
+
+    <DataTemplate x:Key="DiscoveryCover" x:DataType="vm:DiscoveryCard">
+        <Button Classes="ghost" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                VerticalAlignment="Top" Padding="6" Command="{Binding OpenCommand}" ToolTip.Tip="{Binding Name}">
+            <StackPanel Spacing="6">
+                <Viewbox Stretch="Uniform">
+                    <shared:Artwork DeferOffscreen="True" Width="168" Height="168" CornerRadius="12" DecodeWidth="400"
+                                    RenderOptions.BitmapInterpolationMode="HighQuality"
+                                    SourceUri="{Binding Artwork}" Loader="{Binding Loader}" />
+                </Viewbox>
+                <TextBlock FontWeight="Medium" Text="{Binding Name}" TextTrimming="CharacterEllipsis"
+                           MaxLines="2" TextWrapping="Wrap" />
+                <TextBlock Classes="caption" Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis"
+                           IsVisible="{Binding Subtitle, Converter={x:Static converters:StringConverters.IsNotNullOrEmpty}}" />
+            </StackPanel>
+        </Button>
+    </DataTemplate>
+    <DataTemplate x:Key="DiscoverySong" x:DataType="vm:DiscoveryCard">
+        <Button Classes="ghost" Command="{Binding OpenCommand}" HorizontalAlignment="Stretch"
+                HorizontalContentAlignment="Stretch" Padding="6" ToolTip.Tip="{Binding Name}">
+            <Grid ColumnDefinitions="48,*" ColumnSpacing="11">
+                <shared:Artwork DeferOffscreen="True" Width="48" Height="48" CornerRadius="7"
+                                SourceUri="{Binding Artwork}" Loader="{Binding Loader}" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                    <TextBlock FontWeight="Medium" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Classes="caption" Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </Grid>
+        </Button>
+    </DataTemplate>
+
+    <DataTemplate x:Key="DiscoveryBanner" x:DataType="vm:DiscoveryShelf">
+        <Border Background="{DynamicResource Brush.AccentSoft}" CornerRadius="{DynamicResource Radius.Card}" ClipToBounds="True" Classes="discoveryBanner" Margin="5,0">
+            <Grid>
+                <Border Background="{DynamicResource Brush.SurfaceRaised}" IsVisible="{Binding IsRadio}" />
+                <Border Background="{DynamicResource Brush.PlaybackRow}" />
+                <Button Classes="feature" Command="{Binding OpenCommand}" ToolTip.Tip="{Binding Title}">
+                    <Grid ColumnDefinitions="*,0.92*" Margin="18,12,10,12">
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,8,32" Spacing="5">
+                            <TextBlock Text="{Binding Title}" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource Brush.Text}"
+                                       TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding Subtitle}" Classes="caption" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.DiscoveryEmpty}}"
+                                       Foreground="{DynamicResource Brush.Text}" IsVisible="{Binding IsEmpty}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.Retry}}" Foreground="{DynamicResource Brush.Text}"
+                                       IsVisible="{Binding HasFailed}" />
+                        </StackPanel>
+                        <Viewbox Grid.Column="1" Stretch="Uniform" VerticalAlignment="Center" MaxHeight="110">
+                            <Grid Width="168" Height="134">
+                                <Grid Width="128" Height="128" HorizontalAlignment="Right">
+                                    <Ellipse Fill="#1C1C23" />
+                                    <Ellipse Margin="5" Stroke="#42424A" />
+                                    <Ellipse Margin="11" Stroke="#373740" StrokeThickness="3" />
+                                    <Ellipse Margin="19" Stroke="#41414B" />
+                                    <Path Fill="#2AFFFFFF" Data="M64 64L122 37A64 64 0 0 1 127 74Z" />
+                                </Grid>
+                                <Border Width="134" Height="134" CornerRadius="9" BoxShadow="0 5 12 0 #45000000" HorizontalAlignment="Left">
+                                    <shared:Artwork CornerRadius="9" DecodeWidth="256" RenderOptions.BitmapInterpolationMode="HighQuality"
+                                                    SourceUri="{Binding Cover}" Loader="{Binding Loader}" />
+                                </Border>
+                            </Grid>
+                        </Viewbox>
+                    </Grid>
+                </Button>
+                <Button Classes="compact" CornerRadius="16" Background="{DynamicResource Brush.Text}" BorderThickness="0" Width="50"
+                        HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="18,0,0,14"
+                        Command="{Binding PlayAllCommand}" IsVisible="{Binding HasTracks}"
+                        AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.PlayAll}}">
+                    <Path Data="{StaticResource Icon.Playback.Play}" Stretch="Uniform" Width="14" Height="14" Fill="{DynamicResource Brush.Canvas}" />
+                </Button>
+                <ProgressBar IsVisible="{Binding IsLoading}" IsIndeterminate="True" VerticalAlignment="Bottom" />
+            </Grid>
+        </Border>
+    </DataTemplate>
+</ResourceDictionary>

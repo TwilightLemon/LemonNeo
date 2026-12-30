@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
@@ -110,6 +111,46 @@ internal sealed class KugouApiClient(HttpClient http, string mid)
     private static LemonNeoException VerificationRequired(bool web) => web
         ? new QrCodeLoginException(QrCodeLoginFailure.VerificationRequired)
         : new ProviderException("Kugou requires verification. Please sign in again.");
+
+    public Task<JsonElement> CloudPlaylistRequestAsync(string path, object body, KugouSession session,
+        CancellationToken cancellationToken) =>
+        SendCloudAsync(path, KugouCloudProtocol.CreateCloud(session, body), session, cancellationToken, false);
+
+    public Task<JsonElement> LegacyPlaylistRequestAsync(string path, object body, KugouSession session,
+        CancellationToken cancellationToken) =>
+        SendCloudAsync(path, KugouCloudProtocol.CreateLegacyPlaylist(session, body), session, cancellationToken, true);
+
+    private async Task<JsonElement> SendCloudAsync(string path, KugouCloudRequest payload, KugouSession session,
+        CancellationToken cancellationToken, bool legacy)
+    {
+        var query = string.Join('&', payload.Query.Select(pair => $"{pair.Key}={Uri.EscapeDataString(pair.Value)}"));
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(Gateway, path + "?" + query));
+        request.Content = new ByteArrayContent(payload.Body);
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
+        request.Headers.Add("x-router", "cloudlist.service.kugou.com");
+        foreach (var name in new[] { "mid", "dfid" })
+            request.Headers.Add(name, name == "mid" ? Mid : "-");
+        request.Headers.Add("clienttime", payload.Query["clienttime"]);
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.Unauthorized) throw new KugouSessionExpiredException();
+        if (!response.IsSuccessStatusCode)
+            throw new ProviderException($"Kugou {path} returned HTTP {(int)response.StatusCode}.");
+        if (response.Headers.Contains("ssa-code"))
+            throw new ProviderException("Kugou requires verification. Please sign in again.");
+        var raw = await response.Content.ReadAsByteArrayAsync(cancellationToken);
+        var text = legacy
+            ? KugouCloudProtocol.DecryptLegacyPlaylist(raw, payload.Md5Hex)
+            : KugouCloudProtocol.DecryptCloud(raw, payload);
+        JsonElement root;
+        try { root = JsonSerializer.Deserialize<JsonElement>(text, JsonOptions); }
+        catch (JsonException) { throw new ProviderException($"Kugou {path} returned an invalid response."); }
+        if (root.ValueKind != JsonValueKind.Object) throw new ProviderException($"Invalid Kugou {path} response.");
+        var status = root.Number("status");
+        var code = root.Number("error_code", "errcode") ?? 0;
+        if (!legacy && status == 0 || code != 0)
+            throw new ProviderException($"Kugou {path} rejected the playlist change.");
+        return root;
+    }
 }
 
 internal static class KugouJson

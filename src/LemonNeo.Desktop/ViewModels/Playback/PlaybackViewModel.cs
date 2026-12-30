@@ -5,6 +5,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
 using LemonNeo.Abstractions.Playback;
+using LemonNeo.Abstractions.Providers;
 using LemonNeo.Application.Playback;
 using LemonNeo.Desktop.Controls.Backgrounds;
 using LemonNeo.Core.Music;
@@ -34,6 +35,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
     private CancellationTokenSource? _artworkCancellation;
     private BackgroundArtworkFrame? _backgroundArtwork;
     private (long RequestId, string Error)? _notifiedPlaybackFailure;
+    private int _pendingUpdates;
     private Uri? _artworkUri;
     private bool _closing;
     private bool _isSourceDetailsOpen;
@@ -67,15 +69,18 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
                     _interaction.ExecuteAsync(PlaybackCommand.Next, cancellationToken: ct)), commandOptions);
         StopCommand = new AsyncRelayCommand(() => ExecutePlaybackAsync(ct => _session.StopAsync(ct), false),
             commandOptions);
-        CycleModeCommand =
-            new AsyncRelayCommand(
-                () => ExecutePlaybackAsync(
-                    ct => _session.SetModeAsync((PlaybackMode)(((int)Snapshot.Mode + 1) % 3), ct), false),
-                commandOptions);
+        CycleModeCommand = new AsyncRelayCommand(() => ExecutePlaybackAsync(ct =>
+        {
+            // Leaving FM restores the regular queue's mode without advancing it.
+            var mode = IsRadio ? Snapshot.Mode : (PlaybackMode)(((int)Snapshot.Mode + 1) % 3);
+            return _session.SetModeAsync(mode, ct);
+        }, false), commandOptions);
         ModeCommand = new AsyncRelayCommand<string>(
             mode => ExecutePlaybackAsync(ct => _session.SetModeAsync(Enum.Parse<PlaybackMode>(mode!), ct), false),
             commandOptions);
         _session.MetadataChanged += OnMetadataChanged;
+        _session.History.ReportFailed += OnReportFailed;
+        DismissRadioCommand = new AsyncRelayCommand(DismissRadioAsync, () => CanDismissRadio);
         _session.StateChanged += OnStateChanged;
         _session.TimelineChanged += OnTimelineChanged;
         _session.QueueChanged += OnQueueChanged;
@@ -132,10 +137,46 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
             _ => Snapshot.State.ToString()
         }];
 
-    public string ModeLabel => _text[Snapshot.Mode.ToString()];
-    public bool IsRepeatOne => Snapshot.Mode == PlaybackMode.RepeatOne;
-    public bool IsRepeatAll => Snapshot.Mode == PlaybackMode.RepeatAll;
-    public bool IsShuffle => Snapshot.Mode == PlaybackMode.Shuffle;
+    public string ModeLabel => Snapshot.IsRadio ? _text[LanguageManager.Keys.DiscoveryRadio] : _text[Snapshot.Mode.ToString()];
+    public bool IsRadio => Snapshot.IsRadio;
+    public bool ShowDismissRadio => Snapshot.RadioAccount.CanBeCanceled && !Snapshot.RadioAccount.IsCancellationRequested;
+    private DiscoveryAccount? RadioAccount => ShowDismissRadio
+        ? Context.DiscoveryAccounts.FirstOrDefault(a => a.Token == Snapshot.RadioAccount && a.IsValid &&
+            a.Provider.Id == Snapshot.CurrentTrack?.Id.ProviderId)
+        : null;
+    public bool CanDismissRadio => Snapshot.State is PlaybackState.Playing or PlaybackState.Paused &&
+        RadioAccount?.Provider is IRadioFeedbackProvider { State.UserId.Length: > 0 };
+    public string DismissRadioLabel => _text[RadioAccount?.Provider is IRadioFeedbackProvider
+        ? LanguageManager.Keys.DismissRadio : LanguageManager.Keys.RadioDismissUnavailable];
+    public AsyncRelayCommand DismissRadioCommand { get; }
+
+    private Task DismissRadioAsync() => ExecutePlaybackAsync(ct =>
+    {
+        var shown = Snapshot;
+        if (!CanDismissRadio || RadioAccount is not { Provider: IRadioFeedbackProvider provider } account ||
+            provider.State.UserId is not { Length: > 0 } userId || shown.CurrentTrack is not { } track ||
+            _session.DismissRadioTrack(shown, ct) is not { } advance) return Task.CompletedTask;
+        _ = DismissAsync();
+        return advance;
+
+        async Task DismissAsync()
+        {
+            try { await provider.DismissRecommendationAsync(userId, track.Id, account.Token); }
+            catch (Exception)
+            {
+                if (account.IsValid) Notify(NotificationLevel.Warning, LanguageManager.Keys.RadioDismissFailed, account.Name);
+            }
+        }
+    });
+
+    private void OnReportFailed(string name) => Dispatcher.UIThread.Post(() =>
+    {
+        if (!_closing) Notify(NotificationLevel.Warning, LanguageManager.Keys.ListeningFailed, name);
+    });
+
+    public bool IsRepeatOne => !IsRadio && Snapshot.Mode == PlaybackMode.RepeatOne;
+    public bool IsRepeatAll => !IsRadio && Snapshot.Mode == PlaybackMode.RepeatAll;
+    public bool IsShuffle => !IsRadio && Snapshot.Mode == PlaybackMode.Shuffle;
     public bool CanPrevious => CanControlPlayback && _interaction.Snapshot.Controls.HasFlag(PlaybackControls.Previous);
     public bool CanNext => CanControlPlayback && _interaction.Snapshot.Controls.HasFlag(PlaybackControls.Next);
     public bool CanTogglePlayback => CanControlPlayback && HasCurrentTrack && !IsLoading;
@@ -375,9 +416,12 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
 
     private void PostUpdate(PlaybackUpdateKind changes)
     {
+        // The session delivers each flag separately. Read its latest snapshot once per UI dispatch.
+        if (Interlocked.Or(ref _pendingUpdates, (int)changes) != 0) return;
         Dispatcher.UIThread.Post(() =>
         {
-            if (Context.IsInitialized && !_closing) ApplySnapshot(changes);
+            var pending = (PlaybackUpdateKind)Interlocked.Exchange(ref _pendingUpdates, 0);
+            if (Context.IsInitialized && !_closing) ApplySnapshot(pending);
         });
     }
 
@@ -386,6 +430,13 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
     private void ApplySnapshot(PlaybackUpdateKind changes)
     {
         Snapshot = _session.GetCurrentSnapshot();
+        if ((changes & (PlaybackUpdateKind.Metadata | PlaybackUpdateKind.State | PlaybackUpdateKind.Queue)) != 0)
+        {
+            OnPropertyChanged(nameof(ShowDismissRadio));
+            OnPropertyChanged(nameof(CanDismissRadio));
+            OnPropertyChanged(nameof(DismissRadioLabel));
+            DismissRadioCommand.NotifyCanExecuteChanged();
+        }
         if ((changes & PlaybackUpdateKind.Metadata) != 0)
         {
             if (!HasSourceDetails) IsSourceDetailsOpen = false;
@@ -426,7 +477,8 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
         var failure = (snapshot.RequestId, error);
         if (_notifiedPlaybackFailure == failure) return;
         _notifiedPlaybackFailure = failure;
-        Notify(NotificationLevel.Error, LanguageManager.Keys.OperationFailed, error);
+        var message = snapshot.Issue is { } issue ? _text["PlaybackIssue" + issue] : error;
+        Notify(NotificationLevel.Error, LanguageManager.Keys.OperationFailed, message);
     }
 
     private async Task ApplyVolumeAsync()
@@ -505,6 +557,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
         LoadedArtwork? loaded = null;
         try
         {
+            if (Snapshot.IsRadio && !_artwork.IsLoaded(uri, 512)) await Task.Delay(100, cancellationToken);
             loaded = await _artwork.LoadWithDataAsync(uri, cancellationToken);
             var bitmap = loaded?.Bitmap;
             Color? color = null;
@@ -585,7 +638,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
 
     private void RaiseQueueProperties()
     {
-        foreach (var name in new[] { nameof(ModeLabel), nameof(IsRepeatOne), nameof(IsRepeatAll), nameof(IsShuffle),
+        foreach (var name in new[] { nameof(ModeLabel), nameof(IsRadio), nameof(IsRepeatOne), nameof(IsRepeatAll), nameof(IsShuffle),
                      nameof(CanPrevious), nameof(CanNext), nameof(PlaybackDetails) }) OnPropertyChanged(name);
     }
 
@@ -612,6 +665,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
     protected override void RefreshLocalizedProperties()
     {
         base.RefreshLocalizedProperties();
+        OnPropertyChanged(nameof(DismissRadioLabel));
         RaisePlaybackProperties();
     }
 
@@ -619,6 +673,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
     {
         _closing = true;
         _session.MetadataChanged -= OnMetadataChanged;
+        _session.History.ReportFailed -= OnReportFailed;
         _session.StateChanged -= OnStateChanged;
         _session.TimelineChanged -= OnTimelineChanged;
         _session.QueueChanged -= OnQueueChanged;

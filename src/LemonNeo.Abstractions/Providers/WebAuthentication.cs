@@ -2,7 +2,11 @@ using System.Net;
 
 namespace LemonNeo.Abstractions.Providers;
 
-public sealed record WebLoginOption(string Name, Uri StartUri, Uri? CallbackUri = null);
+public sealed record WebLoginOption(string Name, Uri StartUri, Uri? CallbackUri = null)
+{
+    /// <summary>Set to false when the callback alone completes authorization.</summary>
+    public bool RequiresCookies { get; init; } = true;
+}
 
 public sealed record WebLoginRequest(WebLoginOption Option, Uri? Callback, IReadOnlyList<Cookie> Cookies);
 

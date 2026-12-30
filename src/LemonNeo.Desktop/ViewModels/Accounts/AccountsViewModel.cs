@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LemonNeo.Abstractions.Plugins;
 using LemonNeo.Abstractions.Providers;
+using LemonNeo.Desktop.Config;
 using LemonNeo.Desktop.Services;
 using LemonNeo.Desktop.ViewModels.Shared;
 using LemonNeo.Desktop.Views.Accounts;
@@ -35,6 +36,7 @@ public sealed partial class AccountsViewModel : PageViewModel
         LoginCommand = new AsyncRelayCommand(LoginAsync);
         WebLoginCommand = new AsyncRelayCommand(WebLoginAsync);
         LogoutCommand = new AsyncRelayCommand(LogoutAsync);
+        Context.AuthenticationChanged += OnAuthenticationChanged;
         RefreshServices();
     }
 
@@ -77,6 +79,30 @@ public sealed partial class AccountsViewModel : PageViewModel
         : "";
 
     public bool IsAuthenticated => Provider?.State.IsAuthenticated == true;
+    public bool SupportsListening => Provider is IListeningHistoryProvider && IsAuthenticated &&
+                                     !string.IsNullOrWhiteSpace(AccountId);
+
+    public bool Listening
+    {
+        get => Provider is IListeningHistoryProvider provider && SupportsListening &&
+               Context.Settings.Get<FeedbackPreferences>().For(provider.Id, AccountId).Listening;
+        set
+        {
+            if (!SupportsListening || Provider is not IListeningHistoryProvider provider || value == Listening) return;
+            var options = new AccountFeedbackOptions(provider.Id, AccountId, value);
+            Context.Settings.Apply<FeedbackPreferences>(settings => settings.Update(options));
+            Context.ConfigureHistory(provider);
+            OnPropertyChanged();
+            _ = SaveListeningAsync(provider.Descriptor.Name);
+        }
+    }
+
+    private async Task SaveListeningAsync(string name)
+    {
+        try { await _host.Settings.SaveAsync(); }
+        catch (Exception) { Notify(NotificationLevel.Warning, LanguageManager.Keys.FeedbackSaveFailed, name); }
+    }
+
     public string AuthenticationStatus => _text[IsAuthenticated
         ? LanguageManager.Keys.Authenticated
         : LanguageManager.Keys.NotAuthenticated];
@@ -226,6 +252,11 @@ public sealed partial class AccountsViewModel : PageViewModel
         });
     }
 
+    private void OnAuthenticationChanged(string providerId)
+    {
+        if (SelectedService?.Id == providerId) RaiseAccountProperties();
+    }
+
     private void RefreshServices()
     {
         var providers = _host.Get<IProviderRegistry>().Providers.Where(p => p is IAuthenticationProvider).ToArray();
@@ -246,6 +277,8 @@ public sealed partial class AccountsViewModel : PageViewModel
 
     private void RaiseAccountProperties()
     {
+        OnPropertyChanged(nameof(SupportsListening));
+        OnPropertyChanged(nameof(Listening));
         UpdateAvatar();
         foreach (var name in new[]
                  {
@@ -324,6 +357,7 @@ public sealed partial class AccountsViewModel : PageViewModel
     public override async ValueTask DisposeAsync()
     {
         _closing = true;
+        Context.AuthenticationChanged -= OnAuthenticationChanged;
         await _avatarLifetime.CancelAsync();
         await base.DisposeAsync();
         await Task.WhenAll(_avatarTasks);

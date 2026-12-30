@@ -87,6 +87,11 @@ public sealed class ArtworkService : IAsyncDisposable
     internal static bool CanLoad(Uri? uri) =>
         uri is { IsAbsoluteUri: true } && (uri.IsFile || uri.Scheme is "http" or "https");
 
+    internal bool IsLoaded(Uri uri, int width)
+    {
+        lock (_gate) return uri.IsAbsoluteUri && _images.ContainsKey((uri.AbsoluteUri, width));
+    }
+
     public async Task<LoadedArtwork?> LoadAsync(Uri uri, CancellationToken cancellationToken = default,
         int decodeWidth = 512)
     {

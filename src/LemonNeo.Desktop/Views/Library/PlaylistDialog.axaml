@@ -18,7 +18,21 @@
             Classes="section"
             Name="DialogHeading"
             Text="{Translate {x:Static i18n:LanguageManager+Keys.CreatePlaylist}}" />
-        <StackPanel IsVisible="{Binding IsNew}" Spacing="8">
+        <StackPanel IsVisible="{Binding HasDestinationChoice}" Spacing="6">
+            <TextBlock Classes="caption" Text="{Translate {x:Static i18n:LanguageManager+Keys.CreatePlaylistLocation}}" />
+            <ComboBox
+                HorizontalAlignment="Stretch"
+                ItemsSource="{Binding Destinations}"
+                Name="DestinationCombo"
+                SelectedItem="{Binding SelectedDestination, Mode=TwoWay}">
+                <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="libraryVm:PlaylistDestination">
+                        <TextBlock Text="{Binding Name}" />
+                    </DataTemplate>
+                </ComboBox.ItemTemplate>
+            </ComboBox>
+        </StackPanel>
+        <StackPanel IsVisible="{Binding IsLocalDestination}" Spacing="8">
             <Button
                 Click="OnImportFolder"
                 Content="{Translate {x:Static i18n:LanguageManager+Keys.ImportFromFolder}}"
@@ -51,7 +65,7 @@
             PlaceholderText="{Translate {x:Static i18n:LanguageManager+Keys.PlaylistDescriptionLabel}}"
             Text="{Binding Description}"
             TextWrapping="Wrap" />
-        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14" IsVisible="{Binding !IsNew}">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14" IsVisible="{Binding ShowArtworkEditor}">
             <sharedControls:Artwork
                 CornerRadius="8"
                 Height="72"

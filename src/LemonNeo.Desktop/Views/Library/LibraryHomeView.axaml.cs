@@ -13,6 +13,8 @@ public partial class LibraryHomeView : UserControl
     public LibraryHomeView()
     {
         InitializeComponent();
+        // Leave the banner actions above the floating playback bar on short windows.
+        SizeChanged += (_, e) => Classes.Set("short", e.NewSize.Height < 620);
         _clock.Tick += (_, _) => (DataContext as LibraryHomeViewModel)?.UpdateClock();
         Loaded += (_, _) => _clock.Start();
         Unloaded += (_, _) => _clock.Stop();

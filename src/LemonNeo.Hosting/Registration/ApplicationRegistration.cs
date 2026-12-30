@@ -24,6 +24,9 @@ internal static class ApplicationRegistration
             provider.GetRequiredService<ILogger<FolderImportService>>()));
         services.AddSingleton<ImportService>();
         services.AddSingleton<PlaylistSyncService>();
+        services.AddSingleton<PlaylistRecordingResolver>();
+        services.AddSingleton<PlaylistEditingService>();
+        services.AddSingleton<FavoriteService>();
         services.AddSingleton<LocalMusicImportService>();
         services.AddSingleton<SearchService>();
         services.AddSingleton<TrackLookupService>();
