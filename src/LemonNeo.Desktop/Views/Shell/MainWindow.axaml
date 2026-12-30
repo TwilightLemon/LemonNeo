@@ -523,6 +523,7 @@
         <Border
             BoxShadow="0 4 18 0 #34000000"
             Classes.lyricsExpanded="{Binding IsLyricsExpanded}"
+			Background="Transparent"
             CornerRadius="36"
             Margin="20,0,20,20"
             MaxWidth="860"

@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
         <OutputType>WinExe</OutputType>
         <ApplicationIcon>Resources/Icons/App.ico</ApplicationIcon>
@@ -25,6 +25,7 @@
         <ProjectReference Include="../LemonNeo.Core/LemonNeo.Core.csproj" />
         <ProjectReference Include="../MouseWheelScrolling.Avalonia/MouseWheelScrolling.Avalonia.csproj" />
         <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="10.0.13" />
+        <PackageReference Include="OpenDevTools.Avalonia" Version="1.0.0" />
     </ItemGroup>
     <ItemGroup>
       <Folder Include="Properties\" />

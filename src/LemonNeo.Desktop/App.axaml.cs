@@ -8,6 +8,7 @@ using CommunityToolkit.Mvvm.Input;
 using LemonNeo.Desktop.Services;
 using LemonNeo.Desktop.Views.Shell;
 using LemonNeo.Hosting;
+using OpenDevTools.Avalonia;
 
 namespace LemonNeo.Desktop;
 
@@ -92,5 +93,9 @@ public class App : Avalonia.Application
         }
 
         base.OnFrameworkInitializationCompleted();
+
+#if DEBUG
+        this.AttachDevTools();
+#endif
     }
 }
