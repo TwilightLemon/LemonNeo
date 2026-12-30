@@ -134,7 +134,6 @@ dotnet run --project src/LemonNeo.Desktop
 | `LemonNeo.Plugin.Kugou` | 酷狗音乐用户歌单、曲库搜索、推荐与授权播放 | 全部 |
 | `LemonNeo.Plugin.GdStudioNetease` | 备用的网易云音乐播放音源 | 全部 |
 | `LemonNeo.Plugin.Lyricify` | 歌词 | 全部 |
-| `LemonNeo.Plugin.MockMusic` | 面向插件开发者的示例实现 | 全部 |
 
 在「账号 → Kugou Music → 扫码登录」中使用酷狗概念版扫码，在手机上确认授权。
 登录后进入「歌单导入」，可以查看喜欢的音乐、自建和收藏的歌单、收藏及购买的专辑。选中后点击播放图标即可播放，也可以一次性导入或跟随来源更新。

@@ -263,7 +263,6 @@ Notes for plugin authors:
 - Plugins are expected to shut down cleanly: unsubscribe from `IPlaybackInteraction` events,
   cancel outstanding work, and release resources. Subscribers must return promptly since events can
   arrive on background threads.
-- `LemonNeo.Plugin.MockMusic` is a small reference implementation to start from.
 
 ## Built-in plugins
 
@@ -277,7 +276,6 @@ Notes for plugin authors:
 | `LemonNeo.Plugin.GdStudioNetease` | Alternative Netease playback source | all |
 | `LemonNeo.Plugin.Lyricify` | Lyrics | all |
 | `LemonNeo.Plugin.LyricEffects` | Optional desktop lyric animations | all desktop platforms |
-| `LemonNeo.Plugin.MockMusic` | Reference implementation for plugin authors | all |
 
 The first-party plugins are built and deployed into the host's `plugins/` directory automatically by
 `build/LemonNeo.Plugins.props` and `build/LemonNeo.Plugins.targets`. Pass

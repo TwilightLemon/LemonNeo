@@ -134,7 +134,6 @@ Metadata is not tied to whichever service a track came from:
 | `LemonNeo.Plugin.Kugou` | Kugou Music library, catalogue, recommendations and authorized playback | all |
 | `LemonNeo.Plugin.GdStudioNetease` | Alternative Netease playback source | all |
 | `LemonNeo.Plugin.Lyricify` | Lyrics | all |
-| `LemonNeo.Plugin.MockMusic` | Reference implementation for plugin authors | all |
 
 In **Accounts → Kugou Music**, scan the sign-in code with 酷狗概念版 and confirm on your phone.
 Open **Import playlists** to play or import your playlists, saved albums and purchased albums.
