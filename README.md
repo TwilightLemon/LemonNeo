@@ -85,7 +85,7 @@ Linked playlists you own support renaming, description changes, adding and remov
 
 Enable **Share listening history** in **Accounts** separately for each login. It is off by default. Only the service that provided the audio receives new listening sessions. Local files, cached audio and preloads are excluded. Kugou receives a timestamp and play count. Netease and QQ Music receive the time actually heard.
 
-In Netease Personal FM, **Not interested** sends feedback to the station and skips the song. Ordinary skips and heart removals send no such feedback. Use the top search box for online search.
+In Kugou and Netease Personal FM, **Dislike** sends feedback to the station and skips the song. The button is disabled for QQ Music. Ordinary skips and heart removals send no such feedback. Use the top search box for online search.
 
 ### Multi-source playback
 

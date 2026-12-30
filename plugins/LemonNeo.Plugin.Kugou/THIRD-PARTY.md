@@ -1,7 +1,7 @@
 # Kugou Music User Library
 
 Protocol and request formatting adapted from [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi/tree/795b67b58a050c4411bc12dd746118f5031ebf4c).
-[EchoMusic](https://github.com/hoowhoami/EchoMusic) was consulted for the sign-in and playback workflows.
+[EchoMusic](https://github.com/hoowhoami/EchoMusic) was consulted for sign-in, playback and [Personal FM feedback](https://github.com/hoowhoami/EchoMusic/blob/HEAD/src/renderer/stores/playlist/personalFmActions.ts).
 Neither application is bundled or required at runtime.
 
 [QRCoder 1.9.0](https://www.nuget.org/packages/QRCoder/1.9.0) renders the official sign-in

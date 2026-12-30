@@ -611,11 +611,12 @@
                             <Path Classes="icon" Data="{StaticResource Icon.Heart}" />
                         </Button>
                         <Button
-                            AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.DismissRadio}}"
+                            AutomationProperties.Name="{Binding Playback.DismissRadioLabel}"
                             Classes="ghost icon compact"
                             Command="{Binding Playback.DismissRadioCommand}"
-                            IsVisible="{Binding Playback.CanDismissRadio}"
-                            ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.DismissRadio}}">
+                            Name="DismissRadioButton"
+                            IsVisible="{Binding Playback.ShowDismissRadio}"
+                            ToolTip.Tip="{Binding Playback.DismissRadioLabel}">
                             <Path Classes="icon" Data="{StaticResource Icon.NotInterested}" />
                         </Button>
                         <Button

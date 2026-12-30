@@ -6,9 +6,17 @@ using LemonNeo.Core.Music;
 
 namespace LemonNeo.Plugin.Kugou;
 
-public sealed partial class KugouUserPlugin : IListeningHistoryProvider
+public sealed partial class KugouUserPlugin : IListeningHistoryProvider, IRadioFeedbackProvider
 {
     public string PlaybackProviderId => "kugou-playback";
+
+    public Task DismissRecommendationAsync(string userId, MusicItemId song, CancellationToken cancellationToken) =>
+        WithSessionAsync(async (session, ct) =>
+        {
+            if (session.UserId != userId || song.ProviderId != ProviderId || string.IsNullOrWhiteSpace(song.RemoteId))
+                throw new ProviderException("Invalid Kugou radio recommendation.");
+            return ConfirmFeedback(await RequestRadioAsync(session, ct, song.RemoteId));
+        }, cancellationToken, replayAfterRenewal: false);
 
     public Task ReportListeningAsync(string userId, ListeningRecord record, CancellationToken cancellationToken) =>
         WithSessionAsync(async (session, ct) =>

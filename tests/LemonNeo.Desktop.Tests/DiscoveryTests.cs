@@ -674,6 +674,37 @@ public sealed class DiscoveryTests(AvaloniaFixture fixture)
         }, restored: true);
 
     [Fact]
+    public Task RadioWithoutFeedbackShowsDisabledButtonOnlyForRecommendations() =>
+        WithShell(async (window, shell, providers) =>
+        {
+            var session = shell.SharedContext.Host.Get<PlaybackSessionService>();
+            var account = shell.Navigation.DiscoveryAccounts.Single(a => a.Provider == providers[2]);
+            var button = window.FindControl<Button>("DismissRadioButton")!;
+            Assert.False(button.IsVisible);
+            var song = providers[2].Song(1);
+            var radio = session.PlayRadioAsync([song, providers[2].Song(2)],
+                _ => Task.FromResult<IReadOnlyList<Track>>([]), account.Token);
+            Task? next = null;
+            try
+            {
+                await WaitUntilAsync(() => button.IsVisible);
+                Assert.False(button.IsEffectivelyEnabled);
+                Assert.False(button.Command!.CanExecute(null));
+                Assert.Equal(shell.SharedContext.Text[LanguageManager.Keys.RadioDismissUnavailable], ToolTip.GetTip(button));
+                await session.InsertQueueItemsAsync([new() { Track = song }], next: true);
+                next = session.NextAsync();
+                await WaitUntilAsync(() => !button.IsVisible);
+                Assert.Equal(song.Id, session.Snapshot.CurrentTrack?.Id);
+            }
+            finally
+            {
+                await session.ClearQueueAsync();
+                await ObserveAsync(radio);
+                if (next is not null) await ObserveAsync(next);
+            }
+        }, preferred: "qqmusic");
+
+    [Fact]
     public Task DismissalBelongsToOneRadioEntryAndCannotSkipAnInsertedCopy() =>
         WithShell(async (_, shell, providers) =>
         {

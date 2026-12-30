@@ -19,6 +19,28 @@ public sealed partial class KugouUserPlugin
     public Task<DiscoveryResult> GetSectionAsync(DiscoverySection section, CancellationToken cancellationToken = default) =>
         WithSessionAsync((session, ct) => ReadSectionAsync(section, session, ct), cancellationToken);
 
+    private Task<JsonElement> RequestRadioAsync(KugouSession session, CancellationToken ct, string? dismissedId = null)
+    {
+        var time = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var userId = long.Parse(session.UserId, CultureInfo.InvariantCulture);
+        var body = new Dictionary<string, object>
+        {
+            ["appid"] = KugouRequestSigner.AppId, ["clientver"] = KugouRequestSigner.ClientVersion,
+            ["mid"] = Api.Mid, ["clienttime"] = time, ["key"] = KugouRequestSigner.MetadataKey(time),
+            ["userid"] = userId, ["kguid"] = userId, ["token"] = session.Token, ["platform"] = "ios",
+            ["action"] = dismissedId is null ? "play" : "garbage", ["mode"] = "normal",
+            ["area_code"] = 1, ["m_type"] = 1, ["remain_songcnt"] = 0, ["recommend_source_locked"] = 0,
+            ["song_pool_id"] = 0, ["callerid"] = 0, ["is_overplay"] = 0
+        };
+        if (dismissedId is not null)
+        {
+            if (KugouTrackMapper.ValidHash(dismissedId)) body["hash"] = dismissedId.ToLowerInvariant();
+            else if (KugouTrackMapper.ValidId(dismissedId)) body["songid"] = dismissedId;
+            else throw new ProviderException("Invalid Kugou radio song ID.");
+        }
+        return Api.RequestAsync("v2/personal_recommend", ct, "persnfm.service.kugou.com", body: body, session: session);
+    }
+
     private async Task<DiscoveryResult> ReadSectionAsync(DiscoverySection section, KugouSession session, CancellationToken ct)
     {
         var userId = long.Parse(session.UserId, CultureInfo.InvariantCulture);
@@ -33,15 +55,7 @@ public sealed partial class KugouUserPlugin
                 songs = root.Field("data").Field("song_list");
                 break;
             case DiscoveryKind.Radio:
-                var time = now.ToUnixTimeMilliseconds();
-                root = await Api.RequestAsync("v2/personal_recommend", ct, "persnfm.service.kugou.com", body: new
-                {
-                    appid = KugouRequestSigner.AppId, clientver = KugouRequestSigner.ClientVersion,
-                    mid = Api.Mid, clienttime = time, key = KugouRequestSigner.MetadataKey(time),
-                    userid = userId, kguid = userId, token = session.Token, platform = "ios",
-                    action = "play", mode = "normal", area_code = 1, m_type = 1, remain_songcnt = 0,
-                    recommend_source_locked = 0, song_pool_id = 0, callerid = 0, is_overplay = 0
-                }, session: session);
+                root = await RequestRadioAsync(session, ct);
                 songs = root.Field("data").Field("song_list");
                 break;
             case DiscoveryKind.Charts when section.Id is null:

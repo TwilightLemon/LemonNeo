@@ -80,7 +80,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
             commandOptions);
         _session.MetadataChanged += OnMetadataChanged;
         _session.History.ReportFailed += OnReportFailed;
-        DismissRadioCommand = new AsyncRelayCommand(DismissRadioAsync);
+        DismissRadioCommand = new AsyncRelayCommand(DismissRadioAsync, () => CanDismissRadio);
         _session.StateChanged += OnStateChanged;
         _session.TimelineChanged += OnTimelineChanged;
         _session.QueueChanged += OnQueueChanged;
@@ -139,18 +139,21 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
 
     public string ModeLabel => Snapshot.IsRadio ? _text[LanguageManager.Keys.DiscoveryRadio] : _text[Snapshot.Mode.ToString()];
     public bool IsRadio => Snapshot.IsRadio;
-    private DiscoveryAccount? RadioAccount => Snapshot.RadioAccount.CanBeCanceled &&
-        Snapshot.State is PlaybackState.Playing or PlaybackState.Paused
+    public bool ShowDismissRadio => Snapshot.RadioAccount.CanBeCanceled && !Snapshot.RadioAccount.IsCancellationRequested;
+    private DiscoveryAccount? RadioAccount => ShowDismissRadio
         ? Context.DiscoveryAccounts.FirstOrDefault(a => a.Token == Snapshot.RadioAccount && a.IsValid &&
-            a.Provider is IRadioFeedbackProvider && a.Provider.Id == Snapshot.CurrentTrack?.Id.ProviderId)
+            a.Provider.Id == Snapshot.CurrentTrack?.Id.ProviderId)
         : null;
-    public bool CanDismissRadio => RadioAccount?.Provider.State.UserId is { Length: > 0 };
+    public bool CanDismissRadio => Snapshot.State is PlaybackState.Playing or PlaybackState.Paused &&
+        RadioAccount?.Provider is IRadioFeedbackProvider { State.UserId.Length: > 0 };
+    public string DismissRadioLabel => _text[RadioAccount?.Provider is IRadioFeedbackProvider
+        ? LanguageManager.Keys.DismissRadio : LanguageManager.Keys.RadioDismissUnavailable];
     public AsyncRelayCommand DismissRadioCommand { get; }
 
     private Task DismissRadioAsync() => ExecutePlaybackAsync(ct =>
     {
         var shown = Snapshot;
-        if (RadioAccount is not { Provider: IRadioFeedbackProvider provider } account ||
+        if (!CanDismissRadio || RadioAccount is not { Provider: IRadioFeedbackProvider provider } account ||
             provider.State.UserId is not { Length: > 0 } userId || shown.CurrentTrack is not { } track ||
             _session.DismissRadioTrack(shown, ct) is not { } advance) return Task.CompletedTask;
         _ = DismissAsync();
@@ -428,7 +431,12 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
     {
         Snapshot = _session.GetCurrentSnapshot();
         if ((changes & (PlaybackUpdateKind.Metadata | PlaybackUpdateKind.State | PlaybackUpdateKind.Queue)) != 0)
+        {
+            OnPropertyChanged(nameof(ShowDismissRadio));
             OnPropertyChanged(nameof(CanDismissRadio));
+            OnPropertyChanged(nameof(DismissRadioLabel));
+            DismissRadioCommand.NotifyCanExecuteChanged();
+        }
         if ((changes & PlaybackUpdateKind.Metadata) != 0)
         {
             if (!HasSourceDetails) IsSourceDetailsOpen = false;
@@ -657,6 +665,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
     protected override void RefreshLocalizedProperties()
     {
         base.RefreshLocalizedProperties();
+        OnPropertyChanged(nameof(DismissRadioLabel));
         RaisePlaybackProperties();
     }
 
