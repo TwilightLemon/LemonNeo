@@ -11,7 +11,8 @@ using LemonNeo.Core.Music;
 
 namespace LemonNeo.Plugin.AppleMusic;
 
-public sealed class AppleMusicPlugin : ILemonPlugin, IMusicProvider, IWebAuthenticationProvider, IPlaylistProvider
+public sealed partial class AppleMusicPlugin : ILemonPlugin, IWebAuthenticationProvider, IEditablePlaylistProvider,
+    IPagedSearchProvider, ICatalogProvider, IPlaylistSearchProvider, ITrackLookupProvider, IArtistTrackProvider
 {
     private const string SessionKey = "apple-music-web";
     private static readonly WebLoginOption Login = new("Apple Music", new Uri("https://music.apple.com/"));
@@ -23,7 +24,7 @@ public sealed class AppleMusicPlugin : ILemonPlugin, IMusicProvider, IWebAuthent
 
     public PluginDescriptor Descriptor { get; } = new("LemonNeo.Plugin.AppleMusic", "Apple Music", "1.0.0");
     public string Id => MusicIdNamespaces.AppleMusic;
-    ProviderDescriptor IMusicProvider.Descriptor => new("Apple Music", "Import Apple Music library playlists.");
+    ProviderDescriptor IMusicProvider.Descriptor => new("Apple Music", "Search Apple Music and manage library playlists and favorites.");
     public AuthenticationState State => _session?.State ?? new AuthenticationState(false);
 
     public ValueTask InitializeAsync(IPluginContext context, CancellationToken cancellationToken) =>
@@ -134,6 +135,8 @@ public sealed class AppleMusicPlugin : ILemonPlugin, IMusicProvider, IWebAuthent
 
     public async Task<RemotePlaylist?> GetPlaylistAsync(string playlistId, CancellationToken cancellationToken = default)
     {
+        if (playlistId.StartsWith(AppleMusicClient.PublicPrefix, StringComparison.Ordinal))
+            return await CatalogClient.GetPublicPlaylistAsync(playlistId, cancellationToken);
         var session = Current;
         var result = await session.Client.GetPlaylistAsync(playlistId, cancellationToken);
         if (!ReferenceEquals(session, _session)) throw new ProviderException("Apple Music account changed.");

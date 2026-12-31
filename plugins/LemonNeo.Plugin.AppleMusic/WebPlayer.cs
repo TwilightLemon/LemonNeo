@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using LemonNeo.Core.Exceptions;
@@ -12,28 +13,37 @@ internal sealed partial class WebPlayer(HttpClient http)
 {
     private static readonly Uri Site = new("https://music.apple.com/");
     internal static readonly Uri Api = new("https://amp-api.music.apple.com/v1/me/");
+    internal static readonly Uri Catalog = new("https://amp-api.music.apple.com/v1/catalog/");
     private readonly SemaphoreSlim _gate = new(1, 1);
     private string? _authorization;
     private DateTimeOffset _refreshAt;
 
-    internal async Task<HttpResponseMessage> GetAsync(Uri url, string userToken, string? storefront, CancellationToken ct)
+    internal async Task<HttpResponseMessage> SendAsync(HttpMethod method, Uri url, string? userToken,
+        string? storefront, CancellationToken ct, object? body = null)
     {
-        if (!Api.IsBaseOf(url) || url.UserInfo.Length > 0)
-            throw new ProviderException("Invalid Apple Music library address.");
+        var personal = Api.IsBaseOf(url);
+        if (url.UserInfo.Length > 0 || !personal && (method != HttpMethod.Get || !Catalog.IsBaseOf(url)))
+            throw new ProviderException("Invalid Apple Music address.");
+        if (personal && string.IsNullOrEmpty(userToken))
+            throw new ProviderException("Sign in to Apple Music first.");
 
         string? rejected = null;
         for (var attempt = 0; ; attempt++)
         {
             var bearer = await GetAuthorizationAsync(rejected, ct);
-            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            using var request = new HttpRequestMessage(method, url);
+            if (body is not null) request.Content = JsonContent.Create(body);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
             request.Headers.Add("Origin", Site.GetLeftPart(UriPartial.Authority));
             request.Headers.Referrer = Site;
             request.Headers.Accept.ParseAdd("application/json");
-            request.Headers.Add("Cookie", $"media-user-token={userToken}" +
-                (storefront is null ? "" : $"; itcouid={storefront}"));
+            if (personal)
+                request.Headers.Add("Cookie", $"media-user-token={userToken}" +
+                    (storefront is null ? "" : $"; itcouid={storefront}"));
             var response = await http.SendAsync(request, ct);
-            if (response.StatusCode != HttpStatusCode.Unauthorized || attempt != 0) return response;
+            // Never replay a write, even if authorization changed during the request.
+            if (method != HttpMethod.Get || response.StatusCode != HttpStatusCode.Unauthorized || attempt != 0)
+                return response;
             response.Dispose();
             rejected = bearer;
         }

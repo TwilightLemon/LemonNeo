@@ -148,14 +148,16 @@ Metadata is not tied to whichever service a track came from:
 | `LemonNeo.Plugin.Netease` | Netease Cloud Music library, recommendations and authorized playback | all |
 | `LemonNeo.Plugin.QqMusic` | QQ Music library and recommendations | all |
 | `LemonNeo.Plugin.Kugou` | Kugou Music library, catalogue, recommendations and authorized playback | all |
-| `LemonNeo.Plugin.AppleMusic` | Apple Music web sign-in, library playlist import and one-way sync | Windows, macOS |
+| `LemonNeo.Plugin.AppleMusic` | Apple Music search, web sign-in, playlist editing and favorites | Windows, macOS |
 | `LemonNeo.Plugin.GdStudioNetease` | Alternative Netease playback source | all |
 | `LemonNeo.Plugin.Lyricify` | Lyrics | all |
 
-Sign in on the Apple Music website under **Accounts → Apple Music → Sign in**. Then choose
-**Import playlists → Apple Music** to import a library playlist once or follow its changes.
-No developer token setup is required. The plugin depends on the Apple Music web player.
-Apple Music audio playback and online editing are currently unavailable.
+Search Apple Music songs, albums, artists and public playlists without signing in.
+Under **Accounts → Apple Music → Sign in**, connect your library. Choose **Import playlists → Apple Music**
+and enable sync to edit playlists you own. Sync existing mirrors once to refresh permissions.
+Public and followed playlists remain read-only. In the playlist picker, select the heart beside
+**Favorite Songs** to use it as your quick-favorite target. The plugin uses the Apple Music web
+player and requires no developer token setup. Apple Music audio playback is currently unavailable.
 
 In **Accounts → Kugou Music**, scan the sign-in code with 酷狗概念版 and confirm on your phone.
 Open **Import playlists** to play or import your playlists, saved albums and purchased albums.

@@ -1,0 +1,213 @@
+using System.Globalization;
+using System.Text.Json;
+using LemonNeo.Abstractions.Providers;
+using LemonNeo.Core.Exceptions;
+using LemonNeo.Core.Music;
+
+namespace LemonNeo.Plugin.AppleMusic;
+
+public sealed partial class AppleMusicPlugin
+{
+    public IReadOnlyCollection<string> SearchNamespaces { get; } = [MusicIdNamespaces.AppleMusic];
+    public int SearchPageSize => 25;
+
+    private AppleMusicClient CatalogClient => _session?.Client ?? new AppleMusicClient(_player, null);
+
+    public async Task<SearchResult> SearchAsync(SearchRequest request, CancellationToken cancellationToken = default) =>
+        new(Id, await CatalogClient.SearchSongsAsync(request, cancellationToken));
+
+    public Task<IReadOnlyList<Album>> SearchAlbumsAsync(SearchRequest request, CancellationToken cancellationToken = default) =>
+        CatalogClient.SearchAlbumsAsync(request, cancellationToken);
+
+    public Task<IReadOnlyList<Artist>> SearchArtistsAsync(SearchRequest request, CancellationToken cancellationToken = default) =>
+        CatalogClient.SearchArtistsAsync(request, cancellationToken);
+
+    public Task<IReadOnlyList<RemotePlaylistSummary>> SearchPlaylistsAsync(SearchRequest request,
+        CancellationToken cancellationToken = default) => CatalogClient.SearchPlaylistsAsync(request, cancellationToken);
+
+    public Task<Track?> GetTrackAsync(string trackId, CancellationToken cancellationToken = default) =>
+        CatalogClient.GetTrackAsync(trackId, cancellationToken);
+
+    public Task<AlbumDetail?> GetAlbumAsync(string albumId, CancellationToken cancellationToken = default) =>
+        CatalogClient.GetAlbumAsync(albumId, cancellationToken);
+
+    public Task<Artist?> GetArtistAsync(string artistId, CancellationToken cancellationToken = default) =>
+        CatalogClient.GetArtistAsync(artistId, cancellationToken);
+
+    public Task<ArtistTrackPage> GetArtistTracksAsync(string artistId, int page,
+        CancellationToken cancellationToken = default) => CatalogClient.GetArtistTracksAsync(artistId, page, cancellationToken);
+}
+
+internal sealed partial class AppleMusicClient
+{
+    internal const string PublicPrefix = "catalog:";
+    private const string SongIncludes = "include[songs]=artists,albums";
+    private sealed record SearchResponse(Dictionary<string, Page>? Results);
+
+    private Uri Catalog
+    {
+        get
+        {
+            var country = storefront ?? RegionInfo.CurrentRegion.TwoLetterISORegionName;
+            if (country.Length != 2 || !country.All(char.IsAsciiLetter) || country == "IV") country = "us";
+            return new Uri(WebPlayer.Catalog, country.ToLowerInvariant() + "/");
+        }
+    }
+
+    internal Task<IReadOnlyList<Track>> SearchSongsAsync(SearchRequest request, CancellationToken ct) =>
+        SearchAsync(request, "songs", ToTrack, ct);
+
+    internal Task<IReadOnlyList<Artist>> SearchArtistsAsync(SearchRequest request, CancellationToken ct) =>
+        SearchAsync(request, "artists", ToArtist, ct);
+
+    internal Task<IReadOnlyList<Album>> SearchAlbumsAsync(SearchRequest request, CancellationToken ct) =>
+        SearchAsync(request, "albums", ToAlbum, ct);
+
+    internal Task<IReadOnlyList<RemotePlaylistSummary>> SearchPlaylistsAsync(SearchRequest request, CancellationToken ct) =>
+        SearchAsync(request, "playlists", item => new RemotePlaylistSummary(PublicPrefix + item.Id,
+            Name(item), item.Attributes?.TrackCount) { ArtworkUri = Cover(item.Attributes?.Artwork) }, ct);
+
+    private async Task<IReadOnlyList<T>> SearchAsync<T>(SearchRequest request, string type, Func<Resource, T> convert,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(request.Keyword) || request.Limit <= 0 ||
+            request.SourceNamespace is { Length: > 0 } ns && !ns.Equals(Apple, StringComparison.OrdinalIgnoreCase))
+            return [];
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(request.Page);
+        var offset = (long)(request.Page - 1) * request.Limit;
+        var term = Uri.EscapeDataString(request.Keyword.Trim());
+        var include = type switch { "songs" => "&" + SongIncludes, "albums" => "&include[albums]=artists", _ => "" };
+        var results = new List<T>();
+        while (results.Count < request.Limit)
+        {
+            var limit = Math.Min(25, request.Limit - results.Count);
+            var uri = new Uri(Catalog, $"search?term={term}&types={type}&limit={limit}&offset={offset}{include}");
+            using var response = await player.SendAsync(HttpMethod.Get, uri, null, null, ct);
+            var search = await ReadAsync<SearchResponse>(response, ct);
+            if (search.Results is null) throw InvalidResponse();
+            if (!search.Results.TryGetValue(type, out var page)) break;
+            if (page?.Data is null) throw InvalidResponse();
+            foreach (var item in page.Data.Take(limit))
+            {
+                if (item?.Type != type || !ValidId(item.Id)) throw InvalidResponse();
+                results.Add(convert(item));
+            }
+            if (page.Data.Length == 0 || string.IsNullOrEmpty(page.Next)) break;
+            offset += page.Data.Length;
+        }
+        return results;
+    }
+
+    private Uri ItemUri(string type, string id) => ValidId(id) ? new Uri(Catalog, $"{type}/{id}")
+        : throw new ProviderException("Invalid Apple Music catalog ID.");
+
+    private async Task<Resource?> SingleAsync(Uri uri, string type, string id, CancellationToken ct)
+    {
+        var page = await GetAsync(uri, ct, allowMissing: true);
+        if (page is null || page.Data is []) return null;
+        return page.Data is [{ } item] && item.Type == type && item.Id == id ? item : throw InvalidResponse();
+    }
+
+    internal async Task<Track?> GetTrackAsync(string id, CancellationToken ct)
+    {
+        if (!ValidId(id)) return null;
+        var library = id.StartsWith("i.", StringComparison.Ordinal);
+        var uri = library ? new Uri(WebPlayer.Api, $"library/songs/{id}?include=catalog")
+                          : new Uri($"{ItemUri("songs", id)}?include=artists,albums");
+        var item = await SingleAsync(uri, library ? "library-songs" : "songs", id, ct);
+        return item is null ? null : ToTrack(item);
+    }
+
+    internal async Task<Artist?> GetArtistAsync(string id, CancellationToken ct)
+    {
+        var item = await SingleAsync(ItemUri("artists", id), "artists", id, ct);
+        return item is null ? null : ToArtist(item);
+    }
+
+    internal async Task<ArtistTrackPage> GetArtistTracksAsync(string id, int page, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(page);
+        var url = new Uri($"{ItemUri("artists", id)}/view/top-songs?limit=20&offset={(page - 1L) * 20}&{SongIncludes}");
+        var result = await GetAsync(url, ct) ?? throw InvalidResponse();
+        return new ArtistTrackPage(result.Data.Select(ToTrack).ToArray(), !string.IsNullOrEmpty(result.Next))
+            { TotalCount = result.Meta?.Total };
+    }
+
+    internal async Task<AlbumDetail?> GetAlbumAsync(string id, CancellationToken ct)
+    {
+        var uri = ItemUri("albums", id);
+        var item = await SingleAsync(new Uri($"{uri}?include=tracks,artists&{SongIncludes}"), "albums", id, ct);
+        if (item is null) return null;
+        var album = ToAlbum(item);
+        var tracks = await CatalogTracksAsync(uri, item, ct);
+        return new AlbumDetail(album, tracks.Select(t => t with
+        {
+            Album = new AlbumRef { Id = album.Id, Title = album.Title },
+            ArtworkUri = t.ArtworkUri ?? album.ArtworkUri
+        }).ToArray(), Description(item.Attributes!.EditorialNotes));
+    }
+
+    internal async Task<RemotePlaylist?> GetPublicPlaylistAsync(string id, CancellationToken ct)
+    {
+        var raw = id[PublicPrefix.Length..];
+        var uri = ItemUri("playlists", raw);
+        var item = await SingleAsync(new Uri($"{uri}?include=tracks&{SongIncludes}"), "playlists", raw, ct);
+        if (item is null) return null;
+        return new RemotePlaylist
+        {
+            ProviderId = Apple, Id = id, Name = Name(item), ArtworkUri = Cover(item.Attributes!.Artwork),
+            Description = Description(item.Attributes.Description), Tracks = await CatalogTracksAsync(uri, item, ct),
+            IsComplete = true
+        };
+    }
+
+    private async Task<IReadOnlyList<Track>> CatalogTracksAsync(Uri uri, Resource item, CancellationToken ct)
+    {
+        var tracks = new List<Track>();
+        await foreach (var track in ReadAllAsync(new Uri($"{uri}/tracks?{SongIncludes}"), ct,
+                           item.Relationships?.Tracks, SongIncludes))
+            tracks.Add(ToTrack(track));
+        if (item.Attributes?.TrackCount is { } count && count != tracks.Count) throw InvalidResponse();
+        return tracks;
+    }
+
+    private static string Name(Resource item) =>
+        !string.IsNullOrWhiteSpace(item.Attributes?.Name) ? item.Attributes.Name : throw InvalidResponse();
+
+    private static Artist ToArtist(Resource item) => new()
+    {
+        Id = new MusicItemId(Apple, item.Id), Name = Name(item), ArtworkUri = Cover(item.Attributes!.Artwork),
+        Biography = Description(item.Attributes.EditorialNotes)
+    };
+
+    private static Album ToAlbum(Resource item) => new()
+    {
+        Id = new MusicItemId(Apple, item.Id), Title = Name(item), ArtworkUri = Cover(item.Attributes!.Artwork),
+        Artists = Credits(item, item.Attributes.ArtistName),
+        ReleaseDate = DateOnly.TryParseExact(item.Attributes.ReleaseDate, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+            DateTimeStyles.None, out var date) ? date : null
+    };
+
+    private static IReadOnlyList<ArtistRef> Credits(Resource item, string? fallback)
+    {
+        var artists = item.Relationships?.Artists?.Data ?? [];
+        var credits = artists.Where(a => a?.Type == "artists" && ValidId(a.Id) && !string.IsNullOrWhiteSpace(a.Attributes?.Name))
+            .Select(a => new ArtistRef { Name = a.Attributes!.Name!, Id = new MusicItemId(Apple, a.Id) }).ToArray();
+        if (credits.Length > 0) return credits;
+        if (string.IsNullOrWhiteSpace(fallback)) return [];
+        return [new ArtistRef
+        {
+            Name = fallback,
+            Id = artists is [{ Type: "artists" } only] && ValidId(only.Id) ? new MusicItemId(Apple, only.Id) : null
+        }];
+    }
+
+    private static string? Description(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.String => value.GetString(),
+        JsonValueKind.Object when value.TryGetProperty("standard", out var text)
+            && text.ValueKind == JsonValueKind.String => text.GetString(),
+        _ => null
+    };
+}

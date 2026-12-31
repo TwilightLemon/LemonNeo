@@ -8,10 +8,11 @@ using LemonNeo.Core.Music;
 
 namespace LemonNeo.Plugin.AppleMusic;
 
-internal sealed class AppleMusicClient(WebPlayer player, string userToken, string? storefront = null)
+internal sealed partial class AppleMusicClient(WebPlayer player, string? userToken, string? storefront = null)
 {
     private const string Apple = MusicIdNamespaces.AppleMusic;
     private static readonly Uri Playlists = new(WebPlayer.Api, "library/playlists");
+    private const string PlaylistFields = "extend=trackCount,hasCollaboration,isCollaborativeHost&extend[library-playlists]=tags";
 
     internal async Task<string> GetStorefrontAsync(CancellationToken ct)
     {
@@ -43,50 +44,66 @@ internal sealed class AppleMusicClient(WebPlayer player, string userToken, strin
         [EnumeratorCancellation] CancellationToken ct)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        await foreach (var playlist in ReadAllAsync(new Uri($"{Playlists}?extend=trackCount&limit=100"), ct))
+        await foreach (var playlist in ReadAllAsync(new Uri($"{Playlists}?{PlaylistFields}&limit=100"), ct,
+                           continuationFields: PlaylistFields))
         {
             var name = PlaylistName(playlist);
             if (seen.Add(playlist.Id))
                 yield return new RemotePlaylistSummary(playlist.Id, name, playlist.Attributes?.TrackCount)
                 {
-                    ArtworkUri = Cover(playlist.Attributes?.Artwork)
+                    ArtworkUri = Cover(playlist.Attributes?.Artwork),
+                    IsEditable = CanEdit(playlist), IsFavorites = IsFavorites(playlist)
                 };
         }
     }
 
-    internal async Task<RemotePlaylist?> GetPlaylistAsync(string id, CancellationToken ct)
+    private static bool IsFavorites(Resource item) => item.Attributes?.Tags?.Contains("favorited") == true;
+
+    private static bool CanEdit(Resource item) => item.Attributes is { CanEdit: true } a && !IsFavorites(item)
+        && (!a.HasCollaboration || a.IsCollaborativeHost);
+
+    private static Uri LibraryPlaylist(string id) => ValidId(id) ? new Uri($"{Playlists}/{id}")
+        : throw new ProviderException("Invalid Apple Music playlist ID.");
+
+    private async Task<Resource?> GetLibraryPlaylistAsync(string id, bool tracks, CancellationToken ct)
     {
-        if (!ValidId(id)) throw new ProviderException("Invalid Apple Music playlist ID.");
-        var uri = new Uri($"{Playlists}/{id}");
-        var page = await GetAsync(new Uri($"{uri}?extend=trackCount&include=tracks&include[library-songs]=catalog"),
+        var include = tracks ? "&include=tracks&include[library-songs]=catalog" : "";
+        var page = await GetAsync(new Uri($"{LibraryPlaylist(id)}?{PlaylistFields}{include}"),
             ct, allowMissing: true);
         if (page is null || page.Data is []) return null;
         if (page.Data is not [{ } playlist] || playlist.Id != id) throw InvalidResponse();
-        var name = PlaylistName(playlist);
-        var tracks = new List<Track>();
-        await foreach (var item in ReadAllAsync(new Uri($"{uri}/tracks?include=catalog"), ct, playlist.Relationships?.Tracks))
-            tracks.Add(ToTrack(item));
+        PlaylistName(playlist);
+        return playlist;
+    }
 
+    internal async Task<RemotePlaylist?> GetPlaylistAsync(string id, CancellationToken ct)
+    {
+        var playlist = await GetLibraryPlaylistAsync(id, true, ct);
+        if (playlist is null) return null;
         var attributes = playlist.Attributes!;
+        var tracks = new List<Track>();
+        // A newly created empty playlist may have no tracks relationship at all.
+        if (attributes.TrackCount != 0 || playlist.Relationships?.Tracks is not null)
+        {
+            await foreach (var item in ReadAllAsync(new Uri($"{LibraryPlaylist(id)}/tracks?include=catalog"), ct,
+                               playlist.Relationships?.Tracks, "include=catalog"))
+                tracks.Add(ToTrack(item));
+        }
+
         if (attributes.TrackCount is { } count && count != tracks.Count) throw InvalidResponse();
         return new RemotePlaylist
         {
-            Id = id, ProviderId = Apple, Name = name,
+            Id = id, ProviderId = Apple, Name = attributes.Name!,
+            IsEditable = CanEdit(playlist), IsFavorites = IsFavorites(playlist),
             ArtworkUri = Cover(attributes.Artwork),
-            Description = attributes.Description.ValueKind switch
-            {
-                JsonValueKind.String => attributes.Description.GetString(),
-                JsonValueKind.Object when attributes.Description.TryGetProperty("standard", out var text)
-                    && text.ValueKind == JsonValueKind.String => text.GetString(),
-                _ => null
-            },
+            Description = Description(attributes.Description),
             Tracks = tracks,
             IsComplete = true
         };
     }
 
     private async IAsyncEnumerable<Resource> ReadAllAsync(Uri first, [EnumeratorCancellation] CancellationToken ct,
-        Page? included = null)
+        Page? included = null, string? continuationFields = null)
     {
         var visited = new HashSet<Uri>();
         var url = first;
@@ -114,31 +131,48 @@ internal sealed class AppleMusicClient(WebPlayer player, string userToken, strin
             if (string.IsNullOrEmpty(page.Next)) break;
             if (page.Data.Length == 0 || !Uri.TryCreate(url, page.Next, out var next)) throw InvalidResponse();
             // Apple can omit the requested relationships from the next link.
-            var parameter = first.AbsolutePath == Playlists.AbsolutePath ? "extend=trackCount" : "include=catalog";
-            url = next.Query.Contains(parameter, StringComparison.Ordinal) ? next :
-                new UriBuilder(next) { Query = next.Query.Length == 0 ? parameter : next.Query[1..] + "&" + parameter }.Uri;
+            url = next;
+            if (continuationFields is null) continue;
+            var query = next.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries).ToList();
+            foreach (var field in continuationFields.Split('&'))
+            {
+                var key = field.Split('=')[0];
+                query.RemoveAll(pair => Uri.UnescapeDataString(pair.Split('=')[0]) == key);
+                query.Add(field);
+            }
+            url = new UriBuilder(next) { Query = string.Join('&', query) }.Uri;
         }
         if (total.HasValue && total != count) throw InvalidResponse();
     }
 
     private async Task<Page?> GetAsync(Uri uri, CancellationToken ct, bool allowMissing = false)
     {
-        using var response = await player.GetAsync(uri, userToken, storefront, ct);
+        using var response = await player.SendAsync(HttpMethod.Get, uri, userToken, storefront, ct);
+        if (allowMissing && response.StatusCode == HttpStatusCode.NotFound) return null;
+        var result = await ReadAsync<Page>(response, ct);
+        return result.Data is not null ? result : throw InvalidResponse();
+    }
+
+    private static void EnsureSuccess(HttpResponseMessage response)
+    {
+        if (response.IsSuccessStatusCode) return;
         switch (response.StatusCode)
         {
-            case HttpStatusCode.NotFound when allowMissing: return null;
             case HttpStatusCode.Unauthorized:
             case HttpStatusCode.Forbidden:
                 throw new ProviderException("Check your Apple Music subscription and sign in again in Accounts.");
             case HttpStatusCode.TooManyRequests:
                 throw new ProviderException("Apple Music rate limit reached. Try again later.");
-            case HttpStatusCode.OK: break;
             default: throw new ProviderException($"Apple Music request failed (HTTP {(int)response.StatusCode}).");
         }
+    }
+
+    private static async Task<T> ReadAsync<T>(HttpResponseMessage response, CancellationToken ct) where T : class
+    {
+        EnsureSuccess(response);
         try
         {
-            var result = await response.Content.ReadFromJsonAsync<Page>(ct);
-            return result?.Data is not null ? result : throw InvalidResponse();
+            return await response.Content.ReadFromJsonAsync<T>(ct) ?? throw InvalidResponse();
         }
         catch (JsonException) { throw InvalidResponse(); }
     }
@@ -167,14 +201,19 @@ internal sealed class AppleMusicClient(WebPlayer player, string userToken, strin
             ids.Add(new ExternalMusicId(Apple, catalogId!, video ? "catalog-music-video-id" : "catalog-song-id"));
         if (library)
             ids.Add(new ExternalMusicId(Apple, item.Id, video ? "library-music-video-id" : "library-song-id"));
-        var artist = a.ArtistName ?? catalog?.Attributes?.ArtistName;
+        var credits = Credits(item, a.ArtistName ?? catalog?.Attributes?.ArtistName);
         var album = a.AlbumName ?? catalog?.Attributes?.AlbumName;
         var duration = a.DurationInMillis ?? catalog?.Attributes?.DurationInMillis;
         return new Track
         {
             Id = new MusicItemId(Apple, item.Id), Title = title,
-            Artists = string.IsNullOrWhiteSpace(artist) ? [] : [new ArtistRef { Name = artist }],
-            Album = string.IsNullOrWhiteSpace(album) ? null : new AlbumRef { Title = album },
+            Artists = credits,
+            Album = string.IsNullOrWhiteSpace(album) ? null : new AlbumRef
+            {
+                Title = album,
+                Id = item.Relationships?.Albums?.Data?.FirstOrDefault() is { Type: "albums" } release && ValidId(release.Id)
+                    ? new MusicItemId(Apple, release.Id) : null
+            },
             ArtworkUri = Cover(a.Artwork ?? catalog?.Attributes?.Artwork),
             Duration = duration is >= 0 and <= 86400000 ? TimeSpan.FromMilliseconds(duration.Value) : null,
             ExternalIdentities = [new ExternalMusicIdentity(ids)]
@@ -193,9 +232,11 @@ internal sealed class AppleMusicClient(WebPlayer player, string userToken, strin
     private sealed record Page(Resource[] Data, string? Next, Meta? Meta);
     private sealed record Meta(int? Total);
     private sealed record Resource(string Id, string Type, Attributes? Attributes, Relationships? Relationships);
-    private sealed record Relationships(Page? Catalog, Page? Tracks);
+    private sealed record Relationships(Page? Catalog, Page? Tracks, Page? Artists, Page? Albums);
     private sealed record Attributes(string? Name, string? ArtistName, string? AlbumName, long? DurationInMillis,
-        Artwork? Artwork, PlayParams? PlayParams, int? TrackCount, JsonElement Description);
+        Artwork? Artwork, PlayParams? PlayParams, int? TrackCount, JsonElement Description,
+        bool CanEdit, bool? CanDelete, bool HasCollaboration, bool IsCollaborativeHost, string[]? Tags,
+        string? ReleaseDate, JsonElement EditorialNotes);
     private sealed record Artwork(string? Url);
     private sealed record PlayParams(string? CatalogId);
 }

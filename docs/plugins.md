@@ -302,7 +302,7 @@ Notes for plugin authors:
 | `LemonNeo.Plugin.Netease` | Netease Cloud Music library, recommendations and authorized playback | all |
 | `LemonNeo.Plugin.QqMusic` | QQ Music library and recommendations | all |
 | `LemonNeo.Plugin.Kugou` | Kugou Music library, catalogue, recommendations and authorized playback | all |
-| `LemonNeo.Plugin.AppleMusic` | Apple Music web sign-in and read-only library playlists | Windows, macOS |
+| `LemonNeo.Plugin.AppleMusic` | Apple Music search, web sign-in, playlist editing and favorites | Windows, macOS |
 | `LemonNeo.Plugin.GdStudioNetease` | Alternative Netease playback source | all |
 | `LemonNeo.Plugin.Lyricify` | Lyrics | all |
 | `LemonNeo.Plugin.LyricEffects` | Optional desktop lyric animations | all desktop platforms |
@@ -360,10 +360,22 @@ vault. Signing out removes that local session. The web player configuration is l
 so neither users nor distributors need to supply developer tokens. Changes to Apple's website or
 private API can interrupt sign-in and sync.
 
-The plugin reads library playlists in order, including repeated tracks and library-only uploads.
-It keeps `applemusic/library-song-id` and `applemusic/catalog-song-id` together when both are known.
-It exposes no playback or editing capability. Incomplete reads fail before the host imports or
-updates a playlist.
+Catalog search uses the account storefront when signed in and the system region otherwise.
+The four search tabs, exact song lookup, artist top songs, album tracks and public playlists
+use catalog requests without account cookies. Public playlist IDs carry a `catalog:` prefix
+and stay read-only. Apple Music audio playback remains unavailable.
+
+Library playlists preserve order, repeated tracks and library-only uploads. The plugin keeps
+`applemusic/library-song-id` and `applemusic/catalog-song-id` together when both are known.
+Incomplete reads fail before the host imports or updates a playlist. Sync existing mirrors
+once to refresh their editing permissions.
+
+The plugin rechecks the account and remote editing flags before each change. Owned playlists
+support creation, name and description changes, appending songs, removal and deletion.
+Only the system playlist tagged `favorited` routes membership changes to Apple Music favorites.
+It can serve as a quick-favorite target and cannot be renamed or deleted. Ambiguous removals
+are rejected because the web player removes every occurrence of the specified library ID.
+Writes are never automatically retried. Refresh the mirror before retrying an uncertain change.
 
 Sync uses the Apple Music social profile ID when available. Otherwise it identifies the current
 authorization by a local fingerprint. If a new sign-in changes that identifier, import the playlist

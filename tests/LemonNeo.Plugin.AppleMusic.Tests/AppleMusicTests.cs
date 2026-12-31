@@ -8,7 +8,7 @@ using Xunit;
 
 namespace LemonNeo.Plugin.AppleMusic.Tests;
 
-public sealed class AppleMusicTests
+public sealed partial class AppleMusicTests
 {
     private const string Playlists = "/v1/me/library/playlists";
     private const string Playlist = """{"id":"p.1","type":"library-playlists","attributes":{"name":"Mix","description":{"standard":"Notes"},"trackCount":4,"artwork":{"url":"https://img.test/{w}x{h}.jpg"}}}""";
@@ -223,6 +223,11 @@ public sealed class AppleMusicTests
         public bool Reject { get; set; }
         public int Bootstraps { get; private set; }
         public Func<Task>? BeforeReply { get; set; }
+        public Func<Uri, string> Catalog { get; set; } = _ => throw new InvalidOperationException();
+        public List<(HttpMethod Method, Uri Uri, string? Body)> Writes { get; } = [];
+        public HttpStatusCode WriteStatus { get; set; } = HttpStatusCode.NoContent;
+        public string WriteResponse { get; set; } = "";
+        public int? FailWriteNumber { get; set; }
         public Func<Uri, string> Library { get; set; } = _ => throw new InvalidOperationException();
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -230,10 +235,10 @@ public sealed class AppleMusicTests
             ct.ThrowIfCancellationRequested();
             var uri = request.RequestUri!;
             Paths.Add(uri.AbsolutePath);
-            Assert.Equal(HttpMethod.Get, request.Method);
             Assert.Equal("https", uri.Scheme);
             if (uri.Host == "music.apple.com")
             {
+                Assert.Equal(HttpMethod.Get, request.Method);
                 Assert.False(request.Headers.Contains("Cookie"));
                 Assert.Null(request.Headers.Authorization);
                 if (uri.AbsolutePath == "/")
@@ -253,6 +258,12 @@ public sealed class AppleMusicTests
             Assert.Equal("amp-api.music.apple.com", uri.Host);
             Assert.Equal("Bearer", request.Headers.Authorization?.Scheme);
             Assert.Equal("https://music.apple.com", Assert.Single(request.Headers.GetValues("Origin")));
+            if (uri.AbsolutePath.StartsWith("/v1/catalog/", StringComparison.Ordinal))
+            {
+                Assert.Equal(HttpMethod.Get, request.Method);
+                Assert.False(request.Headers.Contains("Cookie"));
+                return Reply(Catalog(uri));
+            }
             var cookie = Assert.Single(request.Headers.GetValues("Cookie"));
             Assert.DoesNotContain("unrelated", cookie);
             if (Reject) return Reply("{}", HttpStatusCode.Unauthorized);
@@ -261,7 +272,16 @@ public sealed class AppleMusicTests
             if (uri.AbsolutePath == "/v1/me/social/profile")
                 return Profile is null ? Reply("{}", HttpStatusCode.Forbidden) : Reply(Profile);
             Assert.Contains("itcouid=cn", cookie);
+            if (request.Method != HttpMethod.Get) return WriteReplyAsync(request, ct);
             return LibraryReplyAsync(uri);
+        }
+
+        private async Task<HttpResponseMessage> WriteReplyAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(ct);
+            Writes.Add((request.Method, request.RequestUri!, body));
+            if (Writes.Count == FailWriteNumber) return await Reply("{}", HttpStatusCode.TooManyRequests);
+            return await Reply(WriteResponse, WriteStatus);
         }
 
         private async Task<HttpResponseMessage> LibraryReplyAsync(Uri uri)
