@@ -115,6 +115,18 @@ public sealed class PlaybackResolverTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TransientLoopbackStreamIsNotWrittenToTheAudioCache()
+    {
+        var first = new Provider("a", _ => Source("transient") with { AllowCaching = false });
+        var open = Resolver(first).PrepareAsync(Song, new(AudioQuality.Lossless), _timeout.Token);
+        Assert.Equal("transient", await RespondAsync());
+        using var prepared = await open.WaitAsync(_timeout.Token);
+        Assert.Equal(AudioQuality.Lossless, prepared.SourceDetails.Source.Quality);
+        Assert.NotNull(prepared.Stream.AudioInfo);
+        Assert.Null(await _cache.TryGetAsync(prepared.SourceDetails.SourceId, AudioQuality.Lossless));
+    }
+
+    [Fact]
     public async Task InvalidCachedAudioIsEvictedBeforeTryingOnlineSources()
     {
         var id = MusicCacheIdentity.FromTrackId(Song.Id);

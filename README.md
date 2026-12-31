@@ -148,16 +148,24 @@ Metadata is not tied to whichever service a track came from:
 | `LemonNeo.Plugin.Netease` | Netease Cloud Music library, recommendations and authorized playback | all |
 | `LemonNeo.Plugin.QqMusic` | QQ Music library and recommendations | all |
 | `LemonNeo.Plugin.Kugou` | Kugou Music library, catalogue, recommendations and authorized playback | all |
-| `LemonNeo.Plugin.AppleMusic` | Apple Music search, web sign-in, playlist editing and favorites | Windows, macOS |
+| `LemonNeo.Plugin.AppleMusic` | Apple Music search, native/web sign-in, Hi-Res playback, playlist editing and favorites | Windows, macOS |
 | `LemonNeo.Plugin.GdStudioNetease` | Alternative Netease playback source | all |
 | `LemonNeo.Plugin.Lyricify` | Lyrics | all |
 
 Search Apple Music songs, albums, artists and public playlists without signing in.
-Under **Accounts → Apple Music → Sign in**, connect your library. Choose **Import playlists → Apple Music**
-and enable sync to edit playlists you own. Sync existing mirrors once to refresh permissions.
-Public and followed playlists remain read-only. In the playlist picker, select the heart beside
-**Favorite Songs** to use it as your quick-favorite target. The plugin uses the Apple Music web
-player and requires no developer token setup. Apple Music audio playback is currently unavailable.
+Under **Accounts → Apple Music**, use **Sign in** to connect through the Apple Music website, or
+**Password sign-in** to let the bundled native helper sign in directly with your Apple Account,
+including Apple's two-factor verification. Password sign-in supplies the session needed for
+Apple Music playback. Choose **Import playlists → Apple Music** and enable sync to edit playlists
+you own. Sync existing mirrors once to refresh permissions. Public and followed playlists remain
+read-only. In the playlist picker, select the heart beside **Favorite Songs** to use it as your
+quick-favorite target. The native helper streams decoded PCM as a transient loopback WAV to the
+built-in BASS engine; it does not write decoded songs to the playback cache.
+
+Build the helper once before the desktop build: run
+`cargo build --release --manifest-path native/LemonNeo.AppleMusic.Bridge/Cargo.toml` with Rust
+1.90 or newer. The Apple Music plugin copies the helper from its `target/release` folder when it is
+present. Without it, only the website sign-in and catalogue features are available.
 
 In **Accounts → Kugou Music**, scan the sign-in code with 酷狗概念版 and confirm on your phone.
 Open **Import playlists** to play or import your playlists, saved albums and purchased albums.

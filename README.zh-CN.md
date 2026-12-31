@@ -143,13 +143,16 @@ dotnet run --project src/LemonNeo.Desktop
 | `LemonNeo.Plugin.Netease` | 网易云音乐用户音乐库、推荐与账号授权播放 | 全部 |
 | `LemonNeo.Plugin.QqMusic` | QQ 音乐用户音乐库与推荐 | 全部 |
 | `LemonNeo.Plugin.Kugou` | 酷狗音乐用户歌单、曲库搜索、推荐与授权播放 | 全部 |
-| `LemonNeo.Plugin.AppleMusic` | Apple Music 曲库搜索、网页登录、歌单双向编辑与快捷收藏 | Windows、macOS |
+| `LemonNeo.Plugin.AppleMusic` | Apple Music 曲库搜索、原生/网页登录、Hi-Res 播放、歌单双向编辑与快捷收藏 | Windows、macOS |
 | `LemonNeo.Plugin.GdStudioNetease` | 备用的网易云音乐播放音源 | 全部 |
 | `LemonNeo.Plugin.Lyricify` | 歌词 | 全部 |
 
-无需登录即可搜索 Apple Music 歌曲、专辑、歌手和公开歌单。进入「账号 → Apple Music → 网页登录」，再到「歌单导入 → Apple Music」导入资料库歌单。勾选「自动跟随来源更新」后，可编辑有权限的自建歌单。之前已关联的歌单手动同步一次即可刷新权限。公开歌单和收藏的他人歌单只读。
+无需登录即可搜索 Apple Music 歌曲、专辑、歌手和公开歌单。进入「账号 → Apple Music」，「登录」使用 Apple Music 网页版连接账号，「密码登录」由随附的原生伴生进程直接验证 Apple 账号（支持双重认证）。密码登录提供的会话才能用于 Apple Music 播放。再到「歌单导入 → Apple Music」导入资料库歌单，勾选「自动跟随来源更新」后可编辑有权限的自建歌单。之前已关联的歌单手动同步一次即可刷新权限。公开歌单和收藏的他人歌单只读。
 
-在「加入歌单」中点击 Apple Music「喜爱歌曲」右侧的 ♥，可将它设为播放栏的快捷收藏目标。插件依赖 Apple Music 网页版，无需自行提供开发者令牌，暂不提供 Apple Music 音频播放。
+在「加入歌单」中点击 Apple Music「喜爱歌曲」右侧的 ♥，可将它设为播放栏的快捷收藏目标。原生伴生进程把解码后的 PCM 以临时回环 WAV 交给内置 BASS 引擎，不把解码后的歌曲写入播放缓存。
+
+构建桌面程序前请先用 Rust 1.90 或更新版本执行
+`cargo build --release --manifest-path native/LemonNeo.AppleMusic.Bridge/Cargo.toml`。Apple Music 插件会在伴生进程存在时从它的 `target/release` 目录复制。没有该进程时，仅网页登录和曲库功能可用。
 
 在「账号 → Kugou Music → 扫码登录」中使用酷狗概念版扫码，在手机上确认授权。
 登录后进入「歌单导入」，可以查看喜欢的音乐、自建和收藏的歌单、收藏及购买的专辑。选中后点击播放图标即可播放，也可以一次性导入或跟随来源更新。

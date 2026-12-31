@@ -5,4 +5,5 @@
 LemonLibrary/
 .demo-library/
 artifacts/
+native/**/target/
 **/.DS_Store

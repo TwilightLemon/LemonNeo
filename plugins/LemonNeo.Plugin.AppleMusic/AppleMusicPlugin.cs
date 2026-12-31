@@ -8,21 +8,27 @@ using LemonNeo.Abstractions.Providers;
 using LemonNeo.Abstractions.Storage;
 using LemonNeo.Core.Exceptions;
 using LemonNeo.Core.Music;
+using Microsoft.Extensions.Logging;
 
 namespace LemonNeo.Plugin.AppleMusic;
 
 public sealed partial class AppleMusicPlugin : ILemonPlugin, IWebAuthenticationProvider, IEditablePlaylistProvider,
-    IPagedSearchProvider, ICatalogProvider, IPlaylistSearchProvider, ITrackLookupProvider, IArtistTrackProvider
+    IPagedSearchProvider, ICatalogProvider, IPlaylistSearchProvider, ITrackLookupProvider, IArtistTrackProvider,
+    IPasswordAuthenticationProvider, IPlaybackProvider
 {
     private const string SessionKey = "apple-music-web";
+    private const string NativeSessionKey = "apple-music-native";
     private static readonly WebLoginOption Login = new("Apple Music", new Uri("https://music.apple.com/"));
     private readonly SemaphoreSlim _sessionGate = new(1, 1);
     private ICredentialVault _vault = null!;
     private HttpClient _http = null!;
     private WebPlayer _player = null!;
+    private ILogger<AppleMusicPlugin>? _logger;
+    private NativeBridge? _bridge;
+    private volatile bool _nativeSignedIn;
     private volatile Session? _session;
 
-    public PluginDescriptor Descriptor { get; } = new("LemonNeo.Plugin.AppleMusic", "Apple Music", "1.0.0");
+    public PluginDescriptor Descriptor { get; } = new("LemonNeo.Plugin.AppleMusic", "Apple Music", "1.1.0");
     public string Id => MusicIdNamespaces.AppleMusic;
     ProviderDescriptor IMusicProvider.Descriptor => new("Apple Music", "Search Apple Music and manage library playlists and favorites.");
     public AuthenticationState State => _session?.State ?? new AuthenticationState(false);
@@ -32,45 +38,182 @@ public sealed partial class AppleMusicPlugin : ILemonPlugin, IWebAuthenticationP
         {
             Proxy = context.NetworkProxy, UseCookies = false, AllowAutoRedirect = false,
             AutomaticDecompression = DecompressionMethods.All
-        }, cancellationToken);
+        }, cancellationToken, enableNative: true);
 
     internal async ValueTask InitializeAsync(IPluginContext context, HttpMessageHandler handler,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, bool enableNative = false)
     {
         _vault = context.Credentials;
+        _logger = context.LoggerFactory.CreateLogger<AppleMusicPlugin>();
         _http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
         _player = new WebPlayer(_http);
-        if (await _vault.GetSecretAsync(SessionKey, cancellationToken) is { } json)
+        if (enableNative)
+            await InitializeNativeAsync(context, cancellationToken);
+        if (_session is null && await ReadSavedAsync(SessionKey, cancellationToken) is { Storefront.Length: 2 } account)
+            _session = CreateSession(account);
+        context.RegisterProvider(this);
+    }
+
+    private async Task InitializeNativeAsync(IPluginContext context, CancellationToken cancellationToken)
+    {
+        if (NativeBridge.FindExecutable() is not { } executable)
+            return;
+        _bridge = new NativeBridge(executable, Path.Combine(context.CacheDirectory, "native"),
+            context.NetworkProxy, _logger!);
+        try
         {
-            try
+            var saved = await ReadSavedAsync(NativeSessionKey, cancellationToken);
+            var status = await _bridge.GetSessionStatusAsync(cancellationToken);
+            if (status is { SignedIn: true, HasStoreSession: true, UserToken.Length: > 0 })
             {
-                if (JsonSerializer.Deserialize<SavedAccount>(json) is { Storefront.Length: 2 } account &&
-                    ValidToken(account.UserToken))
-                    _session = CreateSession(account);
+                var account = new SavedAccount(
+                    status.UserToken!, status.Storefront ?? saved?.Storefront ?? "us",
+                    status.AccountName ?? saved?.Name,
+                    status.AccountId ?? saved?.ProfileId, saved?.Avatar);
+                await _vault.SetSecretAsync(NativeSessionKey, JsonSerializer.Serialize(account),
+                    cancellationToken);
+                _session = CreateSession(account);
+                _nativeSignedIn = true;
             }
-            catch (JsonException)
+            else if (!status.SignedIn && saved is not null)
             {
-                // A damaged session must not prevent a fresh login.
+                await _vault.DeleteSecretAsync(NativeSessionKey, cancellationToken);
             }
         }
-        context.RegisterProvider(this);
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested &&
+                                      error is NativeBridgeException or OperationCanceledException or IOException or TimeoutException)
+        {
+            _logger?.LogWarning(error, "Could not start or inspect the Apple Music native helper.");
+        }
+    }
+
+    private async Task<SavedAccount?> ReadSavedAsync(string key, CancellationToken cancellationToken)
+    {
+        if (await _vault.GetSecretAsync(key, cancellationToken) is not { } json) return null;
+        try
+        {
+            if (JsonSerializer.Deserialize<SavedAccount>(json) is { Storefront.Length: 2 } account &&
+                ValidToken(account.UserToken))
+                return account;
+        }
+        catch (JsonException)
+        {
+            // A damaged session must not prevent a fresh login.
+        }
+        return null;
     }
 
     public ValueTask ShutdownAsync(CancellationToken cancellationToken)
     {
         _session = null;
+        _nativeSignedIn = false;
         _http.Dispose();
+        if (_bridge is not null)
+        {
+            var bridge = _bridge;
+            _bridge = null;
+            return new ValueTask(DisposeBridgeAsync(bridge));
+        }
         return ValueTask.CompletedTask;
     }
 
+    private async Task DisposeBridgeAsync(NativeBridge bridge)
+    {
+        try { await bridge.DisposeAsync(); }
+        catch (Exception error) { _logger?.LogWarning(error, "Could not stop the Apple Music native helper."); }
+    }
+
     public Task<IReadOnlyList<AuthMethod>> GetAvailableMethodsAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult<IReadOnlyList<AuthMethod>>([AuthMethod.Browser]);
+        Task.FromResult<IReadOnlyList<AuthMethod>>(
+            _bridge is null ? [AuthMethod.Browser] : [AuthMethod.Browser, AuthMethod.Password]);
 
     public IReadOnlyList<WebLoginOption> CreateWebLoginOptions() => [Login];
 
     public Task<AuthenticationState> AuthenticateAsync(AuthenticationRequest request,
         CancellationToken cancellationToken = default) =>
-        throw new ProviderException("Sign in through the Apple Music website.");
+        throw new ProviderException(request.Method == AuthMethod.Password
+            ? "Use the interactive password sign-in for Apple Music."
+            : "Sign in through the Apple Music website.");
+
+    public async Task<PasswordSignInResult> BeginPasswordSignInAsync(string email, string password,
+        CancellationToken cancellationToken = default)
+    {
+        var bridge = RequireBridge();
+        try
+        {
+            var result = await bridge.BeginLoginAsync(email, password, cancellationToken);
+            return await NativeStepAsync(result, email, cancellationToken);
+        }
+        catch (NativeBridgeException error)
+        {
+            throw new ProviderException(error.Message, error);
+        }
+    }
+
+    public async Task<PasswordSignInResult> ContinuePasswordSignInAsync(string response,
+        CancellationToken cancellationToken = default)
+    {
+        var bridge = RequireBridge();
+        try
+        {
+            var result = await bridge.VerifyLoginAsync(response, cancellationToken);
+            return await NativeStepAsync(result, "", cancellationToken);
+        }
+        catch (NativeBridgeException error)
+        {
+            throw new ProviderException(error.Message, error);
+        }
+    }
+
+    private async Task<PasswordSignInResult> NativeStepAsync(NativeLoginState result, string email,
+        CancellationToken cancellationToken)
+    {
+        if (result.Status == "twoFactor")
+        {
+            var prompt = result.SmsNumber is { Length: > 0 } number
+                ? $"Enter the verification code Apple sent to {number}."
+                : "Enter the verification code shown on your trusted Apple device.";
+            return new PasswordSignInResult(null,
+                new PasswordSignInChallenge(prompt, Secret: true, result.CodeSent, result.SmsNumber));
+        }
+        if (result is not { Status: "signedIn", UserToken.Length: > 0, Storefront.Length: 2 })
+            throw new ProviderException("Apple Music returned an incomplete sign-in result.");
+
+        var account = new SavedAccount(
+            result.UserToken,
+            result.Storefront.ToLowerInvariant(),
+            result.AccountName ?? (email.Length > 0 ? email : "Apple Music"),
+            result.AccountId ?? result.Storefront,
+            null);
+        await _sessionGate.WaitAsync(cancellationToken);
+        try
+        {
+            await _vault.SetSecretAsync(NativeSessionKey, JsonSerializer.Serialize(account), cancellationToken);
+            await _vault.DeleteSecretAsync(SessionKey, cancellationToken);
+            _session = CreateSession(account);
+            _nativeSignedIn = true;
+            return new PasswordSignInResult(_session.State);
+        }
+        finally { _sessionGate.Release(); }
+    }
+
+    private NativeBridge RequireBridge() =>
+        _bridge ?? throw new ProviderException("The Apple Music native helper is not installed.");
+
+    private async Task TrySignOutNativeAsync()
+    {
+        if (_bridge is not { } bridge) return;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            await bridge.SignOutAsync(timeout.Token);
+        }
+        catch (Exception error) when (error is NativeBridgeException or OperationCanceledException or IOException
+                                          or TimeoutException)
+        {
+            _logger?.LogWarning(error, "Could not clear the Apple Music native session.");
+        }
+    }
 
     public async Task<AuthenticationState?> CompleteWebLoginAsync(WebLoginRequest request,
         CancellationToken cancellationToken = default)
@@ -89,6 +232,9 @@ public sealed partial class AppleMusicPlugin : ILemonPlugin, IWebAuthenticationP
             var profile = await client.GetProfileAsync(cancellationToken);
             var account = new SavedAccount(cookie.Value, storefront, profile?.Name, profile?.Id, profile?.Avatar);
             await _vault.SetSecretAsync(SessionKey, JsonSerializer.Serialize(account), cancellationToken);
+            await _vault.DeleteSecretAsync(NativeSessionKey, cancellationToken);
+            await TrySignOutNativeAsync();
+            _nativeSignedIn = false;
             _session = CreateSession(account);
             return State;
         }
@@ -100,8 +246,11 @@ public sealed partial class AppleMusicPlugin : ILemonPlugin, IWebAuthenticationP
         await _sessionGate.WaitAsync(cancellationToken);
         try
         {
+            await TrySignOutNativeAsync();
             await _vault.DeleteSecretAsync(SessionKey, cancellationToken);
+            await _vault.DeleteSecretAsync(NativeSessionKey, cancellationToken);
             _session = null;
+            _nativeSignedIn = false;
         }
         finally { _sessionGate.Release(); }
     }

@@ -302,7 +302,7 @@ Notes for plugin authors:
 | `LemonNeo.Plugin.Netease` | Netease Cloud Music library, recommendations and authorized playback | all |
 | `LemonNeo.Plugin.QqMusic` | QQ Music library and recommendations | all |
 | `LemonNeo.Plugin.Kugou` | Kugou Music library, catalogue, recommendations and authorized playback | all |
-| `LemonNeo.Plugin.AppleMusic` | Apple Music search, web sign-in, playlist editing and favorites | Windows, macOS |
+| `LemonNeo.Plugin.AppleMusic` | Apple Music search, native/web sign-in, Hi-Res playback, playlist editing and favorites | Windows, macOS |
 | `LemonNeo.Plugin.GdStudioNetease` | Alternative Netease playback source | all |
 | `LemonNeo.Plugin.Lyricify` | Lyrics | all |
 | `LemonNeo.Plugin.LyricEffects` | Optional desktop lyric animations | all desktop platforms |
@@ -354,16 +354,36 @@ plugin in `licenses/` and credits are listed in the plugin's `THIRD-PARTY.md`.
 
 ### Apple Music
 
-Sign in through the desktop account window. Apple handles passwords and verification codes.
-The plugin checks the storefront before saving the Apple Music web session in the host credential
-vault. Signing out removes that local session. The web player configuration is loaded on demand,
-so neither users nor distributors need to supply developer tokens. Changes to Apple's website or
-private API can interrupt sign-in and sync.
+Sign in through the desktop account window. The **Sign in** button uses the Apple Music website;
+**Password sign-in** sends the email and password only to the separate
+`lemonneo-apple-music-bridge` helper, then asks for Apple's six-digit verification code when
+required. The password is not stored. The helper performs Apple's SRP sign-in and device
+provisioning through the pinned `apple-music-rust` crates. Its local session and Apple device
+state live in the plugin's private cache directory. The plugin keeps the catalogue session and
+account facts in the host credential vault and removes the local session on sign-out. The web
+player configuration is loaded on demand, so neither users nor distributors need to supply
+developer tokens. Changes to Apple's website or private API can interrupt sign-in and sync.
 
 Catalog search uses the account storefront when signed in and the system region otherwise.
 The four search tabs, exact song lookup, artist top songs, album tracks and public playlists
 use catalog requests without account cookies. Public playlist IDs carry a `catalog:` prefix
-and stay read-only. Apple Music audio playback remains unavailable.
+and stay read-only.
+
+Playback requires password sign-in and the bundled helper. The helper selects Apple's
+`enhancedHls` ALAC rendition (up to 24-bit/192 kHz when the account and song provide it),
+obtains FairPlay keys with the native Store session, decrypts the fMP4 stream and decodes ALAC to
+PCM. It exposes the PCM as a loopback HTTP WAV with byte-range seeking. The plugin returns that
+URL as a transient `HttpPlaybackSource`; the built-in BASS engine decodes it using the existing
+float playback pipeline. Loopback streams bypass configured proxies and are not written to the
+audio cache. The actual decoded format is reported back, so an unavailable Hi-Res rendition falls
+back to the best one Apple serves.
+
+Build the helper before building the plugin:
+`cargo build --release --manifest-path native/LemonNeo.AppleMusic.Bridge/Cargo.toml`.
+The plugin copies the executable from `target/release` when present. The helper and its
+upstream-derived authentication modules are AGPL-3.0-only; source and licence files ship in
+[`native/LemonNeo.AppleMusic.Bridge`](../native/LemonNeo.AppleMusic.Bridge) and in the plugin's
+`THIRD-PARTY.md`.
 
 Library playlists preserve order, repeated tracks and library-only uploads. The plugin keeps
 `applemusic/library-song-id` and `applemusic/catalog-song-id` together when both are known.

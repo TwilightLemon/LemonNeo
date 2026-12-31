@@ -4,5 +4,27 @@
         <ProjectReference Include="../../src/LemonNeo.Abstractions/LemonNeo.Abstractions.csproj" />
         <InternalsVisibleTo Include="LemonNeo.Plugin.AppleMusic.Tests" />
         <None Update="plugin.json" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="../../native/LemonNeo.AppleMusic.Bridge/target/release/lemonneo-apple-music-bridge.exe"
+              Condition="Exists('../../native/LemonNeo.AppleMusic.Bridge/target/release/lemonneo-apple-music-bridge.exe')"
+              Link="native/lemonneo-apple-music-bridge.exe"
+              CopyToOutputDirectory="PreserveNewest"
+              CopyToPublishDirectory="PreserveNewest" />
+        <None Include="../../native/LemonNeo.AppleMusic.Bridge/target/release/lemonneo-apple-music-bridge"
+              Condition="Exists('../../native/LemonNeo.AppleMusic.Bridge/target/release/lemonneo-apple-music-bridge')"
+              Link="native/lemonneo-apple-music-bridge"
+              CopyToOutputDirectory="PreserveNewest"
+              CopyToPublishDirectory="PreserveNewest" />
+        <None Include="../../native/LemonNeo.AppleMusic.Bridge/LICENSE-AGPL-3.0.txt"
+              Link="licenses/AGPL-3.0-only.txt"
+              CopyToOutputDirectory="PreserveNewest"
+              CopyToPublishDirectory="PreserveNewest" />
+        <None Include="../../native/LemonNeo.AppleMusic.Bridge/LICENSE-MIT.txt"
+              Link="licenses/apple-music-rust-MIT.txt"
+              CopyToOutputDirectory="PreserveNewest"
+              CopyToPublishDirectory="PreserveNewest" />
+        <None Include="../../native/LemonNeo.AppleMusic.Bridge/LICENSE-upstream-OR-MIT-APACHE.txt"
+              Link="licenses/apple-music-rust-licensing.txt"
+              CopyToOutputDirectory="PreserveNewest"
+              CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
 </Project>

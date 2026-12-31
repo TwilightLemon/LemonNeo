@@ -30,6 +30,12 @@ public sealed record HttpPlaybackSource : PlaybackSource
 
     public DateTimeOffset? ExpiresAt { get; init; }
     public bool IsDirectAudio { get; init; } = true;
+
+    /// <summary>
+    ///     False for generated or otherwise transient streams. They are opened directly by
+    ///     the player but must not be mirrored into the persistent audio cache.
+    /// </summary>
+    public bool AllowCaching { get; init; } = true;
 }
 
 public sealed record FilePlaybackSource(string Path) : PlaybackSource;

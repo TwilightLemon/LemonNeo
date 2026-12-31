@@ -38,18 +38,22 @@ jobs:
         include:
           - runner: windows-latest
             rid: win-x64
+            rust_target: x86_64-pc-windows-msvc
             variant: self-contained
             self_contained: true
           - runner: windows-latest
             rid: win-x64
+            rust_target: x86_64-pc-windows-msvc
             variant: framework-dependent
             self_contained: false
           - runner: macos-latest # Apple silicon
             rid: osx-arm64
+            rust_target: aarch64-apple-darwin
             variant: self-contained
             self_contained: true
           - runner: macos-latest # Apple silicon
             rid: osx-arm64
+            rust_target: aarch64-apple-darwin
             variant: framework-dependent
             self_contained: false
     steps:
@@ -62,6 +66,26 @@ jobs:
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Apple Music helper
+        shell: bash
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
+        run: |
+          set -euo pipefail
+          rustup target add "$RUST_TARGET"
+          cargo build --release --target "$RUST_TARGET" \
+            --manifest-path native/LemonNeo.AppleMusic.Bridge/Cargo.toml
+          case "$RUST_TARGET" in
+            *windows*) helper=lemonneo-apple-music-bridge.exe ;;
+            *) helper=lemonneo-apple-music-bridge ;;
+          esac
+          mkdir -p native/LemonNeo.AppleMusic.Bridge/target/release
+          cp "native/LemonNeo.AppleMusic.Bridge/target/$RUST_TARGET/release/$helper" \
+            "native/LemonNeo.AppleMusic.Bridge/target/release/$helper"
 
       - name: Resolve version
         id: version
@@ -120,6 +144,20 @@ jobs:
           for file in "${files[@]}"; do
             test -f "$native/$file" || { echo "::error::Missing $native/$file"; exit 1; }
           done
+          case "$RID" in
+            win-*) music_helper=lemonneo-apple-music-bridge.exe ;;
+            *) music_helper=lemonneo-apple-music-bridge ;;
+          esac
+          music_plugin="publish/plugins/LemonNeo.Plugin.AppleMusic"
+          test -f "$music_plugin/native/$music_helper" || {
+            echo "::error::Missing $music_plugin/native/$music_helper"; exit 1;
+          }
+          case "$RID" in
+            win-*) ;;
+            *) chmod +x "$music_plugin/native/$music_helper" ;;
+          esac
+          test -f "$music_plugin/licenses/AGPL-3.0-only.txt"
+          test -f "$music_plugin/licenses/apple-music-rust-MIT.txt"
 
       - name: Verify plugin deployment
         shell: bash

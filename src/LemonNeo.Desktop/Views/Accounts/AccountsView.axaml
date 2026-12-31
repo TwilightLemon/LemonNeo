@@ -127,6 +127,12 @@
                                     Content="{Translate {x:Static i18n:LanguageManager+Keys.WebLogin}}"
                                     IsVisible="{Binding ShowWebLogin}" />
                                 <Button
+                                    Classes="primary"
+                                    Command="{Binding PasswordLoginCommand}"
+                                    Content="{Translate {x:Static i18n:LanguageManager+Keys.PasswordLogin}}"
+                                    IsVisible="{Binding ShowPasswordLogin}"
+                                    Name="PasswordLoginButton" />
+                                <Button
                                     Classes="ghost"
                                     Command="{Binding ToggleCookieEditorCommand}"
                                     Content="{Translate {x:Static i18n:LanguageManager+Keys.CookieLogin}}"
