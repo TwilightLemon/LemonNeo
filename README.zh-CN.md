@@ -151,8 +151,7 @@ dotnet run --project src/LemonNeo.Desktop
 
 在「加入歌单」中点击 Apple Music「喜爱歌曲」右侧的 ♥，可将它设为播放栏的快捷收藏目标。原生伴生进程把解码后的 PCM 以临时回环 WAV 交给内置 BASS 引擎，不把解码后的歌曲写入播放缓存。
 
-构建桌面程序前请先用 Rust 1.90 或更新版本执行
-`cargo build --release --manifest-path native/LemonNeo.AppleMusic.Bridge/Cargo.toml`。Apple Music 插件会在伴生进程存在时从它的 `target/release` 目录复制。没有该进程时，仅网页登录和曲库功能可用。
+原生播放依赖独立项目 [lemonneo-apple-music-bridge](https://github.com/TwilightLemon/lemonneo-apple-music-bridge) 发布的预编译 helper。普通 `dotnet build` 或 `dotnet publish` 构建时会按目标平台 RID 下载 helper，用 [build/AppleMusicBridge.targets](build/AppleMusicBridge.targets) 中固定的 SHA-256 校验，并放进 Apple Music 插件的 `native/<rid>/` 目录。整个过程使用 MSBuild 自带的下载和哈希任务，不需要 PowerShell，也不需要 Rust 工具链。如需在不带 helper 的情况下构建，可传入 `-p:AppleMusicBridgeSkipDownload=true`；网页登录和曲库功能仍可用。
 
 在「账号 → Kugou Music → 扫码登录」中使用酷狗概念版扫码，在手机上确认授权。
 登录后进入「歌单导入」，可以查看喜欢的音乐、自建和收藏的歌单、收藏及购买的专辑。选中后点击播放图标即可播放，也可以一次性导入或跟随来源更新。

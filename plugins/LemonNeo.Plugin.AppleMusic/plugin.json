@@ -6,7 +6,13 @@
   "entryAssembly": "LemonNeo.Plugin.AppleMusic.dll",
   "dependencies": [
     {
-      "name": "apple-music-rust native helper",
+      "name": "lemonneo-apple-music-bridge",
+      "version": "0.1.1",
+      "license": "AGPL-3.0-only",
+      "website": "https://github.com/TwilightLemon/lemonneo-apple-music-bridge"
+    },
+    {
+      "name": "apple-music-rust",
       "version": "0.2.5",
       "license": "AGPL-3.0-only",
       "website": "https://github.com/cheditx/apple-music-rust"

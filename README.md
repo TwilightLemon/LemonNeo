@@ -162,10 +162,14 @@ read-only. In the playlist picker, select the heart beside **Favorite Songs** to
 quick-favorite target. The native helper streams decoded PCM as a transient loopback WAV to the
 built-in BASS engine; it does not write decoded songs to the playback cache.
 
-Build the helper once before the desktop build: run
-`cargo build --release --manifest-path native/LemonNeo.AppleMusic.Bridge/Cargo.toml` with Rust
-1.90 or newer. The Apple Music plugin copies the helper from its `target/release` folder when it is
-present. Without it, only the website sign-in and catalogue features are available.
+Native playback uses the prebuilt helper from the separate
+[lemonneo-apple-music-bridge](https://github.com/TwilightLemon/lemonneo-apple-music-bridge) project.
+During a normal `dotnet build` or `dotnet publish`, the helper is downloaded for the target
+platform RID, verified against the SHA-256 pinned in
+[build/AppleMusicBridge.targets](build/AppleMusicBridge.targets), and installed into the Apple
+Music plugin's `native/<rid>/` folder. This uses MSBuild's built-in download and hash tasks, so
+no PowerShell or Rust toolchain is required. To build without the native helper, pass
+`-p:AppleMusicBridgeSkipDownload=true`; website sign-in and catalogue features still work.
 
 In **Accounts → Kugou Music**, scan the sign-in code with 酷狗概念版 and confirm on your phone.
 Open **Import playlists** to play or import your playlists, saved albums and purchased albums.

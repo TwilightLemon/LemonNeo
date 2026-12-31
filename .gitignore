@@ -5,5 +5,5 @@
 LemonLibrary/
 .demo-library/
 artifacts/
-native/**/target/
+plugins/LemonNeo.Plugin.AppleMusic/native/
 **/.DS_Store

@@ -378,12 +378,18 @@ float playback pipeline. Loopback streams bypass configured proxies and are not 
 audio cache. The actual decoded format is reported back, so an unavailable Hi-Res rendition falls
 back to the best one Apple serves.
 
-Build the helper before building the plugin:
-`cargo build --release --manifest-path native/LemonNeo.AppleMusic.Bridge/Cargo.toml`.
-The plugin copies the executable from `target/release` when present. The helper and its
-upstream-derived authentication modules are AGPL-3.0-only; source and licence files ship in
-[`native/LemonNeo.AppleMusic.Bridge`](../native/LemonNeo.AppleMusic.Bridge) and in the plugin's
-`THIRD-PARTY.md`.
+The helper is maintained separately at
+[TwilightLemon/lemonneo-apple-music-bridge](https://github.com/TwilightLemon/lemonneo-apple-music-bridge).
+LemonNeo pins helper version 0.1.1 and the matching SHA-256 values in
+[`build/AppleMusicBridge.targets`](../build/AppleMusicBridge.targets). During the normal
+`dotnet build` or `dotnet publish` of the plugin, MSBuild's built-in download and hash tasks
+fetch the Release asset for the target RID and place it in `native/<rid>/`. The target RID comes
+from the host publish RID, or from the .NET SDK runtime identifier for a normal local build.
+This requires no shell script, PowerShell, or Rust toolchain. Pass
+`-p:AppleMusicBridgeSkipDownload=true` to build without native helper support.
+
+The helper and its upstream-derived authentication modules are AGPL-3.0-only; its source lives
+in that repository, and the licence texts ship in the plugin's `licenses/` folder.
 
 Library playlists preserve order, repeated tracks and library-only uploads. The plugin keeps
 `applemusic/library-song-id` and `applemusic/catalog-song-id` together when both are known.

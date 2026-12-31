@@ -1,0 +1,100 @@
+<Project>
+  <!--
+    The Apple Music helper is a pinned, prebuilt native dependency. Its RID-specific
+    download and SHA-256 verification happen during the normal .NET build so no
+    platform-specific shell script is required.
+  -->
+  <PropertyGroup>
+    <AppleMusicBridgeVersion>0.1.1</AppleMusicBridgeVersion>
+    <AppleMusicBridgeRepository>https://github.com/TwilightLemon/lemonneo-apple-music-bridge</AppleMusicBridgeRepository>
+    <AppleMusicBridgeRid Condition="'$(AppleMusicBridgeRid)' == '' and '$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</AppleMusicBridgeRid>
+    <!-- Host builds strip RuntimeIdentifier from plugin projects, so the host passes its
+         target RID separately. Do not pass it as AppleMusicBridgeRid: an empty global
+         property would block the fallbacks below. -->
+    <AppleMusicBridgeRid Condition="'$(AppleMusicBridgeRid)' == '' and '$(AppleMusicBridgeHostRid)' != ''">$(AppleMusicBridgeHostRid)</AppleMusicBridgeRid>
+    <AppleMusicBridgeRid Condition="'$(AppleMusicBridgeRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</AppleMusicBridgeRid>
+    <AppleMusicBridgeRid>$(AppleMusicBridgeRid.Trim().ToLowerInvariant())</AppleMusicBridgeRid>
+    <AppleMusicBridgeSkipDownload Condition="'$(AppleMusicBridgeSkipDownload)' == ''">false</AppleMusicBridgeSkipDownload>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(AppleMusicBridgeRid)' == 'win-x64'">
+    <AppleMusicBridgeAsset>lemonneo-apple-music-bridge-win-x64.exe</AppleMusicBridgeAsset>
+    <AppleMusicBridgeBinary>lemonneo-apple-music-bridge.exe</AppleMusicBridgeBinary>
+    <AppleMusicBridgeSha256>3d0bcd4b7bb3db0cedd94995f583fd3c22e7336fae2ffb10eccdc781b92d50c4</AppleMusicBridgeSha256>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(AppleMusicBridgeRid)' == 'win-arm64'">
+    <AppleMusicBridgeAsset>lemonneo-apple-music-bridge-win-arm64.exe</AppleMusicBridgeAsset>
+    <AppleMusicBridgeBinary>lemonneo-apple-music-bridge.exe</AppleMusicBridgeBinary>
+    <AppleMusicBridgeSha256>8a0cc0c0a5ed97821529e92f0313ce8393ad4be5e564f459c0d4d322e4645e84</AppleMusicBridgeSha256>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(AppleMusicBridgeRid)' == 'osx-x64'">
+    <AppleMusicBridgeAsset>lemonneo-apple-music-bridge-osx-x64</AppleMusicBridgeAsset>
+    <AppleMusicBridgeBinary>lemonneo-apple-music-bridge</AppleMusicBridgeBinary>
+    <AppleMusicBridgeSha256>854df462a0feb85c881e9980f984091549329ab1a0afc4899431348c29bce3b1</AppleMusicBridgeSha256>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(AppleMusicBridgeRid)' == 'osx-arm64'">
+    <AppleMusicBridgeAsset>lemonneo-apple-music-bridge-osx-arm64</AppleMusicBridgeAsset>
+    <AppleMusicBridgeBinary>lemonneo-apple-music-bridge</AppleMusicBridgeBinary>
+    <AppleMusicBridgeSha256>c915c77fae8fc58c7300efb54fd7924d92966bf31c6b20bdb5319de8ef736d94</AppleMusicBridgeSha256>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(AppleMusicBridgeRid)' == 'linux-x64'">
+    <AppleMusicBridgeAsset>lemonneo-apple-music-bridge-linux-x64</AppleMusicBridgeAsset>
+    <AppleMusicBridgeBinary>lemonneo-apple-music-bridge</AppleMusicBridgeBinary>
+    <AppleMusicBridgeSha256>3e95fd7011b063979364c50b57820b39a42f5e7a40f0eae61f979648c277bdac</AppleMusicBridgeSha256>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(AppleMusicBridgeRid)' == 'linux-arm64'">
+    <AppleMusicBridgeAsset>lemonneo-apple-music-bridge-linux-arm64</AppleMusicBridgeAsset>
+    <AppleMusicBridgeBinary>lemonneo-apple-music-bridge</AppleMusicBridgeBinary>
+    <AppleMusicBridgeSha256>f674853539ca813d9fbbad5bcfe159ef55e8b16a0cecc70b398dd8ec22cf4724</AppleMusicBridgeSha256>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(AppleMusicBridgeAsset)' != ''">
+    <AppleMusicBridgeDownloadUrl>$(AppleMusicBridgeRepository)/releases/download/v$(AppleMusicBridgeVersion)/$(AppleMusicBridgeAsset)</AppleMusicBridgeDownloadUrl>
+    <AppleMusicBridgeCacheDirectory>$(MSBuildThisFileDirectory)../artifacts/apple-music-bridge/v$(AppleMusicBridgeVersion)</AppleMusicBridgeCacheDirectory>
+    <AppleMusicBridgeCachedFile>$(AppleMusicBridgeCacheDirectory)/$(AppleMusicBridgeAsset)</AppleMusicBridgeCachedFile>
+    <AppleMusicBridgeDownloadFile>$(AppleMusicBridgeCachedFile).part</AppleMusicBridgeDownloadFile>
+    <AppleMusicBridgeDestination>$(MSBuildProjectDirectory)/native/$(AppleMusicBridgeRid)/$(AppleMusicBridgeBinary)</AppleMusicBridgeDestination>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(AppleMusicBridgeAsset)' != '' and '$(AppleMusicBridgeSkipDownload)' != 'true'">
+    <!-- The file may be created by FetchAppleMusicBridge during this build. -->
+    <None Include="$(AppleMusicBridgeDestination)"
+          Link="native/$(AppleMusicBridgeRid)/$(AppleMusicBridgeBinary)"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Target Name="FetchAppleMusicBridge"
+          BeforeTargets="AssignTargetPaths"
+          Condition="'$(AppleMusicBridgeSkipDownload)' != 'true' and '$(DesignTimeBuild)' != 'true'">
+    <Error Condition="'$(AppleMusicBridgeRid)' == ''"
+           Text="Could not determine the Apple Music helper RID. Set RuntimeIdentifier or AppleMusicBridgeRid, or build with -p:AppleMusicBridgeSkipDownload=true." />
+    <Error Condition="'$(AppleMusicBridgeAsset)' == ''"
+           Text="Unsupported Apple Music helper RID '$(AppleMusicBridgeRid)'. Supported RIDs: win-x64, win-arm64, osx-x64, osx-arm64, linux-x64, linux-arm64. Use -p:AppleMusicBridgeSkipDownload=true to build without the helper." />
+    <MakeDir Directories="$(AppleMusicBridgeCacheDirectory)" Condition="!Exists('$(AppleMusicBridgeCachedFile)')" />
+    <DownloadFile SourceUrl="$(AppleMusicBridgeDownloadUrl)"
+                  DestinationFolder="$(AppleMusicBridgeCacheDirectory)"
+                  DestinationFileName="$(AppleMusicBridgeAsset).part"
+                  Retries="3"
+                  RetryDelayMilliseconds="1000"
+                  Condition="!Exists('$(AppleMusicBridgeCachedFile)')" />
+    <VerifyFileHash File="$(AppleMusicBridgeDownloadFile)"
+                    Hash="$(AppleMusicBridgeSha256)"
+                    Algorithm="SHA256"
+                    HashEncoding="Hex"
+                    Condition="!Exists('$(AppleMusicBridgeCachedFile)')" />
+    <Move SourceFiles="$(AppleMusicBridgeDownloadFile)"
+          DestinationFiles="$(AppleMusicBridgeCachedFile)"
+          Condition="!Exists('$(AppleMusicBridgeCachedFile)') and Exists('$(AppleMusicBridgeDownloadFile)')" />
+    <VerifyFileHash File="$(AppleMusicBridgeCachedFile)"
+                    Hash="$(AppleMusicBridgeSha256)"
+                    Algorithm="SHA256"
+                    HashEncoding="Hex" />
+    <Copy SourceFiles="$(AppleMusicBridgeCachedFile)"
+          DestinationFiles="$(AppleMusicBridgeDestination)" />
+    <VerifyFileHash File="$(AppleMusicBridgeDestination)"
+                    Hash="$(AppleMusicBridgeSha256)"
+                    Algorithm="SHA256"
+                    HashEncoding="Hex" />
+  </Target>
+</Project>

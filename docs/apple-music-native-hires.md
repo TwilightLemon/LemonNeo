@@ -280,17 +280,19 @@ ALAC 对应的采样率/位深，播放、暂停、seek 和切歌可用，且整
 
 代码入口：
 
-- `native/LemonNeo.AppleMusic.Bridge`：RPC、原生登录、会话、FPS/ALAC 复用和回环
-  WAV 服务；
+- 独立仓库 [lemonneo-apple-music-bridge](https://github.com/TwilightLemon/lemonneo-apple-music-bridge)：
+  RPC、原生登录、会话、FPS/ALAC 复用和回环 WAV 服务；主仓库只保留
+  `build/AppleMusicBridge.targets`，在 MSBuild 中按 RID 下载、校验并复制 helper；
 - `plugins/LemonNeo.Plugin.AppleMusic/NativeBridge.cs`：启动进程、RPC 和错误映射；
 - `plugins/LemonNeo.Plugin.AppleMusic/Playback.cs`：`IPlaybackProvider`，只接受
   `catalog-song-id`；
 - `src/LemonNeo.Abstractions/Providers/PasswordAuthentication.cs` 和
   `PasswordLoginWindow.axaml`：两阶段密码登录；
 - `docs/plugins.md`、`plugins/LemonNeo.Plugin.AppleMusic/THIRD-PARTY.md` 和
-  helper 的 README：使用说明、构建和许可证。
+  helper 仓库的 README：使用说明、构建和许可证。
 
-构建 helper 后，插件会从 `target/release` 复制可执行文件。没有 helper 时，密码登录
-按钮不出现，网页登录、搜索和歌单同步仍可用。仍需真实 Apple 账号验证登录、2FA、
-Hi-Res 实际参数、播放/暂停/seek/切歌和退出清理；在此之前不应把真实账号播放标为
-“已实测通过”。
+普通 `dotnet build` / `dotnet publish` 会由 `build/AppleMusicBridge.targets` 按目标 RID
+下载并校验固定版本的 helper，不需要 pwsh 或 Rust；可用
+`-p:AppleMusicBridgeSkipDownload=true` 跳过。没有 helper 时，密码登录按钮不出现，网页登录、
+搜索和歌单同步仍可用。仍需真实 Apple 账号验证登录、2FA、Hi-Res 实际参数、播放/暂停/
+seek/切歌和退出清理；在此之前不应把真实账号播放标为“已实测通过”。
