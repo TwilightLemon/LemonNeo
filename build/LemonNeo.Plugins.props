@@ -8,6 +8,7 @@
     <DefaultPluginProjects Include="$(MSBuildThisFileDirectory)../plugins/LemonNeo.Plugin.Netease/LemonNeo.Plugin.Netease.csproj" />
     <DefaultPluginProjects Include="$(MSBuildThisFileDirectory)../plugins/LemonNeo.Plugin.QqMusic/LemonNeo.Plugin.QqMusic.csproj" />
     <DefaultPluginProjects Include="$(MSBuildThisFileDirectory)../plugins/LemonNeo.Plugin.Kugou/LemonNeo.Plugin.Kugou.csproj" />
+    <DefaultPluginProjects Include="$(MSBuildThisFileDirectory)../plugins/LemonNeo.Plugin.AppleMusic/LemonNeo.Plugin.AppleMusic.csproj" />
     <DefaultPluginProjects Include="$(MSBuildThisFileDirectory)../plugins/LemonNeo.Plugin.WindowsSmtc/LemonNeo.Plugin.WindowsSmtc.csproj" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
     <DefaultPluginProjects Include="$(MSBuildThisFileDirectory)../plugins/LemonNeo.Plugin.MacNowPlaying/LemonNeo.Plugin.MacNowPlaying.csproj" Condition="$([MSBuild]::IsOSPlatform('OSX'))" />
   </ItemGroup>

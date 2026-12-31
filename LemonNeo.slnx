@@ -1,5 +1,6 @@
 <Solution>
     <Folder Name="/tests/">
+        <Project Path="tests/LemonNeo.Plugin.AppleMusic.Tests/LemonNeo.Plugin.AppleMusic.Tests.csproj" />
         <Project Path="tests/LemonNeo.Application.Tests/LemonNeo.Application.Tests.csproj" />
         <Project Path="tests/LemonNeo.Desktop.Tests/LemonNeo.Desktop.Tests.csproj" />
         <Project Path="tests/LemonNeo.Audio.Tests/LemonNeo.Audio.Tests.csproj" />
@@ -22,6 +23,7 @@
         <Project Path="src/MouseWheelScrolling.Avalonia/MouseWheelScrolling.Avalonia.csproj" />
     </Folder>
     <Folder Name="/plugins/">
+        <Project Path="plugins/LemonNeo.Plugin.AppleMusic/LemonNeo.Plugin.AppleMusic.csproj" />
         <Project Path="plugins/LemonNeo.Plugin.LyricEffects/LemonNeo.Plugin.LyricEffects.csproj" />
         <Project Path="plugins/LemonNeo.Plugin.WindowsSmtc/LemonNeo.Plugin.WindowsSmtc.csproj" />
         <Project Path="plugins/LemonNeo.Plugin.MacNowPlaying/LemonNeo.Plugin.MacNowPlaying.csproj" />

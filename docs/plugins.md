@@ -302,6 +302,7 @@ Notes for plugin authors:
 | `LemonNeo.Plugin.Netease` | Netease Cloud Music library, recommendations and authorized playback | all |
 | `LemonNeo.Plugin.QqMusic` | QQ Music library and recommendations | all |
 | `LemonNeo.Plugin.Kugou` | Kugou Music library, catalogue, recommendations and authorized playback | all |
+| `LemonNeo.Plugin.AppleMusic` | Apple Music web sign-in and read-only library playlists | Windows, macOS |
 | `LemonNeo.Plugin.GdStudioNetease` | Alternative Netease playback source | all |
 | `LemonNeo.Plugin.Lyricify` | Lyrics | all |
 | `LemonNeo.Plugin.LyricEffects` | Optional desktop lyric animations | all desktop platforms |
@@ -350,6 +351,23 @@ approximations were removed rather than kept as aliases. The rebuilt scenes foll
 Avalonia/Skia implementation and do not copy or link its source. `Assets/fusion-pixel-10px.fpx`
 (Tune's pixel font) is Fusion Pixel Font 10px under the SIL OFL 1.1; its licence ships next to the
 plugin in `licenses/` and credits are listed in the plugin's `THIRD-PARTY.md`.
+
+### Apple Music
+
+Sign in through the desktop account window. Apple handles passwords and verification codes.
+The plugin checks the storefront before saving the Apple Music web session in the host credential
+vault. Signing out removes that local session. The web player configuration is loaded on demand,
+so neither users nor distributors need to supply developer tokens. Changes to Apple's website or
+private API can interrupt sign-in and sync.
+
+The plugin reads library playlists in order, including repeated tracks and library-only uploads.
+It keeps `applemusic/library-song-id` and `applemusic/catalog-song-id` together when both are known.
+It exposes no playback or editing capability. Incomplete reads fail before the host imports or
+updates a playlist.
+
+Sync uses the Apple Music social profile ID when available. Otherwise it identifies the current
+authorization by a local fingerprint. If a new sign-in changes that identifier, import the playlist
+again to link it to the new session. The previous mirror stays attached to the previous identifier.
 
 ### Kugou Music
 

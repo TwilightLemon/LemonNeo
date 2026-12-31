@@ -143,8 +143,11 @@ dotnet run --project src/LemonNeo.Desktop
 | `LemonNeo.Plugin.Netease` | 网易云音乐用户音乐库、推荐与账号授权播放 | 全部 |
 | `LemonNeo.Plugin.QqMusic` | QQ 音乐用户音乐库与推荐 | 全部 |
 | `LemonNeo.Plugin.Kugou` | 酷狗音乐用户歌单、曲库搜索、推荐与授权播放 | 全部 |
+| `LemonNeo.Plugin.AppleMusic` | Apple Music 网页登录、资料库歌单导入与单向同步 | Windows、macOS |
 | `LemonNeo.Plugin.GdStudioNetease` | 备用的网易云音乐播放音源 | 全部 |
 | `LemonNeo.Plugin.Lyricify` | 歌词 | 全部 |
+
+在「账号 → Apple Music → 网页登录」中登录 Apple Music 官网，再到「歌单导入 → Apple Music」选择资料库歌单。可以一次性导入，也可以跟随来源更新。无需自行提供开发者令牌。插件依赖 Apple Music 网页版，暂不提供 Apple Music 音频播放或在线编辑。
 
 在「账号 → Kugou Music → 扫码登录」中使用酷狗概念版扫码，在手机上确认授权。
 登录后进入「歌单导入」，可以查看喜欢的音乐、自建和收藏的歌单、收藏及购买的专辑。选中后点击播放图标即可播放，也可以一次性导入或跟随来源更新。
