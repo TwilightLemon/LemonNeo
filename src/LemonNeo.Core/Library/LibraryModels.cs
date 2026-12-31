@@ -41,6 +41,11 @@ public sealed record PlaylistMirror
     public DateTimeOffset? LastSynchronizedAt { get; init; }
     public string? LastError { get; init; }
     public string? ContentFingerprint { get; init; }
+    /// <summary>Source entry identity in manual order, from the same read as the revision.</summary>
+    public IReadOnlyList<string>? EntryKeys { get; init; }
+    public string? OrderRevision { get; init; }
+    /// <summary>Locally appended items awaiting the provider's assigned IDs and insertion positions.</summary>
+    public IReadOnlyList<Guid>? PendingAdditions { get; init; }
     /// <summary>An owned online playlist can be edited in LemonNeo and written back to its provider.</summary>
     public bool IsEditable { get; init; }
     /// <summary>Personal likes allow track changes but never remote rename or deletion.</summary>

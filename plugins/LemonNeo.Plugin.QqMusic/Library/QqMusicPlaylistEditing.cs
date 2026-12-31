@@ -61,6 +61,11 @@ public sealed partial class QqMusicUserPlugin
         CancellationToken cancellationToken = default) =>
         ChangeTracksAsync(userId, playlistId, recordings, add: true, cancellationToken);
 
+    public Task<PlaylistReorderResult> ReorderTracksAsync(string userId, string playlistId, PlaylistOrderChange change,
+        CancellationToken cancellationToken = default) =>
+        OwnedAccountAsync(userId, (api, session, ct) =>
+            api.ReorderTracksAsync(session, playlistId, change, ct), cancellationToken);
+
     public Task RemoveTracksAsync(string userId, string playlistId, IReadOnlyList<ExternalMusicIdentity> recordings,
         CancellationToken cancellationToken = default) =>
         ChangeTracksAsync(userId, playlistId, recordings, add: false, cancellationToken);
@@ -163,6 +168,32 @@ internal sealed partial class QqMusicApiClient
         {
             dirId = long.Parse(owned.DirectoryId, CultureInfo.InvariantCulture)
         }, ct);
+    }
+
+    internal async Task<PlaylistReorderResult> ReorderTracksAsync(QqMusicCredentials session, string playlistId,
+        PlaylistOrderChange change, CancellationToken ct)
+    {
+        var owned = await EditablePlaylistAsync(session, playlistId, ct, membership: true);
+        var id = owned.Summary.Id["playlist:".Length..];
+        var entries = new Dictionary<string, (long Id, int Type)>(StringComparer.Ordinal);
+        var playlist = await GetPlaylistAsync(session, id, ct, entries);
+        if (playlist is null || !change.Expected.MatchesPlaylist(playlist) ||
+            owned.Summary.TrackCount is { } count && count != playlist.Tracks.Count)
+            return PlaylistReorderResult.Conflict;
+
+        // SeqSonglist replaces the order of the whole list. Never submit only the moved rows.
+        var pairs = change.OrderedEntryKeys.Select(key => entries[key]).Select(song => new
+        {
+            songId = song.Id,
+            songType = song.Type switch { 0 or 1 => 0, 5 or 111 or 112 or 113 => song.Type, _ => 1 }
+        }).ToArray();
+        return await PlaylistOrderChange.SubmitAsync(() =>
+            WritePlaylistAsync(session, "music.musicasset.PlaylistDetailWrite", "SeqSonglist", new
+            {
+                dirId = long.Parse(owned.DirectoryId, CultureInfo.InvariantCulture),
+                tid = long.Parse(id, CultureInfo.InvariantCulture),
+                v_songPair = pairs
+            }, ct), ct);
     }
 
     internal async Task ChangePlaylistTracksAsync(QqMusicCredentials session, string playlistId,

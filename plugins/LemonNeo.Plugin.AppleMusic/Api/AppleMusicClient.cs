@@ -57,15 +57,17 @@ internal sealed partial class AppleMusicClient(WebPlayer player, string? userTok
 
     private static bool IsFavorites(Resource item) => item.Attributes?.Tags?.Contains("favorited") == true;
 
-    private static bool CanEdit(Resource item) => item.Attributes is { CanEdit: true } a && !IsFavorites(item)
+    private static bool CanEdit(Resource item) => !IsFavorites(item) && CanReorder(item);
+
+    private static bool CanReorder(Resource item) => item.Attributes is { CanEdit: true } a
         && (!a.HasCollaboration || a.IsCollaborativeHost);
 
     private static Uri LibraryPlaylist(string id) => ValidId(id) ? new Uri($"{Playlists}/{id}")
         : throw new ProviderException("Invalid Apple Music playlist ID.");
 
-    private async Task<Resource?> GetLibraryPlaylistAsync(string id, bool tracks, CancellationToken ct)
+    private async Task<Resource?> GetLibraryPlaylistAsync(string id, bool tracks, CancellationToken ct, bool catalog = true)
     {
-        var include = tracks ? "&include=tracks&include[library-songs]=catalog" : "";
+        var include = !tracks ? "" : catalog ? "&include=tracks&include[library-songs]=catalog" : "&include=tracks";
         var page = await GetAsync(new Uri($"{LibraryPlaylist(id)}?{PlaylistFields}{include}"),
             ct, allowMissing: true);
         if (page is null || page.Data is []) return null;
@@ -74,18 +76,24 @@ internal sealed partial class AppleMusicClient(WebPlayer player, string? userTok
         return playlist;
     }
 
+    private static string EntryKey(Resource item) => $"{item.Type}:{item.Id}";
+
     internal async Task<RemotePlaylist?> GetPlaylistAsync(string id, CancellationToken ct)
     {
         var playlist = await GetLibraryPlaylistAsync(id, true, ct);
         if (playlist is null) return null;
         var attributes = playlist.Attributes!;
         var tracks = new List<Track>();
+        var keys = new List<string>();
         // A newly created empty playlist may have no tracks relationship at all.
         if (attributes.TrackCount != 0 || playlist.Relationships?.Tracks is not null)
         {
             await foreach (var item in ReadAllAsync(new Uri($"{LibraryPlaylist(id)}/tracks?include=catalog"), ct,
                                playlist.Relationships?.Tracks, "include=catalog"))
+            {
                 tracks.Add(ToTrack(item));
+                keys.Add(EntryKey(item));
+            }
         }
 
         if (attributes.TrackCount is { } count && count != tracks.Count) throw InvalidResponse();
@@ -96,6 +104,7 @@ internal sealed partial class AppleMusicClient(WebPlayer player, string? userTok
             ArtworkUri = Cover(attributes.Artwork),
             Description = Description(attributes.Description),
             Tracks = tracks,
+            EntryKeys = keys,
             IsComplete = true
         };
     }

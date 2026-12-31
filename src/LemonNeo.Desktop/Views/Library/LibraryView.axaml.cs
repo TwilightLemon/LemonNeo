@@ -82,7 +82,7 @@ public partial class LibraryView : UserControl
                 vm.SortBy(option);
                 return Task.CompletedTask;
             }));
-        if (vm.IsSorted && vm.CanEditPlaylist)
+        if (vm.IsSorted && vm.CanChangeOrder)
         {
             menu.Items.Add(new Separator());
             menu.Items.Add(PlaylistMenu.Item(button, text[LanguageManager.Keys.SaveOrder], "Save", vm.SaveOrderAsync));

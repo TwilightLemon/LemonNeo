@@ -262,7 +262,8 @@ internal sealed partial class QqMusicApiClient(HttpClient httpClient)
     public async Task<RemotePlaylist?> GetPlaylistAsync(
         QqMusicCredentials authentication,
         string playlistId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Dictionary<string, (long Id, int Type)>? nativeEntries = null)
     {
         using var document = await GetJsonAsync(
             $"https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?" +
@@ -277,10 +278,26 @@ internal sealed partial class QqMusicApiClient(HttpClient httpClient)
             return null;
 
         var playlist = playlists[0];
+        // The detail endpoint's dissid is an internal directory identifier. The request uses disstid.
+        if (ReadString(playlist, "disstid") is { Length: > 0 } returnedId && returnedId != playlistId)
+            throw new ProviderException("QQ Music returned a different playlist.");
         if (ReadInt64(playlist, "code") is { } playlistCode && playlistCode != 0)
             throw new ProviderException($"QQ Music playlist API returned code {playlistCode}.");
 
         var tracks = MapTrackArray(playlist, "songlist");
+        var complete = IsCompleteTrackArray(playlist, "songlist", tracks.Count);
+        if (nativeEntries is not null && complete)
+        {
+            var index = 0;
+            foreach (var row in playlist.GetProperty("songlist").EnumerateArray())
+            {
+                var id = ReadInt64(row, "songid") ?? ReadInt64(row, "id");
+                var type = ReadInt32(row, "songtype") ?? ReadInt32(row, "type") ?? ReadInt32(row, "songType");
+                if (id is not > 0 || type is not >= 0)
+                    throw new ProviderException("QQ Music did not provide the song ID and type for every playlist entry.");
+                nativeEntries.TryAdd(tracks[index++].Id.RemoteId, (id.Value, type.Value));
+            }
+        }
         return new RemotePlaylist
         {
             Id = $"playlist:{playlistId}",
@@ -288,7 +305,7 @@ internal sealed partial class QqMusicApiClient(HttpClient httpClient)
             Name = ReadString(playlist, "dissname") ?? playlistId,
             Description = ReadString(playlist, "desc"),
             ArtworkUri = ParseHttpsUri(ReadString(playlist, "logo") ?? ReadString(playlist, "picurl")),
-            IsComplete = IsCompleteTrackArray(playlist, "songlist", tracks.Count),
+            IsComplete = complete,
             Tracks = tracks
         };
     }

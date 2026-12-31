@@ -1,4 +1,8 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.VisualTree;
 using Avalonia.Media;
 using CommunityToolkit.Mvvm.Input;
 using LemonNeo.Abstractions.Providers;
@@ -11,6 +15,7 @@ using LemonNeo.Desktop.Config;
 using LemonNeo.Desktop.Services;
 using LemonNeo.Desktop.ViewModels.Library;
 using LemonNeo.Desktop.ViewModels.Metadata;
+using LemonNeo.Desktop.ViewModels.Shared;
 using LemonNeo.Desktop.ViewModels.Shell;
 using LemonNeo.Desktop.Views.Library;
 using LemonNeo.Desktop.Views.Shell;
@@ -21,6 +26,123 @@ namespace LemonNeo.Desktop.Tests;
 [Collection("Avalonia")]
 public sealed class PlaylistEditingUiTests(AvaloniaFixture fixture)
 {
+    [Fact]
+    public void DraggingTheFirstRowToTheEndPublishesOneMove()
+    {
+        var rows = new TrackCollection<object>();
+        var initial = Enumerable.Range(0, 2000).Select(_ => new object()).ToArray();
+        rows.Update(initial, true);
+        var moves = 0;
+        rows.CollectionChanged += (_, args) =>
+        {
+            Assert.Equal(System.Collections.Specialized.NotifyCollectionChangedAction.Move, args.Action);
+            moves++;
+        };
+        var target = initial.Skip(1).Append(initial[0]).ToArray();
+        rows.Update(target, false);
+        Assert.Equal(1, moves);
+        Assert.Equal(target, rows);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReorderOnlineTracksByDraggingSelectedRowsAndVerifyTheRefreshedView(bool favorites)
+    {
+        using var paths = new TestPaths();
+        var proxy = HttpClient.DefaultProxy;
+        try
+        {
+            await fixture.Session.Dispatch<bool>(async () =>
+            {
+                var provider = new EditableOnlineProvider();
+                await using var host = new DesktopHost(paths, paths.MusicLibraryDirectory, paths.CacheDirectory, paths,
+                    [provider]);
+                var settings = host.Settings.ForPackage(PackageNames.Desktop);
+                DesktopPreferences.Register(settings);
+                using var text = new LocalizationService(settings);
+                using var appearance = new AppearanceService(App.Current!, settings);
+                await using var shell = new MainViewModel(host, text, appearance, host.Get<ArtworkService>());
+                await host.Settings.LoadAsync();
+                await host.Get<LibraryService>().EnsureCreatedAsync();
+                await host.Get<PlaybackSessionService>().InitializeAsync();
+                shell.SharedContext.IsInitialized = true;
+                var sync = host.Get<PlaylistSyncService>();
+                var online = await provider.CreatePlaylistAsync("42", "Mine", null);
+                if (favorites) provider.MarkFavorites(online.Id);
+                await provider.AddTracksAsync("42", online.Id, Enumerable.Range(1, 4)
+                    .Select(id => new ExternalMusicIdentity([new("kugou", id.ToString(), "song-id")])).ToArray());
+                var mirror = await sync.LinkEditableAsync(provider.Id, online.Id);
+                shell.SharedContext.RefreshLibrary();
+                await using var page = new LibraryViewModel(shell.SharedContext, shell.Navigation, shell.Playback,
+                    DesktopRoutes.Library, mirror.Id);
+                Assert.False(page.CanEditPlaylist);
+                Assert.True(page.CanReorderTracks);
+                Assert.Equal(!favorites, page.CanEditPlaylistDetails);
+                var view = new LibraryView { DataContext = page };
+                var window = new Window { Content = view, Width = 1060, Height = 760 };
+                window.Show();
+                try
+                {
+                    window.UpdateLayout();
+                    var list = view.FindControl<ListBox>("TrackList")!;
+                    Point PointOnRow(int index, double fraction)
+                    {
+                        var row = Assert.IsType<ListBoxItem>(list.ContainerFromIndex(index));
+                        return row.TranslatePoint(new Point(160, row.Bounds.Height * fraction), window)!.Value;
+                    }
+                    void Drag(int from, int to)
+                    {
+                        window.UpdateLayout();
+                        var start = PointOnRow(from, 0.45);
+                        var end = PointOnRow(to, 0.8);
+                        window.MouseMove(start);
+                        window.MouseDown(start, MouseButton.Left);
+                        window.MouseMove(start.WithY(start.Y + 10), RawInputModifiers.LeftMouseButton);
+                        window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+                        window.MouseUp(end, MouseButton.Left);
+                    }
+                    Drag(0, 2);
+                    Assert.Equal(["2", "3", "1", "4"], page.Tracks.Select(row => row.Track.Id.RemoteId));
+                    await provider.FirstOrderWritten.Task.WaitAsync(TimeSpan.FromSeconds(4));
+                    Assert.Equal(["2", "3", "1", "4"], (await provider.GetPlaylistAsync(online.Id))!.Tracks.Select(t => t.Id.RemoteId));
+                    page.IsSelectionMode = true;
+                    page.Tracks[0].IsMarked = page.Tracks[2].IsMarked = true;
+                    Drag(0, 3);
+                    Assert.Equal(["3", "4", "2", "1"], page.Tracks.Select(row => row.Track.Id.RemoteId));
+                }
+                finally { window.Close(); }
+                Assert.True(page.CanReorderTracks);
+                var second = page.ReorderTracksAsync(page.Tracks[1], page.Tracks[0], false);
+                Assert.Equal(["4", "3", "2", "1"], page.Tracks.Select(row => row.Track.Id.RemoteId));
+                Assert.Equal(1, provider.OrderWrites);
+                page.IsSelectionMode = false;
+                await second;
+                Assert.Equal(2, provider.OrderWrites);
+                Assert.Equal(["4", "3", "2", "1"], (await provider.GetPlaylistAsync(online.Id))!.Tracks.Select(t => t.Id.RemoteId));
+                page.IsSelectionMode = true;
+                page.Filter = "Song";
+                Assert.False(page.CanReorderTracks);
+                page.Filter = "";
+                page.SortBy(TrackSort.Title);
+                Assert.False(page.CanReorderTracks);
+                await page.SaveOrderAsync();
+                Assert.False(page.IsSorted);
+                Assert.Equal(["1", "2", "3", "4"], page.Tracks.Select(row => row.Track.Id.RemoteId));
+                await page.MoveTrackAsync(mirror.Id, page.Tracks[3].PlaylistItemId!.Value, 1);
+                Assert.Equal(["4", "1", "2", "3"], page.Tracks.Select(row => row.Track.Id.RemoteId));
+                provider.RejectOrder = true;
+                var rejected = page.ReorderTracksAsync(page.Tracks[0], page.Tracks[3], true);
+                Assert.Equal(["1", "2", "3", "4"], page.Tracks.Select(row => row.Track.Id.RemoteId));
+                page.IsSelectionMode = false;
+                await rejected;
+                Assert.Equal(["4", "1", "2", "3"], page.Tracks.Select(row => row.Track.Id.RemoteId));
+                return true;
+            }, CancellationToken.None);
+        }
+        finally { HttpClient.DefaultProxy = proxy; }
+    }
+
     [Fact]
     public void SelectingAnOnlineDestinationClearsHiddenFolderImport()
     {
@@ -197,11 +319,12 @@ public sealed class PlaylistEditingUiTests(AvaloniaFixture fixture)
         private Track AsTrack(ExternalMusicIdentity identity) => new()
         {
             Id = new(Id, identity.GetValue("song-id") ?? identity.GetValue("song-id")!),
-            Title = "Song", ExternalIdentities = [identity]
+            Title = "Song " + identity.GetValue("song-id"), ExternalIdentities = [identity]
         };
 
         public List<Track> Added { get; } = [];
         public List<Track> Removed { get; } = [];
+        public void MarkFavorites(string id) => _remotes[id] = _remotes[id] with { IsEditable = false, IsFavorites = true };
 
         public Task<RemotePlaylist?> GetPlaylistAsync(string playlistId, CancellationToken cancellationToken = default) =>
             Task.FromResult(_remotes.GetValueOrDefault(playlistId));
@@ -242,6 +365,21 @@ public sealed class PlaylistEditingUiTests(AvaloniaFixture fixture)
             var remote = _remotes[playlistId];
             _remotes[playlistId] = remote with { Tracks = [.. remote.Tracks, .. tracks] };
             return Task.CompletedTask;
+        }
+
+        public int OrderWrites { get; private set; }
+        public TaskCompletionSource FirstOrderWritten { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool RejectOrder { get; set; }
+        public Task<PlaylistReorderResult> ReorderTracksAsync(string userId, string playlistId, PlaylistOrderChange change,
+            CancellationToken cancellationToken = default)
+        {
+            var remote = _remotes[playlistId];
+            OrderWrites++;
+            if (RejectOrder) throw new ProviderException("Rejected.");
+            var entries = remote.Tracks.ToDictionary(track => track.Id.RemoteId);
+            _remotes[playlistId] = remote with { Tracks = change.OrderedEntryKeys.Select(key => entries[key]).ToArray() };
+            FirstOrderWritten.TrySetResult();
+            return Task.FromResult(PlaylistReorderResult.Accepted);
         }
 
         public Task RemoveTracksAsync(string userId, string playlistId, IReadOnlyList<ExternalMusicIdentity> recordings,

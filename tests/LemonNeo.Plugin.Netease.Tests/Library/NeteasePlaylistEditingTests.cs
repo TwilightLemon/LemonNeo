@@ -1,12 +1,57 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using LemonNeo.Abstractions.Providers;
+using LemonNeo.Core.Exceptions;
 using Xunit;
 
 namespace LemonNeo.Plugin.Netease.Tests;
 
 public sealed class NeteasePlaylistEditingTests
 {
+    [Theory]
+    [InlineData(0)]
+    [InlineData(5)]
+    public async Task ReorderUsesAuthoritativeTrackIdsAndRejectsOtherAccounts(int specialType)
+    {
+        var handler = new OrderHandler(specialType);
+        var context = new TestPluginContext();
+        context.Register(nameof(AccountSettings), new AccountSettings("42"));
+        context.Secrets["music-163-cookie"] = "MUSIC_U=test";
+        var plugin = new NeteaseUserPlugin(handler);
+        await plugin.InitializeAsync(context, default);
+        var change = new PlaylistOrderChange(new(["2", "1"]), ["1", "2"]);
+        await Assert.ThrowsAsync<ProviderException>(() => plugin.ReorderTracksAsync("43", "7", change));
+        Assert.Equal(PlaylistReorderResult.Accepted, await plugin.ReorderTracksAsync("42", "7", change));
+        var fields = Uri.UnescapeDataString(Assert.Single(handler.Writes)).Split('&');
+        Assert.Contains("op=update", fields);
+        Assert.Contains("pid=7", fields);
+        Assert.Contains("""trackIds=["1","2"]""", fields);
+        await plugin.ShutdownAsync(default);
+    }
+
+    private sealed class OrderHandler(int specialType) : HttpMessageHandler
+    {
+        public List<string> Writes { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path == "/api/playlist/manipulate/tracks")
+                Writes.Add(await request.Content!.ReadAsStringAsync(token));
+            var body = path switch
+            {
+                "/api/nuser/account/get" => """{"code":200,"profile":{"userId":42}}""",
+                "/api/v6/playlist/detail" => $$$"""
+                    {"code":200,"playlist":{"id":7,"userId":42,"name":"Mine","specialType":{{{specialType}}},"trackCount":2,
+                     "trackIds":[{"id":2},{"id":1}],"tracks":[{"id":1,"name":"One"},{"id":2,"name":"Two"}]}}
+                    """,
+                _ => """{"code":200}"""
+            };
+            return new HttpResponseMessage { Content = new StringContent(body) };
+        }
+    }
+
     [Fact]
     public void WeapiPayloadUsesBothAesLayersAndRsaProtectedSecret()
     {

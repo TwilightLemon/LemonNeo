@@ -65,6 +65,10 @@ public sealed partial class AppleMusicPlugin
         CancellationToken cancellationToken = default) =>
         EditAsync(userId, api => api.ChangeTracksAsync(playlistId, recordings, add: true, cancellationToken), cancellationToken);
 
+    public Task<PlaylistReorderResult> ReorderTracksAsync(string userId, string playlistId, PlaylistOrderChange change,
+        CancellationToken cancellationToken = default) =>
+        EditAsync(userId, api => api.ReorderTracksAsync(playlistId, change, cancellationToken), cancellationToken);
+
     public Task RemoveTracksAsync(string userId, string playlistId, IReadOnlyList<ExternalMusicIdentity> recordings,
         CancellationToken cancellationToken = default) =>
         EditAsync(userId, api => api.ChangeTracksAsync(playlistId, recordings, add: false, cancellationToken), cancellationToken);
@@ -108,6 +112,25 @@ internal sealed partial class AppleMusicClient
 
     private static ProviderException ReadOnly() => new("This Apple Music playlist cannot be changed.");
 
+    internal async Task<PlaylistReorderResult> ReorderTracksAsync(string id, PlaylistOrderChange change, CancellationToken ct)
+    {
+        // Use the original resource kind even when a library item also has a catalog match.
+        var playlist = await GetLibraryPlaylistAsync(id, true, ct, catalog: false);
+        if (playlist is null || !CanReorder(playlist)) throw ReadOnly();
+        var keys = change.Expected.EntryKeys;
+        if (playlist.Attributes?.TrackCount is { } count && count != keys.Count) return PlaylistReorderResult.Conflict;
+        var entries = new Dictionary<string, Resource>(StringComparer.Ordinal);
+        await foreach (var item in ReadAllAsync(new Uri($"{LibraryPlaylist(id)}/tracks"), ct, playlist.Relationships?.Tracks))
+        {
+            if (entries.Count >= keys.Count || keys[entries.Count] != EntryKey(item)) return PlaylistReorderResult.Conflict;
+            entries.Add(EntryKey(item), item);
+        }
+        if (entries.Count != keys.Count) return PlaylistReorderResult.Conflict;
+        var data = change.OrderedEntryKeys.Select(key => entries[key]).Select(item => new { id = item.Id, type = item.Type }).ToArray();
+        return await PlaylistOrderChange.SubmitAsync(() =>
+            WriteAsync(HttpMethod.Put, new Uri($"{LibraryPlaylist(id)}/tracks"), new { data }, ct), ct);
+    }
+
     private sealed record Song(string? Catalog, string? Library)
     {
         public string Id => Catalog ?? Library!;
@@ -131,12 +154,28 @@ internal sealed partial class AppleMusicClient
     {
         var requested = recordings.Select(Song.From).Distinct().ToArray();
         if (requested.Length == 0) return;
-        var playlist = await GetPlaylistAsync(id, ct);
-        if (playlist is null || !(playlist.IsEditable || playlist.IsFavorites)) throw ReadOnly();
+        // The host already checked membership against the mirror. Appending only needs current
+        // permissions. Removal still has to resolve the actual library entry and detect duplicates.
+        bool favorites;
+        IEnumerable<Track> tracks;
+        if (add)
+        {
+            var details = await GetLibraryPlaylistAsync(id, false, ct);
+            if (details is null || !(CanEdit(details) || IsFavorites(details))) throw ReadOnly();
+            favorites = IsFavorites(details);
+            tracks = (details.Relationships?.Tracks?.Data ?? []).Select(ToTrack);
+        }
+        else
+        {
+            var playlist = await GetPlaylistAsync(id, ct);
+            if (playlist is null || !(playlist.IsEditable || playlist.IsFavorites)) throw ReadOnly();
+            favorites = playlist.IsFavorites;
+            tracks = playlist.Tracks;
+        }
 
         // The remote list may have changed after the host last synced. Match the actual
         // members and validate the entire batch before sending the first mutation.
-        var members = playlist.Tracks.SelectMany(t => t.ExternalIdentities)
+        var members = tracks.SelectMany(t => t.ExternalIdentities)
             .Where(g => g.GetValue("library-song-id") != null || g.GetValue("catalog-song-id") != null)
             .Select(Song.From).ToArray();
         var byLibrary = members.Where(s => s.Library != null).ToLookup(s => s.Library);
@@ -161,8 +200,8 @@ internal sealed partial class AppleMusicClient
             var matches = (song.Library is null ? byCatalog[song.Catalog] : byLibrary[song.Library]).Take(2).ToArray();
             if (matches is not [var member] ||
                 song.Catalog is not null && member.Catalog != song.Catalog ||
-                !playlist.IsFavorites && member.Library is null ||
-                playlist.IsFavorites && member.Catalog is not null && byCatalog[member.Catalog].Count() > 1)
+                !favorites && member.Library is null ||
+                favorites && member.Catalog is not null && byCatalog[member.Catalog].Count() > 1)
                 throw new ProviderException("Apple Music playlist membership changed or is ambiguous. Sync the playlist first.");
             if (seen.Add(member.Library ?? member.Id)) changes.Add(member);
         }
@@ -184,7 +223,7 @@ internal sealed partial class AppleMusicClient
 
         foreach (var batch in changes.Chunk(100))
         {
-            if (playlist.IsFavorites)
+            if (favorites)
             {
                 foreach (var group in batch.GroupBy(s => s.Type))
                 {

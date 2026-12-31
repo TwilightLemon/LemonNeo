@@ -4,7 +4,7 @@ namespace LemonNeo.Abstractions.Providers;
 
 /// <summary>
 /// Writes owned online playlists. Implementations must verify that <paramref name="userId"/> is the
-/// signed-in account and refuse playlists the account cannot change. Personal favorites allow membership edits only.
+/// signed-in account and refuse playlists the account cannot change. Never rename or delete personal favorites.
 /// </summary>
 public interface IEditablePlaylistProvider : IPlaylistProvider, IMusicProvider, IAuthenticationProvider
 {
@@ -32,5 +32,14 @@ public interface IEditablePlaylistProvider : IPlaylistProvider, IMusicProvider, 
 
     /// <summary>Remove the identities of the actual remote playlist members selected by the host.</summary>
     Task RemoveTracksAsync(string userId, string playlistId, IReadOnlyList<ExternalMusicIdentity> recordings,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Reorder an owned playlist without changing membership. Verify the account and permissions,
+    /// compare the source revision or complete entry order with change.Expected, then submit
+    /// the requested permutation. Never clear and re-add members or replay an uncertain write.
+    /// Throw ProviderException for unsupported operations and definite refusals.
+    /// </summary>
+    Task<PlaylistReorderResult> ReorderTracksAsync(string userId, string playlistId, PlaylistOrderChange change,
         CancellationToken cancellationToken = default);
 }

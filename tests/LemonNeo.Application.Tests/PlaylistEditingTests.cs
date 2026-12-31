@@ -16,6 +16,124 @@ namespace LemonNeo.Application.Tests;
 public sealed class PlaylistEditingTests
 {
     [Fact]
+    public async Task ReorderImmediatelyAfterAddResolvesAssignedEntryAndDoesNotRepeatTheRead()
+    {
+        using var fixture = new Fixture();
+        var provider = fixture.Provider;
+        provider.AddRemote("p", "Trips", Native("a"), Native("b"));
+        var local = await fixture.Sync.LinkEditableAsync(provider.Id, "p");
+        var song = Native("c");
+        await fixture.Editing.AddTracksAsync(local.Id, [song]);
+        Assert.Equal(1, provider.Reads);
+        var original = local.Items.Select(item => item.Id).ToArray();
+        // The service prepends and assigns a library ID while retaining the original song ID.
+        provider.AddRemote("p", "Trips", song with { Id = new(provider.Id, "library-c") }, Native("a"), Native("b"));
+        var target = new[] { original[0], original[2], original[1] };
+        await fixture.Editing.SaveOnlineOrderAsync(local.Id, original, target);
+        Assert.Equal(2, provider.Reads);
+        Assert.Equal(1, provider.ReorderCalls);
+        Assert.Equal(target, local.Items.Select(item => item.Id));
+        Assert.Equal(["a", "library-c", "b"], provider.Remotes["p"].Tracks.Select(track => track.Id.RemoteId));
+        Assert.Null(fixture.Sync.GetMirror(local.Id)!.PendingAdditions);
+    }
+
+    [Fact]
+    public async Task OnlineReorderKeepsEachDuplicateAndUpdatesRevisionEvenWhenRecordingOrderIsUnchanged()
+    {
+        using var fixture = new Fixture();
+        var provider = fixture.Provider;
+        provider.AddRemote("p", "Trips", Native("a"), Native("b"), Native("a"));
+        provider.Remotes["p"] = provider.Remotes["p"] with { EntryKeys = ["41", "52", "63"], OrderRevision = "v1" };
+        var local = await fixture.Sync.LinkEditableAsync(provider.Id, "p");
+        var original = local.Items.Select(item => item.Id).ToArray();
+        local.Items[0].Track = local.Items[0].Track with { Title = "First copy" };
+        local.Items[0].HasMetadataOverride = true;
+        var target = original.Reverse().ToArray();
+        var result = await fixture.Editing.SaveOnlineOrderAsync(local.Id, original, target);
+        Assert.True(result.LocalRefreshed);
+        Assert.Equal(target, local.Items.Select(item => item.Id));
+        Assert.Equal("First copy", local.Items[^1].Track.Title);
+        Assert.Equal(1, provider.Reads);
+        Assert.Null(fixture.Sync.GetMirror(local.Id)!.OrderRevision);
+        Assert.Equal(["63", "52", "41"], fixture.Sync.GetMirror(local.Id)!.EntryKeys);
+        await fixture.Editing.SaveOnlineOrderAsync(local.Id, target, target);
+        Assert.Equal(1, provider.ReorderCalls);
+        Assert.True((await fixture.Sync.SynchronizeAsync(local.Id)).Succeeded);
+        Assert.Equal("v2", fixture.Sync.GetMirror(local.Id)!.OrderRevision);
+        Assert.Equal(target, local.Items.Select(item => item.Id));
+    }
+
+    [Fact]
+    public async Task OnlineReorderRejectsStaleAndUnconfirmedWritesWithoutReplaying()
+    {
+        using var fixture = new Fixture();
+        var provider = fixture.Provider;
+        provider.AddRemote("p", "Trips", Native("a"), Native("b"), Native("c"));
+        var local = await fixture.Sync.LinkEditableAsync(provider.Id, "p");
+        var original = local.Items.Select(item => item.Id).ToArray();
+        var target = original.Reverse().ToArray();
+        provider.AddRemote("p", "Trips", Native("b"), Native("a"), Native("c"));
+        await Assert.ThrowsAsync<ProviderException>(() => fixture.Editing.SaveOnlineOrderAsync(local.Id, original, target));
+        Assert.Equal(["b", "a", "c"], local.Items.Select(item => item.Track.Id.RemoteId));
+        Assert.Equal(1, provider.ReorderCalls);
+        await Assert.ThrowsAsync<ProviderException>(() => fixture.Editing.SaveOnlineOrderAsync(local.Id, original, target));
+        Assert.Equal(1, provider.ReorderCalls);
+        var current = local.Items.Select(item => item.Id).ToArray();
+        provider.IgnoreWrite = true;
+        await Assert.ThrowsAsync<ProviderException>(() => fixture.Editing.SaveOnlineOrderAsync(local.Id, current, target));
+        Assert.Equal(current, local.Items.Select(item => item.Id));
+        Assert.Equal(2, provider.ReorderCalls);
+        provider.State = new(true, "Other", "other");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Editing.SaveOnlineOrderAsync(local.Id, current, target));
+        Assert.Equal(2, provider.ReorderCalls);
+    }
+
+    [Fact]
+    public void EditableProvidersMustImplementReorderTracks()
+    {
+        var method = typeof(IEditablePlaylistProvider).GetMethod(nameof(IEditablePlaylistProvider.ReorderTracksAsync));
+        Assert.NotNull(method);
+        Assert.True(method.IsAbstract);
+    }
+
+    [Fact]
+    public void OrderSnapshotDistinguishesRepeatedRecordingsAndValidatesTheWholeRead()
+    {
+        var provider = new EditableProvider();
+        provider.AddRemote("p", "Trips", Native("a"), Native("b"), Native("a"));
+        var playlist = provider.Remotes["p"];
+        Assert.Throws<ArgumentException>(() => PlaylistOrderSnapshot.FromPlaylist(playlist));
+        Assert.Throws<ArgumentException>(() => PlaylistOrderSnapshot.FromPlaylist(playlist with { EntryKeys = ["1", "2"] }));
+        Assert.Throws<ArgumentException>(() => PlaylistOrderSnapshot.FromPlaylist(playlist with
+            { EntryKeys = ["1", "2", "3"], IsComplete = false }));
+
+        string[] keys = ["1", "2", "3"];
+        var baseline = PlaylistOrderSnapshot.FromPlaylist(playlist with { EntryKeys = keys, OrderRevision = "v1" });
+        string[] target = ["3", "2", "1"];
+        var change = new PlaylistOrderChange(baseline, target);
+        keys[0] = target[0] = "changed";
+
+        Assert.False(change.IsNoOp);
+        Assert.True(baseline.Matches(new(["1", "2", "3"], "v1")));
+        Assert.False(baseline.Matches(new(["1", "2", "3"], "v2")));
+        Assert.False(baseline.Matches(new(["2", "1", "3"], "v1")));
+        Assert.False(change.HasTargetOrder(baseline));
+        Assert.True(change.HasTargetOrder(new(["3", "2", "1"], "v2")));
+    }
+
+    [Fact]
+    public void ReorderRequiresAnExactCaseSensitivePermutation()
+    {
+        Assert.Throws<ArgumentException>(() => new PlaylistOrderSnapshot(["a", " "]));
+        var original = new PlaylistOrderSnapshot(["a", "b"]);
+        Assert.True(new PlaylistOrderChange(original, ["a", "b"]).IsNoOp);
+        Assert.Throws<ArgumentException>(() => new PlaylistOrderChange(original, ["b"]));
+        Assert.Throws<ArgumentException>(() => new PlaylistOrderChange(original, ["a", "b", "c"]));
+        Assert.Throws<ArgumentException>(() => new PlaylistOrderChange(original, ["b", "b"]));
+        Assert.Throws<ArgumentException>(() => new PlaylistOrderChange(original, ["A", "b"]));
+    }
+
+    [Fact]
     public async Task OwnedOnlinePlaylistEditsRoundTripAndAliasCrossServiceFavorites()
     {
         using var fixture = new Fixture();
@@ -273,16 +391,24 @@ public sealed class PlaylistEditingTests
     }
 
     [Fact]
-    public async Task SuccessfulResponseWithStaleMembershipDoesNotConfirmTheEdit()
+    public async Task AcknowledgedNativeEditsDoNotReloadAndRegularSyncReconcilesStaleMembership()
     {
         using var fixture = new Fixture();
         fixture.Provider.AddRemote("p1", "Trips", Native("old"));
         var playlist = await fixture.Sync.LinkEditableAsync(fixture.Provider.Id, "p1");
         fixture.Provider.IgnoreWrite = true;
+        var old = Assert.Single(playlist.Items);
         var added = await fixture.Editing.AddTracksAsync(playlist.Id, [Native("new")]);
-        Assert.False(added.LocalRefreshed);
-        var removed = await fixture.Editing.RemoveItemsAsync(playlist.Id, [Assert.Single(playlist.Items).Id]);
-        Assert.False(removed.LocalRefreshed);
+        Assert.True(added.LocalRefreshed);
+        var removed = await fixture.Editing.RemoveItemsAsync(playlist.Id, [old.Id]);
+        Assert.True(removed.LocalRefreshed);
+        Assert.Equal("new", Assert.Single(playlist.Items).Track.Id.RemoteId);
+        await fixture.Sync.UpdateOnlinePlaylistAsync(playlist.Id, "Renamed", "Description");
+        await fixture.Sync.UpdateOnlinePlaylistAsync(playlist.Id, "Renamed", "Description");
+        Assert.Single(fixture.Provider.CreatedOrUpdated);
+        Assert.Equal(1, fixture.Provider.Reads);
+        Assert.True((await fixture.Sync.SynchronizeAsync(playlist.Id)).Succeeded);
+        Assert.Equal(2, fixture.Provider.Reads);
         Assert.Equal("old", Assert.Single(playlist.Items).Track.Id.RemoteId);
     }
 
@@ -535,8 +661,12 @@ public sealed class PlaylistEditingTests
                 IsEditable = editable, IsFavorites = false
             };
 
-        public Task<RemotePlaylist?> GetPlaylistAsync(string playlistId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(Remotes.GetValueOrDefault(playlistId));
+        public int Reads { get; private set; }
+        public Task<RemotePlaylist?> GetPlaylistAsync(string playlistId, CancellationToken cancellationToken = default)
+        {
+            Reads++;
+            return Task.FromResult(Remotes.GetValueOrDefault(playlistId));
+        }
 
         public IAsyncEnumerable<RemotePlaylistSummary> GetUserPlaylistsAsync(CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
@@ -589,6 +719,23 @@ public sealed class PlaylistEditingTests
             var playlist = Remotes[playlistId];
             Remotes[playlistId] = playlist with { Tracks = [.. playlist.Tracks, .. tracks] };
             return Task.CompletedTask;
+        }
+
+        public int ReorderCalls { get; private set; }
+        public Task<PlaylistReorderResult> ReorderTracksAsync(string userId, string playlistId, PlaylistOrderChange change,
+            CancellationToken cancellationToken = default)
+        {
+            ReorderCalls++;
+            var remote = Remotes[playlistId];
+            if (!change.Expected.MatchesPlaylist(remote)) return Task.FromResult(PlaylistReorderResult.Conflict);
+            var byKey = change.Expected.EntryKeys.Zip(remote.Tracks).ToDictionary(pair => pair.First, pair => pair.Second);
+            if (!IgnoreWrite)
+                Remotes[playlistId] = remote with
+                {
+                    EntryKeys = change.OrderedEntryKeys, OrderRevision = "v2",
+                    Tracks = change.OrderedEntryKeys.Select(key => byKey[key]).ToArray()
+                };
+            return Task.FromResult(IgnoreWrite ? PlaylistReorderResult.Indeterminate : PlaylistReorderResult.Accepted);
         }
 
         public Task RemoveTracksAsync(string userId, string playlistId, IReadOnlyList<ExternalMusicIdentity> recordings,

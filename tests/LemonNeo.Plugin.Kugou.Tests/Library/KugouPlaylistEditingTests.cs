@@ -17,6 +17,46 @@ public sealed class KugouPlaylistEditingTests
         ]}}
         """;
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReorderChecksVersionAndAddressesDuplicateSongsByFileIdWithoutRetrying(bool favorites)
+    {
+        var writes = 0;
+        var pages = 0;
+        var plugin = await CreateAsync(request =>
+        {
+            switch (request.RequestUri!.AbsolutePath)
+            {
+                case "/v7/get_all_list":
+                    if (favorites)
+                        return """{"data":{"info":[{"listid":7,"list_ver":12,"list_create_userid":42,"is_def":1,"name":"我喜欢","count":2}]}}""";
+                    return """{"data":{"info":[{"listid":7,"list_ver":12,"list_create_userid":42,"name":"Mine","count":2}]}}""";
+                case "/v4/get_list_all_file_v3":
+                    pages++;
+                    return """
+                        {"data":{"list_ver":12,"total":2,"info":[
+                        {"fileid":51,"mixsongid":4,"filename":"Artist - Song.mp3","hash":"1234567890abcdef1234567890abcdef","timelen":200000},
+                        {"fileid":52,"mixsongid":4,"filename":"Artist - Song.mp3","hash":"1234567890abcdef1234567890abcdef","timelen":200000}]}}
+                        """;
+                case "/v1/modify_song_sort":
+                    writes++;
+                    throw new HttpRequestException("Connection lost after submission.");
+                default: throw new InvalidOperationException(request.RequestUri.AbsolutePath);
+            }
+        });
+        var before = PlaylistOrderSnapshot.FromPlaylist((await plugin.GetPlaylistAsync("cloud:7"))!);
+        Assert.Equal(["51", "52"], before.EntryKeys);
+        Assert.Equal("12", before.Revision);
+        var stale = new PlaylistOrderChange(new(before.EntryKeys, "11"), ["52", "51"]);
+        Assert.Equal(PlaylistReorderResult.Conflict, await plugin.ReorderTracksAsync("42", "cloud:7", stale));
+        Assert.Equal(0, writes);
+        Assert.Equal(PlaylistReorderResult.Indeterminate,
+            await plugin.ReorderTracksAsync("42", "cloud:7", new(before, ["52", "51"])));
+        Assert.Equal(1, writes);
+        Assert.Equal(1, pages);
+    }
+
     [Fact]
     public void CloudAndLegacyWritesUseKugouEncryptionAndSignatures()
     {

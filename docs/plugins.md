@@ -20,7 +20,7 @@ authentication together.
 | Paged search | `IPagedSearchProvider` | One-based search pages and per-source continuation |
 | Track lookup | `ITrackLookupProvider` | Exact retrieval by native ID, without approximating through search |
 | Playlist source | `IPlaylistProvider` | Remote playlists and their tracks |
-| Online playlist editing | `IEditablePlaylistProvider` | Creates, renames, deletes and changes membership of owned playlists; read playlists remain source-driven |
+| Online playlist editing | `IEditablePlaylistProvider` | Creates, renames, deletes, changes membership and reorders tracks in owned playlists |
 | Playlist collections | `IPlaylistCollectionProvider` | Named groups of user playlists (owned, followed, purchased, …) |
 | Recommendations | `IDiscoveryProvider` | Signed-in home sections, chart links and radio batches |
 | Listening history | `IListeningHistoryProvider` | Opt-in history for an authenticated account |
@@ -45,10 +45,11 @@ details, or unknown completeness must leave it `false` (the default). One-time i
 with incomplete snapshots. Authenticated providers must expose a stable `AuthenticationState.UserId`
 so source bindings cannot silently follow another account. See [playlist sync](playlist-sync.md).
 Set **IsEditable** only for a signed-in owner's ordinary created playlists. Mark the account's verified
-personal likes with **IsFavorites** and allow only additions and removals. Include both kinds in
+personal likes with **IsFavorites**. Allow track edits including reordering where the service permits it,
+but never rename or delete personal likes. Include both kinds in
 **GetEditablePlaylistsAsync**. Reject changes to followed lists and albums. Recheck the signed-in
-account and playlist ownership on each write, including after credential renewal. The host reads back
-the complete playlist to confirm membership and refresh the local copy.
+account and playlist ownership on each write, including after credential renewal. The host applies
+acknowledged edits locally and refreshes on conflicts, uncertain order writes or missing native identities.
 
 ### How capabilities are combined at runtime
 
@@ -94,6 +95,11 @@ the complete playlist to confirm membership and refresh the local copy.
   for a single catalogue entry. Reject foreign namespaces, conflicting identifiers and unauthorized
   targets. Exact lookup may supply required metadata, but must preserve the selected recording.
   Rebuild providers that used the previous `Track`-based membership interface.
+- **Track order** is required on `IEditablePlaylistProvider`. Implement `ReorderTracksAsync`, which
+  takes a complete baseline and a permutation of playlist entry keys. Supply `RemotePlaylist.EntryKeys`
+  when recording IDs cannot distinguish individual entries, and `OrderRevision` when available.
+  Check the complete source order before writing. If the provider cannot reorder tracks, explicitly
+  fail with `ProviderException`. See the [ordering contract and platform notes](playlist-track-order.md).
 - **Listening history**. Implement `IListeningHistoryProvider` on the account provider whose ID
   matches the recording namespace. Discovery is optional. Set `PlaybackProviderId` to the ID of
   the resolver that supplies audio. The host checks both IDs when playback starts and binds the

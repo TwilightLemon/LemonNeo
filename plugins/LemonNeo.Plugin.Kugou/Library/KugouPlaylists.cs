@@ -290,6 +290,9 @@ public sealed partial class KugouUserPlugin
         return new RemotePlaylist
         {
             Id = id, ProviderId = ProviderId, Name = list.Name, ArtworkUri = list.ArtworkUri, Tracks = tracks,
+            EntryKeys = owned && fileIds.Count == rows.Count && tracks.Count == rows.Count
+                ? rows.Select(row => row.Text("fileid", "file_id")!).ToArray() : null,
+            OrderRevision = owned && fileIds.Count == rows.Count ? version : null,
             Description = description,
             // Cloud membership can be complete even when the catalogue has no duration or artist for a recording.
             IsComplete = complete && expected == rows.Count && tracks.Count == rows.Count &&

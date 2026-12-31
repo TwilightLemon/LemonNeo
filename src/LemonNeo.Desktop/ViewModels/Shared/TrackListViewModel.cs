@@ -108,9 +108,12 @@ public abstract class TrackListViewModel : PageViewModel
             {
                 _updatingSelection = false;
             }
+            OnSelectionModeChanged(value);
             RaiseInteractionProperties();
         }
     }
+
+    protected virtual void OnSelectionModeChanged(bool active) { }
 
     public string SelectionSummary => _text.Format(LanguageManager.Keys.SelectedTrackCount, ActionTracks.Count);
     public string SelectionModeLabel => _text[IsSelectionMode

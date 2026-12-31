@@ -67,6 +67,31 @@ public sealed partial class NeteaseUserPlugin
         CancellationToken cancellationToken = default) =>
         ChangeTracksAsync(userId, playlistId, recordings, "add", cancellationToken);
 
+    public async Task<PlaylistReorderResult> ReorderTracksAsync(string userId, string playlistId, PlaylistOrderChange change,
+        CancellationToken cancellationToken = default)
+    {
+        var (_, current) = await RequiredAuthenticationAsync(cancellationToken);
+        if (current != userId) throw new ProviderException("Netease account changed.");
+        ValidatePlaylistId(playlistId);
+        // The ID vector covers all tracks even when the detail rows are limited to one.
+        using var document = await GetAuthenticatedJsonAsync($"api/v6/playlist/detail?id={playlistId}&n=1", cancellationToken);
+        NeteaseApiClient.EnsureApiSuccess(document.RootElement);
+        if (!document.RootElement.TryGetProperty("playlist", out var playlist) || playlist.ValueKind != JsonValueKind.Object ||
+            ReadString(playlist, "id") != playlistId || !Ownership(playlist, userId).Owned)
+            throw new ProviderException("This Netease playlist cannot be edited.");
+        var expected = change.Expected.EntryKeys;
+        if (!playlist.TryGetProperty("trackIds", out var ids) || ids.ValueKind != JsonValueKind.Array ||
+            ids.GetArrayLength() != expected.Count || ReadInt32(playlist, "trackCount") is { } count && count != expected.Count ||
+            !ids.EnumerateArray().Select(row => TryReadId(row, "id", out var id) ? id : null).SequenceEqual(expected))
+            return PlaylistReorderResult.Conflict;
+        return await PlaylistOrderChange.SubmitAsync(() =>
+            PostFormAsync(userId, "api/playlist/manipulate/tracks", new()
+            {
+                ["op"] = "update", ["pid"] = playlistId,
+                ["trackIds"] = JsonSerializer.Serialize(change.OrderedEntryKeys)
+            }, cancellationToken, PlaylistEditFailed), cancellationToken);
+    }
+
     public Task RemoveTracksAsync(string userId, string playlistId, IReadOnlyList<ExternalMusicIdentity> recordings,
         CancellationToken cancellationToken = default) =>
         ChangeTracksAsync(userId, playlistId, recordings, "del", cancellationToken);
@@ -75,9 +100,11 @@ public sealed partial class NeteaseUserPlugin
         CancellationToken cancellationToken, bool membership = false)
     {
         ValidatePlaylistId(playlistId);
-        var lists = await GetEditablePlaylistsAsync(userId, cancellationToken);
-        return lists.FirstOrDefault(list => list.Id == playlistId && (list.IsEditable || membership && list.IsFavorites))
-               ?? throw new ProviderException("This Netease playlist cannot be edited.");
+        var (_, current) = await RequiredAuthenticationAsync(cancellationToken);
+        if (current != userId) throw new ProviderException("Netease account changed.");
+        await foreach (var list in GetUserPlaylistsAsync(cancellationToken))
+            if (list.Id == playlistId && (list.IsEditable || membership && list.IsFavorites)) return list;
+        throw new ProviderException("This Netease playlist cannot be edited.");
     }
 
     private async Task ChangeTracksAsync(string userId, string playlistId, IReadOnlyList<ExternalMusicIdentity> recordings, string operation,

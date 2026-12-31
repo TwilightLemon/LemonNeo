@@ -16,6 +16,10 @@ public sealed class LibraryViewModel : TrackListViewModel
     private readonly Guid? _playlistId;
     private Track? _lastPlaybackTrack;
     private Guid[] _queueIds = [];
+    private IReadOnlyList<Guid>? _previewOrder;
+    private Task? _savingOrder;
+    private TaskCompletionSource? _flushOrder;
+    private long _lastDrag;
 
     public LibraryViewModel(DesktopContext context, DesktopNavigation navigation, PlaybackViewModel playback,
         string route, Guid? playlistId = null)
@@ -112,9 +116,13 @@ public sealed class LibraryViewModel : TrackListViewModel
     public TrackSort Sort { get; private set; }
     public bool IsSorted => Sort != TrackSort.Manual;
     public string? ReorderHint => CanReorderTracks ? _text[LanguageManager.Keys.DragTracksToReorder] : null;
-    public bool CanReorderTracks => CanEditPlaylist && !IsSorted && IsSelectionMode && string.IsNullOrWhiteSpace(Filter);
-    public bool CanMoveUp => CanEditTrack && SelectedTrack!.Number > 1;
-    public bool CanMoveDown => CanEditTrack && SelectedTrack!.Number < SelectedPlaylist?.Items.Count;
+    public bool CanChangeOrder => CanEditPlaylist || CanEditMembership && string.IsNullOrWhiteSpace(Filter);
+    public bool CanReorderTracks => CanChangeOrder && !IsSorted && (IsSelectionMode || IsMirrored) &&
+        string.IsNullOrWhiteSpace(Filter);
+    public bool CanMoveTrack => CanEditTrack || IsMirrored && CanChangeOrder && !IsSorted && CanInspectTrack &&
+        SelectedTrack?.PlaylistItemId is not null && SelectedTrack.PlaylistId == SelectedPlaylist?.Id;
+    public bool CanMoveUp => CanMoveTrack && SelectedTrack!.Number > 1;
+    public bool CanMoveDown => CanMoveTrack && SelectedTrack!.Number < SelectedPlaylist?.Items.Count;
     public override string PageTitle => SelectedPlaylist?.Name ?? base.PageTitle;
     public override string PageDescription => IsLibrary ? SelectedPlaylist?.Description ?? "" : base.PageDescription;
 
@@ -146,10 +154,20 @@ public sealed class LibraryViewModel : TrackListViewModel
             ? _host.Get<PlaybackSessionService>().Queue.Items
                 .Select((i, index) => new TrackRow(i.Track, index + 1, _text, i.Id, playbackEntry: i.PlaylistEntry))
             : SelectedPlaylist is { } playlist
-                ? TrackSorting.Order(playlist, Sort)
+                ? DisplayOrder(playlist)
                     .Select((i, index) =>
                         new TrackRow(i.Track, index + 1, _text, PlaylistId: playlist.Id, PlaylistItemId: i.Id))
                 : [];
+    }
+
+    private IEnumerable<PlaylistItem> DisplayOrder(Playlist playlist)
+    {
+        if (!IsSorted && _previewOrder is { } ids && playlist.Items.Count == ids.Count)
+        {
+            var byId = playlist.Items.ToDictionary(item => item.Id);
+            if (ids.All(byId.ContainsKey)) return ids.Select(id => byId[id]);
+        }
+        return TrackSorting.Order(playlist, Sort);
     }
 
     public override Task PlayAsync(TrackRow? selected = null) => PlayRowsAsync(selected, false);
@@ -194,22 +212,86 @@ public sealed class LibraryViewModel : TrackListViewModel
         OnPropertyChanged(nameof(IsSorted));
     }
 
-    internal Task SaveOrderAsync() => ExecuteAsync(async ct =>
+    internal Task SaveOrderAsync()
     {
-        if (SelectedPlaylist is not { } playlist || IsMirrored || !IsSorted) return;
-        var service = _host.Get<PlaylistService>();
+        if (SelectedPlaylist is not { } playlist || !CanChangeOrder || !IsSorted) return Task.CompletedTask;
         var previous = TrackSorting.Order(playlist, TrackSort.Manual).Select(i => i.Id).ToArray();
-        service.SaveOrder(playlist.Id, UnfilteredTracks.Select(r => r.PlaylistItemId!.Value).ToArray());
-        try { await _host.Get<LibraryService>().SaveAsync(ct); }
-        catch
+        var target = UnfilteredTracks.Select(r => r.PlaylistItemId!.Value).ToArray();
+        if (IsMirrored)
         {
-            service.SaveOrder(playlist.Id, previous);
-            throw;
+            SortBy(TrackSort.Manual);
+            return SaveOnlineOrderAsync(playlist.Id, previous, target, immediate: true);
         }
-        SortBy(TrackSort.Manual);
-        Context.RefreshLibrary();
-        Notify(NotificationLevel.Success, LanguageManager.Keys.LibrarySaved);
-    });
+        return ExecuteAsync(async ct =>
+        {
+            var service = _host.Get<PlaylistService>();
+            service.SaveOrder(playlist.Id, target);
+            try { await _host.Get<LibraryService>().SaveAsync(ct); }
+            catch
+            {
+                service.SaveOrder(playlist.Id, previous);
+                throw;
+            }
+            SortBy(TrackSort.Manual);
+            Context.RefreshLibrary();
+            Notify(NotificationLevel.Success, LanguageManager.Keys.LibrarySaved);
+        });
+    }
+
+    protected override void OnSelectionModeChanged(bool active)
+    {
+        if (!active) _flushOrder?.TrySetResult();
+    }
+
+    // Preview changes on this page only. Coalesce consecutive drags without holding the library
+    // gate or disabling the list. At most one request is in flight, followed by the latest order.
+    private Task SaveOnlineOrderAsync(Guid playlistId, IReadOnlyList<Guid> original, IReadOnlyList<Guid> target,
+        bool immediate = false)
+    {
+        if (_savingOrder is null && original.SequenceEqual(target)) return Task.CompletedTask;
+        _previewOrder = target;
+        _lastDrag = Environment.TickCount64;
+        RefreshTracks();
+        _flushOrder ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (immediate) _flushOrder.TrySetResult();
+        return _savingOrder ??= DrainOrderAsync(playlistId, original);
+    }
+
+    private async Task DrainOrderAsync(Guid playlistId, IReadOnlyList<Guid> original)
+    {
+        await Task.Yield();
+        try
+        {
+            while (_previewOrder is { } target)
+            {
+                var flush = _flushOrder!;
+                var remaining = 750 - (Environment.TickCount64 - _lastDrag);
+                if (!flush.Task.IsCompleted && remaining > 0)
+                    await Task.WhenAny(Task.Delay((int)remaining), flush.Task);
+                if (!ReferenceEquals(target, _previewOrder)) continue;
+                if (original.SequenceEqual(target)) break;
+                _flushOrder = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                var outcome = await _host.Get<PlaylistEditingService>().SaveOnlineOrderAsync(playlistId, original, target);
+                if (!outcome.LocalRefreshed || ReferenceEquals(target, _previewOrder))
+                {
+                    NotifyOutcome(outcome);
+                    break;
+                }
+                original = target;
+            }
+        }
+        catch (Exception exception)
+        {
+            Notify(NotificationLevel.Error, LanguageManager.Keys.OperationFailed, exception.Message);
+        }
+        finally
+        {
+            _previewOrder = null;
+            _flushOrder = null;
+            _savingOrder = null;
+            Context.RefreshLibrary();
+        }
+    }
 
     public Task ReloadLibraryAsync()
     {
@@ -325,6 +407,8 @@ public sealed class LibraryViewModel : TrackListViewModel
     {
         return ExecuteAsync(async ct =>
         {
+            _flushOrder?.TrySetResult();
+            if (_savingOrder is { } saving) await saving;
             var outcome = await _host.Get<PlaylistEditingService>().RemoveItemsAsync(playlistId, ids, ct);
             Context.RefreshLibrary();
             NotifyOutcome(outcome);
@@ -339,6 +423,12 @@ public sealed class LibraryViewModel : TrackListViewModel
         var ids = IsSelectionMode && source.IsMarked
             ? ActionTracks.Select(t => t.PlaylistItemId!.Value).ToArray()
             : [sourceId];
+        if (IsMirrored)
+        {
+            var original = UnfilteredTracks.Select(row => row.PlaylistItemId!.Value).ToArray();
+            if (!original.Contains(sourceId) || !original.Contains(targetId)) return Task.CompletedTask;
+            return SaveOnlineOrderAsync(playlist.Id, original, PlaylistService.PlanReorder(original, ids, targetId, after));
+        }
         return ExecuteAsync(async ct =>
         {
             _host.Get<PlaylistService>().Reorder(playlist.Id, ids, targetId, after);
@@ -350,7 +440,7 @@ public sealed class LibraryViewModel : TrackListViewModel
 
     public Task MoveSelectedTrackAsync(int offset)
     {
-        if (!CanEditTrack || SelectedTrack is not
+        if (!CanMoveTrack || SelectedTrack is not
                 { PlaylistId: { } playlistId, PlaylistItemId: { } itemId, Number: var number })
             return Task.CompletedTask;
         return MoveTrackAsync(playlistId, itemId, number + offset);
@@ -358,6 +448,15 @@ public sealed class LibraryViewModel : TrackListViewModel
 
     public Task MoveTrackAsync(Guid playlistId, Guid itemId, int position)
     {
+        if (IsMirrored)
+        {
+            if (!CanChangeOrder || IsSorted || SelectedPlaylist?.Id != playlistId) return Task.CompletedTask;
+            var original = UnfilteredTracks.Select(row => row.PlaylistItemId!.Value).ToArray();
+            var target = original.ToList();
+            if (position < 1 || position > target.Count || !target.Remove(itemId)) return Task.CompletedTask;
+            target.Insert(position - 1, itemId);
+            return SaveOnlineOrderAsync(playlistId, original, target, immediate: true);
+        }
         return ExecuteAsync(async ct =>
         {
             _host.Get<PlaylistService>().Move(playlistId, itemId, position);
@@ -430,13 +529,16 @@ public sealed class LibraryViewModel : TrackListViewModel
                      nameof(HasSelectedPlaylist), nameof(CanEditPlaylistArtwork), nameof(PlaylistArtworkUri),
                      nameof(IsOnlineEditable), nameof(CanEditPlaylistDetails), nameof(CanEditMembership),
                      nameof(SelectedPlaylist), nameof(EmptyTitle), nameof(EmptyDescription), nameof(CanRemoveTracks),
-                     nameof(CanReorderTracks), nameof(ReorderHint), nameof(IsMirrored), nameof(SyncPauseLabel), nameof(SyncDescription),
+                     nameof(CanReorderTracks), nameof(CanChangeOrder), nameof(CanMoveTrack),
+                     nameof(ReorderHint), nameof(IsMirrored), nameof(SyncPauseLabel), nameof(SyncDescription),
                      nameof(SyncDetails), nameof(CanMatchPlaylist)
                  }) OnPropertyChanged(name);
     }
 
     public override async ValueTask DisposeAsync()
     {
+        _flushOrder?.TrySetResult();
+        if (_savingOrder is { } saving) await saving;
         Playback.MetadataChanged -= OnPlaybackChanged;
         Playback.QueueChanged -= OnPlaybackChanged;
         await base.DisposeAsync();

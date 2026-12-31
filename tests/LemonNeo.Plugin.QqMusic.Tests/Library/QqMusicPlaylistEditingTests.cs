@@ -11,6 +11,41 @@ public sealed class QqMusicPlaylistEditingTests
 {
     private static readonly QqMusicCredentials Session = new("qm_keyst=test; musickey=test; tmeLoginType=2", "1234", 5381, "0123456789");
 
+    [Theory]
+    [InlineData(901)]
+    [InlineData(201)]
+    public async Task ReorderSendsAllNumericSongPairsInTargetOrder(int directory)
+    {
+        var writes = new List<JsonElement>();
+        using var http = CreateClient(request =>
+        {
+            if (request.Method == HttpMethod.Get)
+                return Json("""
+                    {"code":0,"cdlist":[{"dissid":"123","disstid":"718","songnum":3,"songlist":[
+                        {"songmid":"a","songid":11,"songname":"A","songtype":1},
+                        {"songmid":"b","songid":22,"songname":"B","type":111},
+                        {"songmid":"c","songid":33,"songname":"C","type":3}]}]}
+                    """);
+            using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync().Result);
+            if (body.RootElement.TryGetProperty("req", out _))
+                return Json(JsonSerializer.Serialize(new { code = 0, req = new { code = 0, data = new
+                    { v_playlist = new[] { new { tid = 718, dirId = directory, dirName = "Trips" } } } } }));
+            var write = body.RootElement.GetProperty("req_0");
+            Assert.Equal("SeqSonglist", write.GetProperty("method").GetString());
+            writes.Add(write.GetProperty("param").Clone());
+            return Json("""{"code":0,"req_0":{"code":0,"data":{"retCode":0}}}""");
+        });
+        var api = new QqMusicApiClient(http);
+        var change = new PlaylistOrderChange(new(["a", "b", "c"]), ["b", "a", "c"]);
+        Assert.Equal(PlaylistReorderResult.Accepted, await api.ReorderTracksAsync(Session, "playlist:718", change, default));
+        var param = Assert.Single(writes);
+        Assert.Equal(directory, param.GetProperty("dirId").GetInt32());
+        Assert.Equal(718, param.GetProperty("tid").GetInt32());
+        var pairs = param.GetProperty("v_songPair").EnumerateArray().ToArray();
+        Assert.Equal([22, 11, 33], pairs.Select(row => row.GetProperty("songId").GetInt32()));
+        Assert.Equal([111, 0, 1], pairs.Select(row => row.GetProperty("songType").GetInt32()));
+    }
+
     [Fact]
     public async Task OwnedDirectoryIdsComeFromTheAssetReadApi()
     {

@@ -132,6 +132,34 @@ public sealed partial class AppleMusicTests
         await plugin.ShutdownAsync(default);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReorderPreservesLibraryResourcesAndVideoKindsAndRejectsStaleOrder(bool favorites)
+    {
+        var (plugin, handler, _) = await SignedInAsync();
+        var user = plugin.State.UserId!;
+        const string video = """{"id":"i.mv","type":"library-music-videos","attributes":{"name":"Video"}}""";
+        var attributes = new { name = "Mix", canEdit = true, tags = favorites ? new[] { "favorited" } : [] };
+        handler.Library = _ => Detail(attributes, Song + "," + video);
+        var before = PlaylistOrderSnapshot.FromPlaylist((await plugin.GetPlaylistAsync("p.1"))!);
+        var change = new PlaylistOrderChange(before, before.EntryKeys.Reverse().ToArray());
+        Assert.Equal(PlaylistReorderResult.Accepted, await plugin.ReorderTracksAsync(user, "p.1", change));
+        var write = Assert.Single(handler.Writes);
+        Assert.Equal(HttpMethod.Put, write.Method);
+        Assert.Equal(Playlists + "/p.1/tracks", write.Uri.AbsolutePath);
+        var data = JsonSerializer.Deserialize<JsonElement>(write.Body!).GetProperty("data");
+        Assert.Equal(["i.mv", "i.1"], data.EnumerateArray().Select(row => row.GetProperty("id").GetString()));
+        Assert.Equal(["library-music-videos", "library-songs"],
+            data.EnumerateArray().Select(row => row.GetProperty("type").GetString()));
+        handler.Library = _ => Detail(attributes, video + "," + Song);
+        Assert.Equal(PlaylistReorderResult.Conflict, await plugin.ReorderTracksAsync(user, "p.1", change));
+        handler.Library = _ => Detail(new { name = "Mix", canEdit = false, tags = attributes.tags }, Song + "," + video);
+        await Assert.ThrowsAsync<ProviderException>(() => plugin.ReorderTracksAsync(user, "p.1", change));
+        Assert.Single(handler.Writes);
+        await plugin.ShutdownAsync(default);
+    }
+
     [Fact]
     public async Task AccountAndCurrentPermissionsAreCheckedBeforeMutation()
     {

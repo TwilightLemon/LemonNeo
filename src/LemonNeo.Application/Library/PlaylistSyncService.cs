@@ -76,6 +76,8 @@ public sealed partial class PlaylistSyncService(
             AccountId = accountId,
             LastSynchronizedAt = DateTimeOffset.UtcNow,
             ContentFingerprint = Fingerprint(remote),
+            EntryKeys = OrderKeys(remote),
+            OrderRevision = remote.OrderRevision,
             IsEditable = remote.IsEditable && !remote.IsFavorites && remote.ProviderId != "local",
             IsFavorites = remote.IsFavorites && remote.ProviderId != "local"
         });
@@ -229,7 +231,9 @@ public sealed partial class PlaylistSyncService(
 
         cancellationToken.ThrowIfCancellationRequested();
         var fingerprint = Fingerprint(remote);
-        var changed = fingerprint != mirror.ContentFingerprint;
+        var keys = OrderKeys(remote);
+        var changed = fingerprint != mirror.ContentFingerprint ||
+            keys is not null && mirror.EntryKeys is not null && !keys.SequenceEqual(mirror.EntryKeys);
         string previousName;
         string? previousDescription;
         Uri? previousArtwork;
@@ -245,14 +249,40 @@ public sealed partial class PlaylistSyncService(
             previousItems = playlist.Items.ToArray();
             if (changed)
             {
-                // Queues preserve duplicate occurrences and stable item IDs when membership/order changes.
-                var existing = playlist.Items.OrderBy(item => FractionalPlaylistOrderingService.Parse(item.SortKey))
-                    .ThenBy(item => item.Id).GroupBy(item => item.Track.Id)
-                    .ToDictionary(group => group.Key, group => new Queue<PlaylistItem>(group));
+                // Individual entries can exchange positions even when both recordings have the same ID.
+                var ordered = playlist.Items.OrderBy(item => FractionalPlaylistOrderingService.Parse(item.SortKey))
+                    .ThenBy(item => item.Id).ToArray();
+                var byKey = keys is not null && mirror.EntryKeys is { } oldKeys && oldKeys.Count == ordered.Length
+                    ? oldKeys.Zip(ordered).ToDictionary(pair => pair.First, pair => pair.Second, StringComparer.Ordinal)
+                    : null;
+                var existing = byKey is null ? ordered.GroupBy(item => item.Track.Id)
+                    .ToDictionary(group => group.Key, group => new Queue<PlaylistItem>(group)) : null;
+                // Apple can turn an appended catalog song into a library resource. Bind only
+                // unambiguous native identities, reserving exact IDs for the existing members.
+                var assigned = new Dictionary<MusicItemId, PlaylistItem>();
+                if (mirror.PendingAdditions is { Count: > 0 } pending && MembershipProvider(playlistId) is { } provider)
+                {
+                    var added = pending.ToHashSet();
+                    var incoming = new TrackIdentity.Index(remote.Tracks, provider);
+                    var repeated = remote.Tracks.GroupBy(track => track.Id).Where(group => group.Count() > 1)
+                        .Select(group => group.Key).ToHashSet();
+                    var originals = ordered.Select(item => item.Track.Id).ToHashSet();
+                    var ambiguous = new HashSet<MusicItemId>();
+                    foreach (var item in ordered.Where(item => added.Contains(item.Id)))
+                    {
+                        if (provider.GetNativePlaylistId(item.Track.Id.RemoteId) is not { } native) continue;
+                        var matches = incoming.Find(new ExternalMusicIdentity([native])).Take(2).ToArray();
+                        if (matches is [var id] && !originals.Contains(id) && !repeated.Contains(id) && !assigned.TryAdd(id, item))
+                            ambiguous.Add(id);
+                    }
+                    foreach (var id in ambiguous) assigned.Remove(id);
+                }
                 var next = remote.Tracks.Select((track, index) =>
                 {
-                    var previous = existing.TryGetValue(track.Id, out var queue) && queue.TryDequeue(out var item)
-                        ? item : null;
+                    var previous = byKey is not null ? byKey.GetValueOrDefault(keys![index])
+                        : existing!.TryGetValue(track.Id, out var queue) && queue.TryDequeue(out var item) ? item : null;
+                    if (previous?.Track.Id != track.Id) previous = null;
+                    if (previous is null && assigned.Remove(track.Id, out var added)) previous = added;
                     return new PlaylistItem
                     {
                         Id = previous?.Id ?? Guid.NewGuid(),
@@ -276,6 +306,9 @@ public sealed partial class PlaylistSyncService(
             ReplaceMirror(currentMirror, currentMirror with
             {
                 ContentFingerprint = fingerprint,
+                EntryKeys = keys,
+                OrderRevision = remote.OrderRevision,
+                PendingAdditions = null,
                 LastSynchronizedAt = DateTimeOffset.UtcNow,
                 LastError = null,
                 IsEditable = remote.IsEditable && !remote.IsFavorites && mirror.SourceKind == PlaylistSourceKind.Provider,
@@ -300,6 +333,9 @@ public sealed partial class PlaylistSyncService(
                     ReplaceMirror(latest, latest with
                     {
                         ContentFingerprint = mirror.ContentFingerprint,
+                        EntryKeys = mirror.EntryKeys,
+                        OrderRevision = mirror.OrderRevision,
+                        PendingAdditions = mirror.PendingAdditions,
                         LastSynchronizedAt = mirror.LastSynchronizedAt,
                         LastError = exception.Message,
                         IsEditable = mirror.IsEditable,
@@ -336,6 +372,14 @@ public sealed partial class PlaylistSyncService(
         first.PlaylistId == second.PlaylistId && first.SourceKind == second.SourceKind &&
         first.ProviderId == second.ProviderId && first.RemotePlaylistId == second.RemotePlaylistId &&
         first.AccountId == second.AccountId && first.DirectoryPath == second.DirectoryPath && first.Recursive == second.Recursive;
+
+    private static IReadOnlyList<string>? OrderKeys(RemotePlaylist remote)
+    {
+        if (!remote.IsEditable && !remote.IsFavorites) return null;
+        // Ambiguous entries still allow ordinary read-only synchronization.
+        try { return PlaylistOrderSnapshot.FromPlaylist(remote).EntryKeys; }
+        catch (ArgumentException) { return null; }
+    }
 
     private static void Validate(RemotePlaylist remote)
     {
