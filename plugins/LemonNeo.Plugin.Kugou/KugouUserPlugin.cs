@@ -9,8 +9,6 @@ using Microsoft.Extensions.Logging;
 
 namespace LemonNeo.Plugin.Kugou;
 
-public sealed record AccountSettings(string? UserId = null, string? Nickname = null, string? AvatarUri = null);
-
 public sealed partial class KugouUserPlugin :
     ILemonPlugin,
     IMusicProvider,
@@ -34,7 +32,7 @@ public sealed partial class KugouUserPlugin :
     private ILogger? _logger;
     private ICredentialVault? _credentials;
     private ISettingsScope? _settings;
-    private volatile KugouSession? _session;
+    private volatile KugouSessionState? _session;
 
     public KugouUserPlugin()
     {

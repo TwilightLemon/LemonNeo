@@ -4,5 +4,12 @@
   "version": "1.0.0",
   "minimumHostVersion": "0.1.0",
   "entryAssembly": "LemonNeo.Plugin.Kugou.dll",
-  "dependencies": []
+  "dependencies": [
+    {
+      "name": "QRCoder",
+      "version": "1.9.0",
+      "license": "MIT",
+      "website": "https://github.com/Shane32/QRCoder"
+    }
+  ]
 }

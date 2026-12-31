@@ -1,0 +1,200 @@
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
+using LemonNeo.Abstractions.Playback;
+using LemonNeo.Abstractions.Providers;
+using LemonNeo.Core.Exceptions;
+using LemonNeo.Core.Music;
+using LemonNeo.Core.Playback;
+using Microsoft.Extensions.Logging;
+using static LemonNeo.Plugin.QqMusic.QqMusicJson;
+using static LemonNeo.Plugin.QqMusic.QqMusicTrackMapper;
+
+namespace LemonNeo.Plugin.QqMusic;
+
+internal sealed class QqMusicPlaybackProvider(
+    HttpClient httpClient,
+    QqMusicUserPlugin accounts,
+    ILogger<QqMusicPlaybackProvider> logger) :
+    IMusicProvider,
+    IPlaybackProvider
+{
+    internal const string ProviderId = MusicIdNamespaces.QQMusic + "-playback";
+
+    private const string UserAgent =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36";
+
+    private static readonly Uri PlaybackBaseUri = new("https://ws.stream.qqmusic.qq.com/");
+
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver()
+    };
+
+    public string Id => ProviderId;
+
+    public ProviderDescriptor Descriptor { get; } = new(
+        "QQ Music Playback Source",
+        "Resolves QQ Music song MIDs to authenticated vkey audio URLs.");
+
+    public MusicIdScheme PrimaryIdScheme { get; } = new(MusicIdNamespaces.QQMusic, "song-mid");
+
+    public async Task<PlaybackSource?> ResolvePlaybackAsync(
+        ExternalMusicIdentity identity,
+        AudioQuality requested,
+        CancellationToken cancellationToken = default)
+    {
+        var id = identity.Ids.FirstOrDefault(PrimaryIdScheme.Accepts)?.Value;
+        if (id is null || !IsValidMid(id))
+            return null;
+
+        var quality = SelectQuality(requested);
+        if (quality is null || !accounts.State.IsAuthenticated) return null;
+        string? purl;
+        try
+        {
+            purl = await accounts.WithSessionAsync(
+                (session, ct) => ResolvePurlAsync(id, quality, session.Cookie, ct), cancellationToken);
+        }
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested &&
+            error is ProviderException or QqSessionExpiredException)
+        {
+            return null;
+        }
+        if (string.IsNullOrWhiteSpace(purl)) return null;
+
+        var playbackUri = Uri.TryCreate(purl, UriKind.Absolute, out var absolute)
+            ? absolute
+            : new Uri(PlaybackBaseUri, purl);
+        if (playbackUri.Scheme is not ("http" or "https")) return null;
+
+        var source = new HttpPlaybackSource
+        {
+            Quality = quality.Quality,
+            Uri = playbackUri,
+            Headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["User-Agent"] = UserAgent,
+                ["Referer"] = "https://y.qq.com/",
+                ["Accept"] = "*/*"
+            },
+            ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(15),
+            IsDirectAudio = true
+        };
+        if (quality.Extension == "flac" ||
+            playbackUri.AbsolutePath.EndsWith(".flac", StringComparison.OrdinalIgnoreCase))
+            source = source with
+            {
+                Quality = await PlaybackSourceProbe.ReadFlacQualityAsync(httpClient, source, cancellationToken)
+            };
+
+        logger.LogInformation(
+            "Resolved QQ Music song {SongMid} with {Quality} audio (requested {RequestedQuality}).",
+            id,
+            source.Quality?.ToString() ?? "unknown",
+            requested);
+        return source;
+    }
+
+    private async Task<string?> ResolvePurlAsync(
+        string songMid,
+        QqQuality quality,
+        string cookie,
+        CancellationToken cancellationToken)
+    {
+        var filename = $"{quality.Prefix}{songMid}{songMid}.{quality.Extension}";
+        var payload = JsonSerializer.Serialize(new
+        {
+            req_0 = new
+            {
+                module = "vkey.GetVkeyServer",
+                method = "CgiGetVkey",
+                param = new
+                {
+                    filename = new[] { filename },
+                    guid = "10000",
+                    songmid = new[] { songMid },
+                    songtype = new[] { 0 },
+                    uin = "0",
+                    loginflag = 1,
+                    platform = "20"
+                }
+            },
+            loginUin = "0",
+            comm = new
+            {
+                uin = "0",
+                format = "json",
+                ct = 24,
+                cv = 0
+            }
+        }, JsonOptions);
+        var endpoint = new Uri(
+            $"https://u.y.qq.com/cgi-bin/musicu.fcg?format=json&data={Uri.EscapeDataString(payload)}");
+        using var message = new HttpRequestMessage(HttpMethod.Get, endpoint);
+        message.Headers.TryAddWithoutValidation("Accept", "application/json, text/plain, */*");
+        message.Headers.TryAddWithoutValidation("Accept-Language", "zh-CN,zh;q=0.9");
+        message.Headers.TryAddWithoutValidation("Cookie", cookie);
+        message.Headers.Referrer = new Uri("https://y.qq.com/");
+        message.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await httpClient.SendAsync(
+                message,
+                HttpCompletionOption.ResponseHeadersRead,
+                cancellationToken);
+        }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException(
+                $"QQ Music timed out while resolving song '{songMid}'.",
+                exception);
+        }
+
+        using (response)
+        {
+            if (!response.IsSuccessStatusCode)
+                throw new ProviderException(
+                    $"QQ Music playback request failed with HTTP {(int)response.StatusCode} " +
+                    $"({response.ReasonPhrase}).");
+
+            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+            if (!TryGetObject(document.RootElement, out var requestResult, "req_0"))
+                throw new ProviderException("QQ Music playback response did not contain req_0.");
+
+            QqMusicApiClient.EnsureApiSuccess(requestResult, "playback");
+
+            if (!TryGetObject(requestResult, out var data, "data") ||
+                !data.TryGetProperty("midurlinfo", out var urlInfo) ||
+                urlInfo.ValueKind != JsonValueKind.Array ||
+                urlInfo.GetArrayLength() == 0)
+                return null;
+
+            return ReadString(urlInfo[0], "purl");
+        }
+    }
+
+    private static QqQuality? SelectQuality(AudioQuality requested)
+    {
+        return requested switch
+        {
+            AudioQuality.Low => QqQuality.Standard,
+            AudioQuality.Medium => QqQuality.Medium,
+            AudioQuality.High => QqQuality.High,
+            // Request the FLAC representation once, then report its actual resolution.
+            AudioQuality.Lossless or AudioQuality.HiRes or AudioQuality.Automatic => QqQuality.Lossless,
+            _ => null
+        };
+    }
+
+    private sealed record QqQuality(string Prefix, string Extension, string Label, AudioQuality Quality)
+    {
+        public static QqQuality Standard { get; } = new("M500", "mp3", "128 kbps", AudioQuality.Low);
+        public static QqQuality Medium { get; } = new("C600", "m4a", "192 kbps", AudioQuality.Medium);
+        public static QqQuality High { get; } = new("M800", "mp3", "320 kbps", AudioQuality.High);
+        public static QqQuality Lossless { get; } = new("F000", "flac", "lossless", AudioQuality.Lossless);
+    }
+}
