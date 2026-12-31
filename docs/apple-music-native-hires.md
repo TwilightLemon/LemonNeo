@@ -180,9 +180,9 @@ AppleMusic 插件 ── stdio JSON-RPC ──► Rust 伴生进程
 这三项已在本次接入中完成：
 
 1. **可选的禁缓存标记。** [`PlaybackResolver`](../src/LemonNeo.Application/Playback/PlaybackResolver.cs#L97)
-   只在 `AllowCaching` 为 true 时启动 `PlaybackAudioCache` 下载器，避免把这路已经
-   解密的 WAV 落盘。`HttpPlaybackSource.AllowCaching` 默认 true，Apple Music 插件设为
-   false；播放器依旧把它当作直接音频源。
+   只在 `AllowCaching` 为 true 时启动 `PlaybackAudioCache` 下载器。`HttpPlaybackSource.AllowCaching`
+   默认 true，Apple Music 插件沿用该默认值，因此解码后的回环 WAV 也会进入宿主的播放缓存；
+   播放器依旧把它当作直接音频源。
 2. **回环地址绕过代理。**
    [`NetworkProxy.IsBypassed`](../src/LemonNeo.Infrastructure/Networking/NetworkProxy.cs#L47-L50)
    现在对 `Uri.IsLoopback` 直接返回 true，不受自定义代理的 `BypassProxyOnLocal`
@@ -260,7 +260,7 @@ FairPlay SPC/CKC 和 fMP4 样本解密。协议随时间变化时需要持续追
 
 - 已完成：伴生进程的 WAV 头、位深/采样率、Range、质量映射、RPC 冒烟测试；
   真实通过 LemonNeo/BASS 打开 24-bit/192 kHz 回环 WAV 并验证 seek；
-  `AllowCaching=false` 不落盘和回环绕过代理的宿主测试。
+  `AllowCaching=false` 的瞬时流不落盘测试和回环绕过代理的宿主测试。
 - 待完成：用 Apple 真实分段 fixture 验证解密和 ALAC 字节、背压/取消/空闲回收、
   切歌和代理开启时的完整 BASS 播放。
 - 真账号手工冒烟：密码错误、可信设备 2FA、SMS 2FA、登录恢复、退出；
@@ -270,21 +270,23 @@ FairPlay SPC/CKC 和 fMP4 样本解密。协议随时间变化时需要持续追
 
 验收标准不是“能返回一个 m3u8 URL”，而是：在开启自定义代理的情况下，
 LemonNeo 能用自己的原生登录会话打开 Apple Music 歌曲，BASS 显示实际
-ALAC 对应的采样率/位深，播放、暂停、seek 和切歌可用，且整个过程中插件没有把
-解密后的音频写入缓存或临时文件。
+ALAC 对应的采样率/位深，播放、暂停、seek 和切歌可用，且整个过程中插件本身不会
+额外把解密后的音频写入缓存或临时文件；需要持久复用的音频由宿主现有播放缓存按
+一般规则保存为已解码 WAV。
 
 ## 七、当前实现与剩余验证
 
 已确定采用 Rust 伴生进程，接受其 AGPL-3.0 许可要求；首期保留现有 float/tempo
-播放管线，不宣称位完美；回环 PCM 不进入播放缓存。
+播放管线，不宣称位完美；回环 PCM 和普通音频一样进入宿主的播放缓存，缓存文件为
+已解码 WAV。
 
 代码入口：
 
 - 独立仓库 [lemonneo-apple-music-bridge](https://github.com/TwilightLemon/lemonneo-apple-music-bridge)：
   RPC、原生登录、会话、FPS/ALAC 复用和回环 WAV 服务；主仓库只保留
   `build/AppleMusicBridge.targets`，在 MSBuild 中按 RID 下载、校验并复制 helper；
-- `plugins/LemonNeo.Plugin.AppleMusic/NativeBridge.cs`：启动进程、RPC 和错误映射；
-- `plugins/LemonNeo.Plugin.AppleMusic/Playback.cs`：`IPlaybackProvider`，只接受
+- `plugins/LemonNeo.Plugin.AppleMusic/Protocol/NativeBridge.cs`：启动进程、RPC 和错误映射；
+- `plugins/LemonNeo.Plugin.AppleMusic/Playback/AppleMusicPlaybackProvider.cs`：`IPlaybackProvider`，只接受
   `catalog-song-id`；
 - `src/LemonNeo.Abstractions/Providers/PasswordAuthentication.cs` 和
   `PasswordLoginWindow.axaml`：两阶段密码登录；

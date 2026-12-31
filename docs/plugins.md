@@ -373,10 +373,10 @@ Playback requires password sign-in and the bundled helper. The helper selects Ap
 `enhancedHls` ALAC rendition (up to 24-bit/192 kHz when the account and song provide it),
 obtains FairPlay keys with the native Store session, decrypts the fMP4 stream and decodes ALAC to
 PCM. It exposes the PCM as a loopback HTTP WAV with byte-range seeking. The plugin returns that
-URL as a transient `HttpPlaybackSource`; the built-in BASS engine decodes it using the existing
-float playback pipeline. Loopback streams bypass configured proxies and are not written to the
-audio cache. The actual decoded format is reported back, so an unavailable Hi-Res rendition falls
-back to the best one Apple serves.
+URL as a direct `HttpPlaybackSource`; the built-in BASS engine decodes it using the existing
+float playback pipeline. Loopback streams bypass configured proxies and use the same playback
+cache as other direct audio; the cached file is the decoded WAV. The actual decoded format is
+reported back, so an unavailable Hi-Res rendition falls back to the best one Apple serves.
 
 The helper is maintained separately at
 [TwilightLemon/lemonneo-apple-music-bridge](https://github.com/TwilightLemon/lemonneo-apple-music-bridge).

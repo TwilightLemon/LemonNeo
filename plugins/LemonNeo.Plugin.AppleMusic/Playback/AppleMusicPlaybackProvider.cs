@@ -5,33 +5,41 @@ using Microsoft.Extensions.Logging;
 
 namespace LemonNeo.Plugin.AppleMusic;
 
-public sealed partial class AppleMusicPlugin
+internal sealed class AppleMusicPlaybackProvider(
+    AppleMusicPlugin accounts,
+    ILogger<AppleMusicPlaybackProvider> logger) : IMusicProvider, IPlaybackProvider
 {
+    internal const string ProviderId = MusicIdNamespaces.AppleMusic + "-playback";
+
+    public string Id => ProviderId;
+    public ProviderDescriptor Descriptor { get; } = new(
+        "Apple Music Playback Source",
+        "Resolves Apple Music catalog songs through the signed-in native helper.");
+
     public MusicIdScheme PrimaryIdScheme { get; } = new(MusicIdNamespaces.AppleMusic, "catalog-song-id");
 
     public async Task<PlaybackSource?> ResolvePlaybackAsync(ExternalMusicIdentity identity, AudioQuality quality,
         CancellationToken cancellationToken = default)
     {
-        if (_bridge is null || !_nativeSignedIn) return null;
+        if (accounts.Bridge is not { } bridge || !accounts.IsNativeSignedIn) return null;
         var songId = identity.Ids.FirstOrDefault(PrimaryIdScheme.Accepts)?.Value;
         if (songId is null) return null;
 
         try
         {
-            var stream = await _bridge.OpenStreamAsync(songId, QualityName(quality), cancellationToken);
+            var stream = await bridge.OpenStreamAsync(songId, QualityName(quality), cancellationToken);
             return new HttpPlaybackSource
             {
                 Uri = stream.Uri,
                 Quality = ReportedQuality(stream.Quality),
-                IsDirectAudio = true,
-                AllowCaching = false
+                IsDirectAudio = true
             };
         }
         catch (Exception error) when (!cancellationToken.IsCancellationRequested &&
                                       error is NativeBridgeException or HttpRequestException or OperationCanceledException
                                           or TimeoutException)
         {
-            _logger?.LogWarning(error, "Could not prepare the Apple Music playback stream.");
+            logger.LogWarning(error, "Could not prepare the Apple Music playback stream.");
             return null;
         }
     }

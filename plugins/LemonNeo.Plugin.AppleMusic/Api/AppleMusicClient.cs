@@ -22,8 +22,6 @@ internal sealed partial class AppleMusicClient(WebPlayer player, string? userTok
         return country;
     }
 
-    internal sealed record Profile(string Id, string? Name, Uri? Avatar);
-
     internal async Task<Profile?> GetProfileAsync(CancellationToken ct)
     {
         try

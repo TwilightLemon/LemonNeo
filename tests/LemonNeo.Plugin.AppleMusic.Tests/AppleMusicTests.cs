@@ -24,7 +24,9 @@ public sealed partial class AppleMusicTests
             Profile = """{"data":[{"id":"u.42","attributes":{"name":"Jane","artwork":{"url":"https://img.test/{w}x{h}{c}.{f}"}}}]}"""
         };
         await plugin.InitializeAsync(context, handler);
-        Assert.Same(plugin, Assert.Single(context.Providers));
+        Assert.Contains(plugin, context.Providers);
+        var playback = Assert.Single(context.Providers.OfType<AppleMusicPlaybackProvider>());
+        Assert.Equal(AppleMusicPlaybackProvider.ProviderId, playback.Id);
         Assert.Equal(MusicIdNamespaces.AppleMusic, plugin.Id);
         Assert.Equal(AuthMethod.Browser, Assert.Single(await plugin.GetAvailableMethodsAsync()));
         Assert.Equal("https://music.apple.com/", Assert.Single(plugin.CreateWebLoginOptions()).StartUri.AbsoluteUri);

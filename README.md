@@ -159,8 +159,9 @@ including Apple's two-factor verification. Password sign-in supplies the session
 Apple Music playback. Choose **Import playlists → Apple Music** and enable sync to edit playlists
 you own. Sync existing mirrors once to refresh permissions. Public and followed playlists remain
 read-only. In the playlist picker, select the heart beside **Favorite Songs** to use it as your
-quick-favorite target. The native helper streams decoded PCM as a transient loopback WAV to the
-built-in BASS engine; it does not write decoded songs to the playback cache.
+quick-favorite target. The native helper streams decoded PCM as a loopback WAV to the built-in
+BASS engine. Playback uses the existing audio cache, so the decoded WAV may be stored in the
+playback cache and reused later.
 
 Native playback uses the prebuilt helper from the separate
 [lemonneo-apple-music-bridge](https://github.com/TwilightLemon/lemonneo-apple-music-bridge) project.

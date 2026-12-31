@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
@@ -10,50 +11,26 @@ internal sealed class NativeBridgeException(string code, string message) : Excep
     public string Code { get; } = code;
 }
 
-internal sealed record NativeLoginState(
-    string Status,
-    string? AccountName,
-    string? AccountId,
-    string? Storefront,
-    string? UserToken,
-    bool CodeSent,
-    string? SmsNumber);
-
-internal sealed record NativeSessionStatus(
-    bool SignedIn,
-    string? AccountName,
-    string? AccountId,
-    string? Storefront,
-    bool HasStoreSession,
-    string? UserToken);
-
-internal sealed record NativeStream(
-    string StreamId,
-    Uri Uri,
-    string Quality,
-    int SampleRate,
-    int Channels,
-    int BitsPerSample,
-    long DurationMs,
-    string Codec);
-
 /// <summary>
 ///     Owns the headless Rust helper that performs Apple's native account sign-in,
 ///     FairPlay key exchange and ALAC decoding. The helper exposes only loopback WAV URLs.
 /// </summary>
 internal sealed class NativeBridge : IAsyncDisposable
 {
+    private static readonly TimeSpan GracefulExitTimeout = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan ForcedExitTimeout = TimeSpan.FromSeconds(1);
     private readonly string _executable;
     private readonly string _dataDirectory;
     private readonly IWebProxy? _proxy;
     private readonly ILogger _logger;
     private readonly SemaphoreSlim _startGate = new(1, 1);
     private readonly SemaphoreSlim _writeGate = new(1, 1);
+    private readonly CancellationTokenSource _shutdown = new();
     private readonly object _pendingGate = new();
     private readonly Dictionary<long, PendingRequest> _pending = [];
     private Process? _process;
     private long _nextId;
-    private bool _disposed;
+    private int _disposed;
 
     public NativeBridge(string executable, string dataDirectory, IWebProxy? proxy, ILogger logger)
     {
@@ -152,7 +129,7 @@ internal sealed class NativeBridge : IAsyncDisposable
     private async Task<JsonElement> RequestAsync(string method, object? parameters,
         CancellationToken cancellationToken)
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         await EnsureStartedAsync(cancellationToken);
         Process? process;
         lock (_pendingGate)
@@ -196,6 +173,7 @@ internal sealed class NativeBridge : IAsyncDisposable
         await _startGate.WaitAsync(cancellationToken);
         try
         {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
             if (_process is { HasExited: false })
                 return;
             Directory.CreateDirectory(_dataDirectory);
@@ -215,14 +193,26 @@ internal sealed class NativeBridge : IAsyncDisposable
             var process = new Process { StartInfo = start, EnableRaisingEvents = true };
             if (!process.Start())
                 throw new NativeBridgeException("helperStart", "Could not start the Apple Music helper.");
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                StopProcess(process);
+                process.Dispose();
+                throw new ObjectDisposedException(nameof(NativeBridge));
+            }
             var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             lock (_pendingGate)
                 _process = process;
             _ = Task.Run(() => ReadOutputAsync(process, ready));
             _ = Task.Run(() => DrainErrorsAsync(process));
+            using var waitCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdown.Token);
             try
             {
-                await ready.Task.WaitAsync(TimeSpan.FromSeconds(15), cancellationToken);
+                await ready.Task.WaitAsync(TimeSpan.FromSeconds(15), waitCancellation.Token);
+            }
+            catch (OperationCanceledException) when (Volatile.Read(ref _disposed) != 0)
+            {
+                StopProcess(process);
+                throw new ObjectDisposedException(nameof(NativeBridge));
             }
             catch (TimeoutException)
             {
@@ -349,30 +339,83 @@ internal sealed class NativeBridge : IAsyncDisposable
 
     private static void StopProcess(Process process)
     {
+        // The helper does not spawn child processes. Kill(entireProcessTree: true) enumerates
+        // every process on Windows and probes protected processes, producing access-denied
+        // first-chance exceptions in the debugger. Normal shutdown closes stdin first; this is
+        // only the bounded fallback for a helper that does not exit.
         try
         {
             if (!process.HasExited)
-                process.Kill(entireProcessTree: true);
+                process.Kill();
         }
-        catch (InvalidOperationException)
+        catch (Exception error) when (error is InvalidOperationException or Win32Exception or NotSupportedException)
         {
+        }
+    }
+
+    private static void CloseInput(Process process)
+    {
+        try
+        {
+            process.StandardInput.Close();
+        }
+        catch (Exception error) when (error is IOException or InvalidOperationException or ObjectDisposedException
+                                          or Win32Exception)
+        {
+        }
+    }
+
+    private static async Task<bool> WaitForExitAsync(Process process, TimeSpan timeout)
+    {
+        try
+        {
+            if (process.HasExited) return true;
+            await process.WaitForExitAsync().WaitAsync(timeout);
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+        catch (Exception error) when (error is InvalidOperationException or Win32Exception or ObjectDisposedException
+                                          or NotSupportedException)
+        {
+            // A process that already vanished or cannot be inspected must not hold up shutdown.
+            return true;
         }
     }
 
     public async ValueTask DisposeAsync()
     {
-        if (_disposed) return;
-        _disposed = true;
-        var process = _process;
-        _process = null;
-        if (process is not null)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _shutdown.Cancel();
+        await _startGate.WaitAsync();
+        try
         {
-            StopProcess(process);
-            try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)); }
-            catch (TimeoutException) { }
-            process.Dispose();
+            var process = _process;
+            _process = null;
+            FailPending(new NativeBridgeException("helperStopped", "The Apple Music helper was stopped."));
+            if (process is null) return;
+            try
+            {
+                // EOF makes the helper close its streams and exit cleanly, without Process.Kill.
+                CloseInput(process);
+                if (!await WaitForExitAsync(process, GracefulExitTimeout))
+                {
+                    StopProcess(process);
+                    await WaitForExitAsync(process, ForcedExitTimeout);
+                }
+            }
+            finally
+            {
+                process.Dispose();
+            }
         }
-        FailPending(new NativeBridgeException("helperStopped", "The Apple Music helper was stopped."));
+        finally
+        {
+            _shutdown.Dispose();
+            _startGate.Release();
+        }
     }
 
     private static string? ReadString(JsonElement element, string name) =>

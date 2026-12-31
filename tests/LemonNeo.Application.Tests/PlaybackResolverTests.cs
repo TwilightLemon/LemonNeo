@@ -19,6 +19,7 @@ public sealed class PlaybackResolverTests : IAsyncLifetime
     // The same silent 16-bit FLAC frame used in AudioEngineTests.
     private static readonly byte[] Flac = Convert.FromBase64String(
         "ZkxhQ4AAACIQABAAAAAOAAAOCsRC8AAAEADOM4/miZd4qs/ChBTy2UmL//jJGADCAAAAAAAAuO4=");
+    private static readonly byte[] Wave = CreateWave();
     private static readonly Track Song = new() { Id = new("test", "42"), Title = "Song" };
     private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("LemonNeo-resolve-");
     private readonly AudioEngine _engine = new(NullLogger<AudioEngine>.Instance, new WebProxy());
@@ -54,15 +55,41 @@ public sealed class PlaybackResolverTests : IAsyncLifetime
         var request = await reader.ReadLineAsync(token);
         var path = request!.Split(' ')[1].TrimStart('/');
         var status = path == "broken" ? failureStatus : "200 OK";
-        var body = path == "broken" ? "<html>Unavailable</html>"u8.ToArray() : Flac;
+        var wave = path.EndsWith(".wav", StringComparison.Ordinal);
+        var body = path == "broken" ? "<html>Unavailable</html>"u8.ToArray() : wave ? Wave : Flac;
         var headers = new List<string>();
         while (await reader.ReadLineAsync(token) is { Length: > 0 } header) headers.Add(header);
         Assert.Contains("X-Source: " + path, headers);
         await connection.WriteAsync(Encoding.ASCII.GetBytes(
-            $"HTTP/1.1 {status}\r\nContent-Length: {body.Length}\r\nContent-Type: audio/flac\r\nConnection: close\r\n\r\n"), token);
+            $"HTTP/1.1 {status}\r\nContent-Length: {body.Length}\r\nContent-Type: {(wave ? "audio/wav" : "audio/flac")}\r\nConnection: close\r\n\r\n"), token);
         await connection.WriteAsync(body, token);
         client.Client.Shutdown(SocketShutdown.Send);
         return path;
+    }
+
+    private static byte[] CreateWave()
+    {
+        const int sampleRate = 8000;
+        const short channels = 1;
+        const short bitsPerSample = 16;
+        const int sampleCount = 8000;
+        var dataLength = sampleCount * channels * bitsPerSample / 8;
+        var wave = new byte[44 + dataLength];
+        using var writer = new BinaryWriter(new MemoryStream(wave));
+        writer.Write(Encoding.ASCII.GetBytes("RIFF"));
+        writer.Write(36 + dataLength);
+        writer.Write(Encoding.ASCII.GetBytes("WAVE"));
+        writer.Write(Encoding.ASCII.GetBytes("fmt "));
+        writer.Write(16);
+        writer.Write((short)1);
+        writer.Write(channels);
+        writer.Write(sampleRate);
+        writer.Write(sampleRate * channels * bitsPerSample / 8);
+        writer.Write((short)(channels * bitsPerSample / 8));
+        writer.Write(bitsPerSample);
+        writer.Write(Encoding.ASCII.GetBytes("data"));
+        writer.Write(dataLength);
+        return wave;
     }
 
     [Theory]
@@ -124,6 +151,26 @@ public sealed class PlaybackResolverTests : IAsyncLifetime
         Assert.Equal(AudioQuality.Lossless, prepared.SourceDetails.Source.Quality);
         Assert.NotNull(prepared.Stream.AudioInfo);
         Assert.Null(await _cache.TryGetAsync(prepared.SourceDetails.SourceId, AudioQuality.Lossless));
+    }
+
+    [Fact]
+    public async Task LoopbackWavIsWrittenToTheAudioCache()
+    {
+        var first = new Provider("a", _ => Source("cached.wav"));
+        var open = Resolver(first).PrepareAsync(Song, new(AudioQuality.Lossless), _timeout.Token);
+        Assert.Equal("cached.wav", await RespondAsync());
+        using var prepared = await open.WaitAsync(_timeout.Token);
+
+        FilePlaybackSource? cached = null;
+        while ((cached = await _cache.TryGetAsync(prepared.SourceDetails.SourceId, AudioQuality.Lossless)) is null)
+        {
+            if (_server.Pending()) await RespondAsync();
+            else await Task.Delay(10, _timeout.Token);
+        }
+
+        Assert.True(prepared.SourceDetails.Source is HttpPlaybackSource { AllowCaching: true });
+        Assert.Equal(".wav", Path.GetExtension(cached.Path));
+        Assert.Equal(AudioQuality.Lossless, cached.Quality);
     }
 
     [Fact]
