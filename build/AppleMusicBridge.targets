@@ -66,6 +66,8 @@
 
   <Target Name="FetchAppleMusicBridge"
           BeforeTargets="AssignTargetPaths"
+          Inputs="$(AppleMusicBridgeCachedFile)"
+          Outputs="$(AppleMusicBridgeDestination)"
           Condition="'$(AppleMusicBridgeSkipDownload)' != 'true' and '$(DesignTimeBuild)' != 'true'">
     <Error Condition="'$(AppleMusicBridgeRid)' == ''"
            Text="Could not determine the Apple Music helper RID. Set RuntimeIdentifier or AppleMusicBridgeRid, or build with -p:AppleMusicBridgeSkipDownload=true." />
@@ -96,5 +98,14 @@
                     Hash="$(AppleMusicBridgeSha256)"
                     Algorithm="SHA256"
                     HashEncoding="Hex" />
+  </Target>
+
+  <Target Name="EnsureAppleMusicBridgeExecutable"
+          AfterTargets="FetchAppleMusicBridge"
+          BeforeTargets="AssignTargetPaths"
+          Condition="'$(AppleMusicBridgeSkipDownload)' != 'true' and '$(DesignTimeBuild)' != 'true' and '$(OS)' != 'Windows_NT' and Exists('$(AppleMusicBridgeDestination)')">
+    <!-- The cache copy does not preserve the executable bit, and the download target is
+         skipped when up-to-date, so restore the bit on every Unix build. -->
+    <Exec Command="chmod +x &quot;$(AppleMusicBridgeDestination)&quot;" />
   </Target>
 </Project>

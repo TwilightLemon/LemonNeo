@@ -177,6 +177,7 @@ internal sealed class NativeBridge : IAsyncDisposable
             if (_process is { HasExited: false })
                 return;
             Directory.CreateDirectory(_dataDirectory);
+            EnsureExecutable();
             var start = new ProcessStartInfo
             {
                 FileName = _executable,
@@ -223,6 +224,24 @@ internal sealed class NativeBridge : IAsyncDisposable
         finally
         {
             _startGate.Release();
+        }
+    }
+
+    private void EnsureExecutable()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        // The helper is a prebuilt binary downloaded and copied by MSBuild, which does not
+        // preserve the executable bit. Restore it so Process.Start does not fail with EACCES.
+        try
+        {
+            File.SetUnixFileMode(_executable,
+                File.GetUnixFileMode(_executable)
+                | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // Non-fatal: Start() will surface a Win32Exception if the helper still cannot execute.
+            _logger.LogDebug(error, "Could not mark the Apple Music helper as executable.");
         }
     }
 
