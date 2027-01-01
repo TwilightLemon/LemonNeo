@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Net;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using LemonNeo.Abstractions.Providers;
 using LemonNeo.Core.Exceptions;
 using LemonNeo.Core.Music;
@@ -35,7 +37,16 @@ public sealed partial class AppleMusicPlugin
         CatalogClient.GetArtistAsync(artistId, cancellationToken);
 
     public Task<ArtistTrackPage> GetArtistTracksAsync(string artistId, int page,
-        CancellationToken cancellationToken = default) => CatalogClient.GetArtistTracksAsync(artistId, page, cancellationToken);
+        CancellationToken cancellationToken = default) =>
+        GetArtistTracksAsync(artistId, page, ArtistSort.Popular, cancellationToken);
+
+    public Task<ArtistTrackPage> GetArtistTracksAsync(string artistId, int page, ArtistSort sort,
+        CancellationToken cancellationToken = default) =>
+        CatalogClient.GetArtistTracksAsync(artistId, page, sort, cancellationToken);
+
+    public Task<ArtistAlbumPage> GetArtistAlbumsAsync(string artistId, int page, ArtistSort sort,
+        CancellationToken cancellationToken = default) =>
+        CatalogClient.GetArtistAlbumsAsync(artistId, page, sort, cancellationToken);
 }
 
 internal sealed partial class AppleMusicClient
@@ -173,17 +184,38 @@ internal sealed partial class AppleMusicClient
 
     internal async Task<Artist?> GetArtistAsync(string id, CancellationToken ct)
     {
-        var item = await SingleAsync(ItemUri("artists", id), "artists", id, ct);
+        var uri = new Uri($"{ItemUri("artists", id)}?extend=artistBio");
+        var item = await SingleAsync(uri, "artists", id, ct);
         return item is null ? null : ToArtist(item);
     }
 
-    internal async Task<ArtistTrackPage> GetArtistTracksAsync(string id, int page, CancellationToken ct)
+    internal async Task<ArtistTrackPage> GetArtistTracksAsync(string id, int page, ArtistSort sort, CancellationToken ct)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(page);
-        var url = new Uri($"{ItemUri("artists", id)}/view/top-songs?limit=20&offset={(page - 1L) * 20}&{SongIncludes}");
-        var result = await GetAsync(url, ct) ?? throw InvalidResponse();
+        var result = await ArtistPageAsync(id, page, sort, "songs", ct);
         return new ArtistTrackPage(result.Data.Select(ToTrack).ToArray(), !string.IsNullOrEmpty(result.Next))
             { TotalCount = result.Meta?.Total };
+    }
+
+    internal async Task<ArtistAlbumPage> GetArtistAlbumsAsync(string id, int page, ArtistSort sort, CancellationToken ct)
+    {
+        var result = await ArtistPageAsync(id, page, sort, "albums", ct);
+        return new ArtistAlbumPage(result.Data.Select(ToAlbum).ToArray(), !string.IsNullOrEmpty(result.Next),
+            result.Meta?.Total);
+    }
+
+    private async Task<Page> ArtistPageAsync(string id, int page, ArtistSort sort, string type, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(page);
+        const int size = 20;
+        // top-songs ignores release-date sorting. Use the songs relationship for chronological paging.
+        var path = type == "songs" && sort == ArtistSort.Popular ? "view/top-songs" : type;
+        var order = sort == ArtistSort.Latest ? "&sort=-releaseDate" : "";
+        var include = type == "songs" ? SongIncludes : "include[albums]=artists";
+        var url = new Uri($"{ItemUri("artists", id)}/{path}?limit={size}&offset={(page - 1L) * size}{order}&{include}");
+        var result = await GetAsync(url, ct) ?? throw InvalidResponse();
+        if (result.Data.Any(item => item?.Type != type || !IsCatalogId(item.Id)) ||
+            result.Data.Length == 0 && !string.IsNullOrEmpty(result.Next)) throw InvalidResponse();
+        return result;
     }
 
     internal async Task<AlbumDetail?> GetAlbumAsync(string id, CancellationToken ct)
@@ -230,8 +262,24 @@ internal sealed partial class AppleMusicClient
     private static Artist ToArtist(Resource item) => new()
     {
         Id = new MusicItemId(Apple, item.Id), Name = Name(item), ArtworkUri = Cover(item.Attributes!.Artwork),
-        Biography = Description(item.Attributes.EditorialNotes)
+        Biography = Biography(item.Attributes)
     };
+
+    [GeneratedRegex(@"<(/?[a-zA-Z][a-zA-Z0-9]*)\b[^>]*>", RegexOptions.NonBacktracking)]
+    private static partial Regex BiographyTag();
+
+    private static string? Biography(Attributes attributes)
+    {
+        var text = Description(attributes.ArtistBio);
+        if (string.IsNullOrWhiteSpace(text)) text = Description(attributes.EditorialNotes);
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var plain = BiographyTag().Replace(text, tag => tag.Groups[1].Value.ToLowerInvariant() switch
+        {
+            "br" or "/p" => "\n",
+            _ => ""
+        });
+        return WebUtility.HtmlDecode(plain).Trim();
+    }
 
     private static Album ToAlbum(Resource item) => new()
     {

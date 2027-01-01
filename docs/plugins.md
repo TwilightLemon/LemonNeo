@@ -397,6 +397,11 @@ This requires no shell script, PowerShell, or Rust toolchain. Pass
 The helper and its upstream-derived authentication modules are AGPL-3.0-only; its source lives
 in that repository, and the licence texts ship in the plugin's `licenses/` folder.
 
+Apple Music implements `IArtistDiscographyProvider`. Artist pages request the optional biography
+alongside the profile. Popular songs use the storefront’s top songs, and popular albums retain
+the storefront’s album order. Latest songs and albums use release-date order on the server.
+Each list fetches one page per request, including the artist credits.
+
 Apple Music implements `ILyricsProvider` for `applemusic:catalog-song-id`. It uses the current web
 or native session and storefront to fetch TTML. The plugin parses the response locally with
 Lyricify Lyrics Helper and passes timed lines, syllables, translations and background vocals to

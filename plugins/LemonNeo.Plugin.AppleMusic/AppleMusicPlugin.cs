@@ -8,7 +8,7 @@ using Microsoft.Extensions.Logging;
 namespace LemonNeo.Plugin.AppleMusic;
 
 public sealed partial class AppleMusicPlugin : ILemonPlugin, IWebAuthenticationProvider, IEditablePlaylistProvider,
-    IPagedSearchProvider, ICatalogProvider, IPlaylistSearchProvider, ITrackLookupProvider, IArtistTrackProvider,
+    IPagedSearchProvider, ICatalogProvider, IPlaylistSearchProvider, ITrackLookupProvider, IArtistDiscographyProvider,
     IPasswordAuthenticationProvider, ILyricsProvider
 {
     private readonly SemaphoreSlim _sessionGate = new(1, 1);

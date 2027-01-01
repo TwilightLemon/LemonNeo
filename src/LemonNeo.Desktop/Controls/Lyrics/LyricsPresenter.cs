@@ -150,6 +150,7 @@ public sealed partial class LyricsPresenter : UserControl
         _scroll = new ScrollViewer
         {
             Name = "LyricsScrollViewer", Content = _lines,
+            BringIntoViewOnFocusChange = false,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Hidden
         };
@@ -167,6 +168,14 @@ public sealed partial class LyricsPresenter : UserControl
         _surface = new Grid { Children = { _scroll, _empty } };
         _transition = new BlurTransitionHost(_surface);
         Content = new Grid { Children = { _transition, _follow } };
+        // Window activation restores focus to the last clicked lyric, which may be far
+        // behind playback. Only explicit keyboard navigation should scroll to focus.
+        _scroll.GotFocus += (_, e) =>
+        {
+            if (e.NavigationMethod is NavigationMethod.Tab or NavigationMethod.Directional &&
+                e.Source is Control target && target != _scroll)
+                target.BringIntoView();
+        };
         _follow.Click += (_, _) => FollowCurrentLine();
         _scroll.AddHandler(PointerWheelChangedEvent, (_, _) => SuspendFollowing(), RoutingStrategies.Tunnel,
             handledEventsToo: true);

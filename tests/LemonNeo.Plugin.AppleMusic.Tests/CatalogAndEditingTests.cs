@@ -123,6 +123,91 @@ public sealed partial class AppleMusicTests
     }
 
     [Fact]
+    public async Task ArtistProfileRequestsBiographyAndFallsBackToEditorialNotes()
+    {
+        var (plugin, handler, _) = await SignedInAsync();
+        handler.Catalog = uri =>
+        {
+            Assert.Contains("extend=artistBio", uri.Query);
+            return uri.AbsolutePath switch
+            {
+                "/v1/catalog/cn/artists/11" => """
+                    {"data":[{"type":"artists","id":"11","attributes":{"name":"A",
+                    "artistBio":"<p>A &amp; B<br/>An <i>artist</i>.</p><p>Second paragraph.</p>",
+                    "editorialNotes":{"standard":"Short"}}}]}
+                    """,
+                "/v1/catalog/cn/artists/22" => """
+                    {"data":[{"type":"artists","id":"22","attributes":{"name":"B","editorialNotes":{"standard":"Short"}}}]}
+                    """,
+                _ => throw new InvalidOperationException(uri.AbsoluteUri)
+            };
+        };
+        Assert.Equal("A & B\nAn artist.\nSecond paragraph.", (await plugin.GetArtistAsync("11"))!.Biography);
+        Assert.Equal("Short", (await plugin.GetArtistAsync("22"))!.Biography);
+        await plugin.ShutdownAsync(default);
+    }
+
+    [Theory]
+    [InlineData(ArtistSort.Popular, 1, "view/top-songs")]
+    [InlineData(ArtistSort.Latest, 2, "songs")]
+    public async Task ArtistListsUseIndependentServerPagesAndKeepCatalogLinks(ArtistSort sort, int page, string songsPath)
+    {
+        var (plugin, handler, _) = await SignedInAsync();
+        var provider = Assert.IsAssignableFrom<IArtistDiscographyProvider>(plugin);
+        handler.Catalog = uri =>
+        {
+            var query = Uri.UnescapeDataString(uri.Query);
+            Assert.Contains("limit=20", query);
+            Assert.Contains($"offset={(page - 1) * 20}", query);
+            Assert.Equal(sort == ArtistSort.Latest, query.Contains("sort=-releaseDate"));
+            if (uri.AbsolutePath == $"/v1/catalog/cn/artists/11/{songsPath}")
+            {
+                Assert.Contains("include[songs]=artists,albums", query);
+                return $$"""{"data":[{{Collaboration}}],"next":"?offset=40"}""";
+            }
+            Assert.Equal("/v1/catalog/cn/artists/11/albums", uri.AbsolutePath);
+            Assert.Contains("include[albums]=artists", query);
+            return """
+                {"data":[{"type":"albums","id":"33","attributes":{"name":"LP","releaseDate":"2025-04-12",
+                    "artwork":{"url":"https://example.org/{w}x{h}.jpg"}},
+                    "relationships":{"artists":{"data":[{"type":"artists","id":"11","attributes":{"name":"A"}}]}}}],
+                 "meta":{"total":21}}
+                """;
+        };
+        var songs = await provider.GetArtistTracksAsync("11", page, sort);
+        Assert.True(songs.HasMore);
+        var track = Assert.Single(songs.Tracks);
+        Assert.Equal(["11", "22"], track.Artists.Select(a => a.Id?.RemoteId));
+        var albums = await provider.GetArtistAlbumsAsync("11", page, sort);
+        Assert.False(albums.HasMore);
+        Assert.Equal(21, albums.TotalCount);
+        var album = Assert.Single(albums.Albums);
+        Assert.Equal(new MusicItemId(plugin.Id, "33"), album.Id);
+        Assert.Equal(track.Album?.Id, album.Id);
+        Assert.Equal("11", Assert.Single(album.Artists).Id?.RemoteId);
+        Assert.Equal(new DateOnly(2025, 4, 12), album.ReleaseDate);
+        Assert.Equal("https://example.org/600x600.jpg", album.ArtworkUri?.AbsoluteUri);
+        Assert.Equal(2, handler.Paths.Count(path => path.StartsWith("/v1/catalog/")));
+        await plugin.ShutdownAsync(default);
+    }
+
+    [Fact]
+    public async Task PublicArtistCatalogDistinguishesEmptyAndInvalidPages()
+    {
+        var plugin = new AppleMusicPlugin();
+        var handler = new Handler { Catalog = _ => """{"data":[]}""" };
+        await plugin.InitializeAsync(new TestPluginContext(), handler);
+        Assert.Empty((await plugin.GetArtistTracksAsync("11", 1)).Tracks);
+        Assert.Empty((await plugin.GetArtistAlbumsAsync("11", 1, ArtistSort.Popular)).Albums);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => plugin.GetArtistAlbumsAsync("11", 0, ArtistSort.Latest));
+        handler.Catalog = _ => $$"""{"data":[{{CatalogSong}}]}""";
+        await Assert.ThrowsAsync<ProviderException>(() => plugin.GetArtistAlbumsAsync("11", 1, ArtistSort.Latest));
+        handler.Catalog = _ => """{"data":[],"next":"?offset=20"}""";
+        await Assert.ThrowsAsync<ProviderException>(() => plugin.GetArtistTracksAsync("11", 1, ArtistSort.Latest));
+        await plugin.ShutdownAsync(default);
+    }
+
+    [Fact]
     public async Task PublicPlaylistIsBrowsableWithoutLoginAndCannotBeWritten()
     {
         var plugin = new AppleMusicPlugin();

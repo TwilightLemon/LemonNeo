@@ -242,7 +242,7 @@ internal sealed partial class AppleMusicClient(WebPlayer player, string? userTok
     private sealed record Attributes(string? Name, string? ArtistName, string? AlbumName, long? DurationInMillis,
         Artwork? Artwork, PlayParams? PlayParams, int? TrackCount, JsonElement Description,
         bool CanEdit, bool? CanDelete, bool HasCollaboration, bool IsCollaborativeHost, string[]? Tags,
-        string? ReleaseDate, JsonElement EditorialNotes);
+        string? ReleaseDate, JsonElement EditorialNotes, JsonElement ArtistBio);
     private sealed record Artwork(string? Url);
     private sealed record PlayParams(string? CatalogId);
 }
