@@ -186,7 +186,7 @@ public sealed partial class LyricsPresenter : UserControl
             if (_centerPending && _rows.All(r => r.Panel.IsArrangeValid))
             {
                 _centerPending = false;
-                CenterCurrentLine(false);
+                CenterCurrentLine(false, preserveScroll: true);
             }
         };
     }
@@ -416,6 +416,7 @@ public sealed partial class LyricsPresenter : UserControl
             change.Property == LongWordDurationMultiplierProperty)
         {
             _transition.ReduceMotion = ReduceMotion;
+            if (change.Property == ReduceMotionProperty) _lastVoicePosition = double.PositiveInfinity;
             UpdateAppearance();
             if (_stage is { IsVisible: true } || _voices.Count > 0)
             {
@@ -470,12 +471,10 @@ public sealed partial class LyricsPresenter : UserControl
         IsFollowing = true;
         _follow.IsVisible = false;
         var document = Document is { } lyrics ? LyricsDocument.Create(lyrics) : [];
-        // Only multi-voice documents need concurrent highlighting for overlapping leads.
-        _hasAlternatingVoices = document.Any(row => row.Main.Alignment == LyricsLineAlignment.Right ||
-                                                    row.Main.BackgroundLine?.Alignment == LyricsLineAlignment.Right);
-        // An empty timestamp can mark the end of a sung line. Keep its time but
-        // never use the empty row itself as the desktop preview.
+        // An empty timestamp ends the sweep, but only the next lyric replaces the current line.
         static bool IsEndCue(LyricDocumentRow row) =>
+            row.Main.EffectiveStartTimeMs is not null && row.Main.BackgroundLine is null &&
+            string.IsNullOrWhiteSpace(row.Main.BackgroundText) &&
             string.IsNullOrWhiteSpace(row.Main.Text) &&
             row.Main.Words?.Any(w => !string.IsNullOrWhiteSpace(w.Text)) != true &&
             row.Romanization.Count == 0 && row.Translation.Count == 0;
@@ -484,15 +483,15 @@ public sealed partial class LyricsPresenter : UserControl
         if (!IsCompact) _lines.Children.Add(_topSpace);
         foreach (var (row, index) in document.Select((row, index) => (row, index)))
         {
-            if (IsCompact && IsEndCue(row)) continue;
+            if (IsEndCue(row)) continue;
             var panel = new StackPanel
             {
-                Spacing = 5, HorizontalAlignment = HorizontalAlignment.Stretch, Background = Brushes.Transparent,
+                HorizontalAlignment = HorizontalAlignment.Stretch, Background = Brushes.Transparent,
                 Orientation = UsesVerticalLayout ? Orientation.Horizontal : Orientation.Vertical
             };
             var next = index + 1;
             var end = row.Main.EffectiveEndTimeMs ?? document.ElementAtOrDefault(next)?.Main.EffectiveStartTimeMs;
-            while (IsCompact && next < document.Count && IsEndCue(document[next])) next++;
+            while (next < document.Count && IsEndCue(document[next])) next++;
             var nextStart = document.ElementAtOrDefault(next)?.Main.EffectiveStartTimeMs;
             var main = new LyricText
             {
@@ -511,12 +510,22 @@ public sealed partial class LyricsPresenter : UserControl
                 text.IsVertical = UsesVerticalLayout;
             }
 
+            var first = UsesVerticalLayout ? translation : romanization;
             Control Wrap(TextBlock text)
             {
-                return IsCompact ? new LyricLineViewport { Child = text, IsVertical = UsesVerticalLayout } : text;
+                Control line = IsCompact ? new LyricLineViewport { Child = text, IsVertical = UsesVerticalLayout } : text;
+                // Let each auxiliary line own its gap, so a backing vocal expands from zero.
+                if (text != main)
+                {
+                    const double gap = 5;
+                    line.Margin = UsesVerticalLayout
+                        ? new Thickness(text == first ? 0 : gap, 0, text == first ? gap : 0, 0)
+                        : new Thickness(0, text == first ? 0 : gap, 0, text == first ? gap : 0);
+                }
+                return line;
             }
 
-            panel.Children.Add(Wrap(UsesVerticalLayout ? translation : romanization));
+            panel.Children.Add(Wrap(first));
             panel.Children.Add(Wrap(main));
             panel.Children.Add(Wrap(UsesVerticalLayout ? romanization : translation));
             var background = AddBackground(row.Main, panel, Wrap);
@@ -672,9 +681,9 @@ public sealed partial class LyricsPresenter : UserControl
         if (index < 0) return;
         var row = _rows[index];
         row.Main.PositionMilliseconds = row.Romanization.PositionMilliseconds = position;
-        // Preserve the final highlight while the completed line fades out.
-        row.Main.IsHighlighted = singing && _stage?.IsVisible != true &&
-            (row.Background is null && !_hasAlternatingVoices || row.Main.LineEndTimeMs is not { } end || position < end);
+        // End time finishes the sweep. Keep its final colour and viewport offset until the
+        // next lead takes focus, or until the desktop block has faded out completely.
+        row.Main.IsHighlighted = singing && _stage?.IsVisible != true;
         UpdateAuxiliary(row, position);
         UpdateLinePosition(row.Main, row.Source.Main, row, position);
         if (_stage is { IsVisible: true })
@@ -785,7 +794,7 @@ public sealed partial class LyricsPresenter : UserControl
         if (!IsCompact && IsFollowing && _timedRows.Length > 0) _centerPending = true;
     }
 
-    private void CenterCurrentLine(bool animate)
+    private void CenterCurrentLine(bool animate, bool preserveScroll = false)
     {
         if (IsCompact || !IsFollowing || CurrentIndex < 0 || _scroll.Viewport.Height <= 0) return;
         if (_stage is { IsVisible: true }) animate = false;
@@ -798,6 +807,12 @@ public sealed partial class LyricsPresenter : UserControl
 
         var target = Math.Clamp(row.Bounds.Y + row.Bounds.Height / 2 - _scroll.Viewport.Height * .45, 0,
             Math.Max(0, _scroll.Extent.Height - _scroll.Viewport.Height));
+        // A backing vocal can change the stack's height while a line change is in flight.
+        if (preserveScroll && _scrollClock.IsRunning)
+        {
+            _scrollTo = target;
+            return;
+        }
         if (!animate || ReduceMotion || !_attached)
         {
             _scrollClock.Reset();

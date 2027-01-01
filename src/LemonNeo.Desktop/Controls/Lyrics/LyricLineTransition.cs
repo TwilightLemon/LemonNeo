@@ -4,7 +4,7 @@ namespace LemonNeo.Desktop.Controls.Lyrics;
 internal static class LyricLineTransition
 {
     private const double FadeInMs = 320;
-    private const double FadeOutMs = 360;
+    internal const double FadeOutMs = 360;
     private const double PauseMs = 100;
 
     // A rest can reveal the next line before its first syllable. Use the same

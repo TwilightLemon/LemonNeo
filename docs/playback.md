@@ -224,6 +224,14 @@ per-line vocalist alignment when supplied, with unmarked lines on the left. Tran
 and pronunciation follow the lead. Backing vocals use their own timing, smaller text
 and optional translation. Clicking the backing vocal seeks to its own start. Overlapping
 voices can highlight together without changing the lead used for scrolling.
+The lead retains its completed highlight until the next lyric replaces it. Timed
+backing vocals and their translations reserve space in the 320 ms before the first
+syllable. The text fades in from blur at that syllable and fades out into blur
+after the last. The space closes only once the text is transparent. Reduced motion
+skips these transitions.
+The single- and double-line desktop views keep the outgoing text and its scroll
+offset through the block fade. A backing vocal that finishes last fades with the
+block so the window stays the same size until the switch.
 
 See [Folia lyric animations](folia-lyrics.md) for the scene list, engine and preview harness.
 
