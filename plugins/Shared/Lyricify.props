@@ -1,0 +1,13 @@
+<Project>
+    <PropertyGroup>
+        <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    </PropertyGroup>
+    <ItemGroup>
+        <Compile Include="$(MSBuildThisFileDirectory)LyricsConverter.cs" Link="LyricsConverter.cs" />
+        <ProjectReference Include="$(MSBuildThisFileDirectory)../../external/Lyricify-Lyrics-Helper/Lyricify.Lyrics.Helper/Lyricify.Lyrics.Helper.csproj" />
+        <None Include="$(MSBuildThisFileDirectory)../../external/Lyricify-Lyrics-Helper/LICENSE"
+              Link="licenses/Lyricify-Lyrics-Helper.LICENSE"
+              CopyToOutputDirectory="PreserveNewest"
+              CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+</Project>

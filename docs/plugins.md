@@ -282,7 +282,7 @@ Notes for plugin authors:
   Fetch and parse that recording directly. The host selects the best result and owns caching;
   cache identity is shared by platform ID across plugins. Metadata expansion and cross-source
   fallback are outside this capability. A single provider can support multiple platforms and
-  ID kinds. Lyricify supports eight lyric ID schemes. Plugins
+  ID kinds. Lyricify supports seven lyric ID schemes. Plugins
   implementing the previous Track-based or provider-scoped contract must be rebuilt and adapted.
 - Return one document per request. For Kugou the ID is the audio hash. Lyricify tries
   up to three distinct candidates in server order and keeps download credentials internal.
@@ -308,7 +308,7 @@ Notes for plugin authors:
 | `LemonNeo.Plugin.Netease` | Netease Cloud Music library, recommendations and authorized playback | all |
 | `LemonNeo.Plugin.QqMusic` | QQ Music library and recommendations | all |
 | `LemonNeo.Plugin.Kugou` | Kugou Music library, catalogue, recommendations and authorized playback | all |
-| `LemonNeo.Plugin.AppleMusic` | Apple Music search, native/web sign-in, Hi-Res playback, playlist editing and favorites | Windows, macOS |
+| `LemonNeo.Plugin.AppleMusic` | Apple Music search, native/web sign-in, Hi-Res playback, timed lyrics, playlist editing and favorites | Windows, macOS |
 | `LemonNeo.Plugin.GdStudioNetease` | Alternative Netease playback source | all |
 | `LemonNeo.Plugin.Lyricify` | Lyrics | all |
 | `LemonNeo.Plugin.LyricEffects` | Optional desktop lyric animations | all desktop platforms |
@@ -396,6 +396,11 @@ This requires no shell script, PowerShell, or Rust toolchain. Pass
 
 The helper and its upstream-derived authentication modules are AGPL-3.0-only; its source lives
 in that repository, and the licence texts ship in the plugin's `licenses/` folder.
+
+Apple Music implements `ILyricsProvider` for `applemusic:catalog-song-id`. It uses the current web
+or native session and storefront to fetch TTML. The plugin parses the response locally with
+Lyricify Lyrics Helper and passes timed lines, syllables, translations and background vocals to
+the host. The separate Lyricify plugin no longer reads `LEMONNEO_APPLE_MUSIC_USER_TOKEN`.
 
 Library playlists preserve order, repeated tracks and library-only uploads. The plugin keeps
 `applemusic/library-song-id` and `applemusic/catalog-song-id` together when both are known.

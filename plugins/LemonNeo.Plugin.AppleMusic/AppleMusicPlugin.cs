@@ -9,7 +9,7 @@ namespace LemonNeo.Plugin.AppleMusic;
 
 public sealed partial class AppleMusicPlugin : ILemonPlugin, IWebAuthenticationProvider, IEditablePlaylistProvider,
     IPagedSearchProvider, ICatalogProvider, IPlaylistSearchProvider, ITrackLookupProvider, IArtistTrackProvider,
-    IPasswordAuthenticationProvider
+    IPasswordAuthenticationProvider, ILyricsProvider
 {
     private readonly SemaphoreSlim _sessionGate = new(1, 1);
     private ICredentialVault _vault = null!;
@@ -22,7 +22,7 @@ public sealed partial class AppleMusicPlugin : ILemonPlugin, IWebAuthenticationP
 
     public PluginDescriptor Descriptor { get; } = new("LemonNeo.Plugin.AppleMusic", "Apple Music", "1.1.0");
     public string Id => MusicIdNamespaces.AppleMusic;
-    ProviderDescriptor IMusicProvider.Descriptor => new("Apple Music", "Search Apple Music and manage library playlists and favorites.");
+    ProviderDescriptor IMusicProvider.Descriptor => new("Apple Music", "Search Apple Music, fetch timed lyrics and manage library playlists and favorites.");
     public AuthenticationState State => _session?.State ?? new AuthenticationState(false);
 
     public ValueTask InitializeAsync(IPluginContext context, CancellationToken cancellationToken) =>

@@ -288,6 +288,7 @@ public sealed partial class AppleMusicTests
         public int Bootstraps { get; private set; }
         public Func<Task>? BeforeReply { get; set; }
         public Func<Uri, string> Catalog { get; set; } = _ => throw new InvalidOperationException();
+        public HttpStatusCode LyricsStatus { get; set; } = HttpStatusCode.OK;
         public List<(HttpMethod Method, Uri Uri, string? Body)> Writes { get; } = [];
         public HttpStatusCode WriteStatus { get; set; } = HttpStatusCode.NoContent;
         public string WriteResponse { get; set; } = "";
@@ -300,6 +301,8 @@ public sealed partial class AppleMusicTests
             var uri = request.RequestUri!;
             Paths.Add(uri.AbsolutePath);
             Assert.Equal("https", uri.Scheme);
+            var lyrics = uri.Query.Contains("syllable-lyrics", StringComparison.Ordinal);
+            if (!lyrics) Assert.False(request.Headers.Contains("media-user-token"));
             if (uri.Host == "music.apple.com")
             {
                 Assert.Equal(HttpMethod.Get, request.Method);
@@ -326,6 +329,12 @@ public sealed partial class AppleMusicTests
             {
                 Assert.Equal(HttpMethod.Get, request.Method);
                 Assert.False(request.Headers.Contains("Cookie"));
+                if (lyrics)
+                {
+                    Assert.Equal("example", Assert.Single(request.Headers.GetValues("media-user-token")));
+                    Assert.DoesNotContain("example", uri.AbsoluteUri);
+                    return LyricsReplyAsync(uri);
+                }
                 return Reply(Catalog(uri));
             }
             var cookie = Assert.Single(request.Headers.GetValues("Cookie"));
@@ -346,6 +355,12 @@ public sealed partial class AppleMusicTests
             Writes.Add((request.Method, request.RequestUri!, body));
             if (Writes.Count == FailWriteNumber) return await Reply("{}", HttpStatusCode.TooManyRequests);
             return await Reply(WriteResponse, WriteStatus);
+        }
+
+        private async Task<HttpResponseMessage> LyricsReplyAsync(Uri uri)
+        {
+            if (BeforeReply is not null) await BeforeReply();
+            return await Reply(Catalog(uri), LyricsStatus);
         }
 
         private async Task<HttpResponseMessage> LibraryReplyAsync(Uri uri)

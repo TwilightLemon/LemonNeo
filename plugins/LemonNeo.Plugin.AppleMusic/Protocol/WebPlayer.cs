@@ -19,12 +19,12 @@ internal sealed partial class WebPlayer(HttpClient http)
     private DateTimeOffset _refreshAt;
 
     internal async Task<HttpResponseMessage> SendAsync(HttpMethod method, Uri url, string? userToken,
-        string? storefront, CancellationToken ct, object? body = null)
+        string? storefront, CancellationToken ct, object? body = null, bool authenticatedCatalog = false)
     {
         var personal = Api.IsBaseOf(url);
         if (url.UserInfo.Length > 0 || !personal && (method != HttpMethod.Get || !Catalog.IsBaseOf(url)))
             throw new ProviderException("Invalid Apple Music address.");
-        if (personal && string.IsNullOrEmpty(userToken))
+        if ((personal || authenticatedCatalog) && string.IsNullOrEmpty(userToken))
             throw new ProviderException("Sign in to Apple Music first.");
 
         string? rejected = null;
@@ -40,6 +40,8 @@ internal sealed partial class WebPlayer(HttpClient http)
             if (personal)
                 request.Headers.Add("Cookie", $"media-user-token={userToken}" +
                     (storefront is null ? "" : $"; itcouid={storefront}"));
+            else if (authenticatedCatalog)
+                request.Headers.Add("media-user-token", userToken);
             var response = await http.SendAsync(request, ct);
             // Never replay a write, even if authorization changed during the request.
             if (method != HttpMethod.Get || response.StatusCode != HttpStatusCode.Unauthorized || attempt != 0)

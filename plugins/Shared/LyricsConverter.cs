@@ -7,7 +7,7 @@ using Lyricify.Lyrics.Parsers;
 using LemonLyrics = LemonNeo.Core.Lyrics.Lyrics;
 using LemonLyricsLine = LemonNeo.Core.Lyrics.LyricsLine;
 
-namespace LemonNeo.Plugin.Lyricify;
+namespace LemonNeo.Plugin.Shared;
 
 internal static partial class LyricsConverter
 {

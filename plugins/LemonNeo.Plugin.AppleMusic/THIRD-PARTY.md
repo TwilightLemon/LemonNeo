@@ -1,5 +1,12 @@
 # Third-party components
 
+## Lyricify Lyrics Helper
+
+The plugin parses TTML using the [Lyricify Lyrics Helper](https://github.com/WXRIW/Lyricify-Lyrics-Helper)
+[fork](https://github.com/TwilightLemon/Lyricify-Lyrics-Helper) built from the
+`external/Lyricify-Lyrics-Helper` submodule. Copyright its contributors.
+The Apache License 2.0 is distributed in `licenses/Lyricify-Lyrics-Helper.LICENSE`.
+
 ## apple-music-rust
 
 - Project: <https://github.com/cheditx/apple-music-rust>

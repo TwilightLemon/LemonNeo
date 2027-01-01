@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
+    <Import Project="../Shared/Lyricify.props" />
     <ItemGroup>
         <ProjectReference Include="../../src/LemonNeo.Core/LemonNeo.Core.csproj" />
         <ProjectReference Include="../../src/LemonNeo.Abstractions/LemonNeo.Abstractions.csproj" />
