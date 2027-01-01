@@ -173,7 +173,8 @@ internal sealed partial class QqMusicApiClient
     internal async Task<PlaylistReorderResult> ReorderTracksAsync(QqMusicCredentials session, string playlistId,
         PlaylistOrderChange change, CancellationToken ct)
     {
-        var owned = await EditablePlaylistAsync(session, playlistId, ct, membership: true);
+        var owned = await FindEditablePlaylistAsync(session, playlistId, ct, membership: true);
+        if (owned is null) return PlaylistReorderResult.ReadOnly;
         var id = owned.Summary.Id["playlist:".Length..];
         var entries = new Dictionary<string, (long Id, int Type)>(StringComparer.Ordinal);
         var playlist = await GetPlaylistAsync(session, id, ct, entries);
@@ -225,15 +226,17 @@ internal sealed partial class QqMusicApiClient
     }
 
     private async Task<QqOwnedPlaylist> EditablePlaylistAsync(QqMusicCredentials session, string playlistId,
-        CancellationToken ct, bool membership = false)
+        CancellationToken ct, bool membership = false) =>
+        await FindEditablePlaylistAsync(session, playlistId, ct, membership)
+        ?? throw new ProviderException("Only QQ Music playlists you created can be edited.");
+
+    private async Task<QqOwnedPlaylist?> FindEditablePlaylistAsync(QqMusicCredentials session, string playlistId,
+        CancellationToken ct, bool membership)
     {
         var (kind, id) = QqMusicUserPlugin.ParseRemotePlaylistId(playlistId);
         if (kind != "playlist") throw new ProviderException("QQ Music albums cannot be edited.");
-        var owned = (await GetOwnedPlaylistsAsync(session, ct))
-            .FirstOrDefault(item => item.Summary.Id == $"playlist:{id}");
-        if (owned is null || !(owned.Summary.IsEditable || membership && owned.Summary.IsFavorites))
-            throw new ProviderException("Only QQ Music playlists you created can be edited.");
-        return owned;
+        return (await GetOwnedPlaylistsAsync(session, ct)).FirstOrDefault(item =>
+            item.Summary.Id == $"playlist:{id}" && (item.Summary.IsEditable || membership && item.Summary.IsFavorites));
     }
 
     private Task<JsonElement> WritePlaylistAsync(QqMusicCredentials session, string module, string method,

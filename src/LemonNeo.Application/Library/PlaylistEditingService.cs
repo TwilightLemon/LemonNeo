@@ -10,6 +10,28 @@ namespace LemonNeo.Application.Library;
 public sealed class PlaylistEditingService(PlaylistSyncService sync, LibraryService library,
     PlaylistService playlists, PlaylistRecordingResolver resolver)
 {
+    public async Task<PlaylistEditOutcome> SaveLocalOrderAsync(Guid playlistId, IReadOnlyList<Guid> original,
+        IReadOnlyList<Guid> target, CancellationToken cancellationToken = default)
+    {
+        using var lease = await sync.AcquireLibraryChangeAsync(cancellationToken);
+        var playlist = playlists.GetRequired(playlistId);
+        if (!CurrentOrder(playlist).SequenceEqual(original))
+            throw new InvalidOperationException("The playlist changed. Refresh and try again.");
+        if (original.SequenceEqual(target)) return new(true, playlist);
+        playlists.SaveOrder(playlistId, target);
+        try { await library.SaveAsync(cancellationToken); }
+        catch
+        {
+            playlists.SaveOrder(playlistId, original);
+            throw;
+        }
+        return new(true, playlist, Modified: 1);
+    }
+
+    private static IEnumerable<Guid> CurrentOrder(Playlist playlist) =>
+        playlist.Items.OrderBy(item => FractionalPlaylistOrderingService.Parse(item.SortKey))
+            .ThenBy(item => item.Id).Select(item => item.Id);
+
     public async Task<PlaylistEditOutcome> SaveOnlineOrderAsync(Guid playlistId, IReadOnlyList<Guid> original,
         IReadOnlyList<Guid> target, CancellationToken cancellationToken = default)
     {
@@ -25,8 +47,7 @@ public sealed class PlaylistEditingService(PlaylistSyncService sync, LibraryServ
         }
         var keys = context.Mirror.EntryKeys ??
             throw new ProviderException("The service cannot distinguish all entries in this playlist.");
-        var current = context.Playlist.Items.OrderBy(item => FractionalPlaylistOrderingService.Parse(item.SortKey))
-            .ThenBy(item => item.Id).Select(item => item.Id).ToArray();
+        var current = CurrentOrder(context.Playlist).ToArray();
         // Some services prepend new songs. Accept only insertion-position differences for our
         // own additions, never a concurrent change to the old members or their relative order.
         var sameOrder = original.SequenceEqual(current) || pending is not null &&
@@ -41,6 +62,7 @@ public sealed class PlaylistEditingService(PlaylistSyncService sync, LibraryServ
         if (change.IsNoOp) return new(true, context.Playlist);
         var result = await context.Provider.ReorderTracksAsync(context.AccountId, context.Mirror.RemotePlaylistId,
             change, cancellationToken);
+        if (result == PlaylistReorderResult.ReadOnly) return new(false, context.Playlist, OrderReadOnly: true);
         if (result == PlaylistReorderResult.Accepted)
         {
             var items = context.Playlist.Items.ToDictionary(item => item.Id);
@@ -51,7 +73,7 @@ public sealed class PlaylistEditingService(PlaylistSyncService sync, LibraryServ
                     ordered[i].SortKey = ((i + 1) * 1000m).ToString(CultureInfo.InvariantCulture);
                 playlist.Items.Clear();
                 playlist.Items.AddRange(ordered);
-            });
+            }, orderOnly: true);
         }
         // A cancelled or interrupted write might have reached the server. Only repeat the read.
         var outcome = await sync.RefreshAsync(playlistId, CancellationToken.None);

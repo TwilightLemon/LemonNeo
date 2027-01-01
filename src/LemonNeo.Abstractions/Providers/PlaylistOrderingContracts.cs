@@ -7,7 +7,9 @@ public enum PlaylistReorderResult
     /// <summary>Apply the acknowledged order locally. The next regular sync reconciles other changes.</summary>
     Accepted,
     /// <summary>The baseline changed before submission or the service rejected a stale revision.</summary>
-    Conflict
+    Conflict,
+    /// <summary>The service does not allow this account to change the order of this playlist.</summary>
+    ReadOnly
 }
 
 /// <summary>One complete read of a playlist. Opaque keys identify individual entries within

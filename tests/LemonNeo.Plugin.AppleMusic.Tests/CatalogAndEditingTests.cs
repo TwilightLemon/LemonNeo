@@ -155,8 +155,12 @@ public sealed partial class AppleMusicTests
         handler.Library = _ => Detail(attributes, video + "," + Song);
         Assert.Equal(PlaylistReorderResult.Conflict, await plugin.ReorderTracksAsync(user, "p.1", change));
         handler.Library = _ => Detail(new { name = "Mix", canEdit = false, tags = attributes.tags }, Song + "," + video);
-        await Assert.ThrowsAsync<ProviderException>(() => plugin.ReorderTracksAsync(user, "p.1", change));
+        Assert.Equal(PlaylistReorderResult.ReadOnly, await plugin.ReorderTracksAsync(user, "p.1", change));
         Assert.Single(handler.Writes);
+        handler.Library = _ => Detail(attributes, Song + "," + video);
+        handler.WriteStatus = HttpStatusCode.Forbidden;
+        Assert.Equal(PlaylistReorderResult.ReadOnly, await plugin.ReorderTracksAsync(user, "p.1", change));
+        Assert.Equal(2, handler.Writes.Count);
         await plugin.ShutdownAsync(default);
     }
 

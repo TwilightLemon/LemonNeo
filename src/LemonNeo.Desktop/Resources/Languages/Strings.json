@@ -53,6 +53,7 @@
   "SortAlbum": "Album",
   "SortDuration": "Duration",
   "SaveOrder": "Save current order",
+  "PlaylistOrderReadOnly": "The service does not allow reordering “{0}”. The original order has been restored.",
   "PinPlaylist": "Pin",
   "UnpinPlaylist": "Unpin",
   "PinnedLists": "Pinned",

@@ -15,7 +15,8 @@ public sealed record PlaylistEditOutcome(
     Playlist? Playlist = null,
     bool LocalRefreshed = true,
     string? Error = null,
-    int Modified = 0);
+    int Modified = 0,
+    bool OrderReadOnly = false);
 
 public sealed partial class PlaylistSyncService
 {
@@ -206,7 +207,8 @@ public sealed partial class PlaylistSyncService
     // Called under the edit gate after the service acknowledged a specific change. Never replay a
     // remote write on a disk error. A subsequent ordinary sync reconciles server-side changes.
     internal async Task<PlaylistEditOutcome> CommitEditAsync(PlaylistMirror source, Playlist playlist,
-        IReadOnlyList<string>? keys, int modified, Action<Playlist> apply, IReadOnlyList<Guid>? additions = null)
+        IReadOnlyList<string>? keys, int modified, Action<Playlist> apply, IReadOnlyList<Guid>? additions = null,
+        bool orderOnly = false)
     {
         var id = playlist.Id;
         PlaylistItem[] items;
@@ -254,7 +256,8 @@ public sealed partial class PlaylistSyncService
             Changed?.Invoke(this, EventArgs.Empty);
             return new(true, playlist, false, error.Message, modified);
         }
-        Changed?.Invoke(this, EventArgs.Empty);
+        // The editing page already displays the new order. Membership and playlist details are unchanged.
+        if (!orderOnly) Changed?.Invoke(this, EventArgs.Empty);
         return new(true, playlist, Modified: modified);
     }
 

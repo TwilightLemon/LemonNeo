@@ -1,8 +1,8 @@
 # 在线歌单歌曲排序
 
-每个实现 [`IEditablePlaylistProvider`](../src/LemonNeo.Abstractions/Providers/PlaylistEditingContracts.cs) 的插件都必须实现 `ReorderTracksAsync`，接口没有默认实现。主程序检查现有的歌单编辑权限后直接调用该方法。插件无法完成排序时应明确抛出 `ProviderException`。无需能力标志、额外注册或预先查询支持情况。
+每个实现 [`IEditablePlaylistProvider`](../src/LemonNeo.Abstractions/Providers/PlaylistEditingContracts.cs) 的插件都必须实现 `ReorderTracksAsync`，接口没有默认实现。主程序按现有的歌单编辑权限调用该方法。插件负责判断远端权限，返回统一结果。无需能力标志、额外注册或预先查询支持情况。
 
-桌面端通过[编辑服务](../src/LemonNeo.Application/Library/PlaylistEditingService.cs)向四个平台提交[排序请求](../src/LemonNeo.Abstractions/Providers/PlaylistOrderingContracts.cs)。拖动立即预览，停下 750 毫秒后提交最后的顺序。点击「完成」或关闭页面时结束等待。请求期间仍可拖动，前一次成功后只发送最新顺序。自建歌单和个人「我喜欢」均可发起排序。Apple Music 还需要平台返回可编辑权限。侧栏歌单次序和播放队列各自独立。
+在线歌单首次拖动会进入管理模式。拖动、移动到指定位置和「保存当前顺序」只更新页面草稿。点击「完成」时，桌面端通过[编辑服务](../src/LemonNeo.Application/Library/PlaylistEditingService.cs)提交一次最终[排序请求](../src/LemonNeo.Abstractions/Providers/PlaylistOrderingContracts.cs)。恢复到初始顺序、按 Esc 取消或关闭页面时不提交。提交期间暂停排序，允许继续浏览。成功后保留现有歌曲行，无需刷新全库。管理模式中的本地歌单同样在「完成」时保存。增删歌曲仍单独保存，删除的条目会从草稿中移除。侧栏歌单次序和播放队列各自独立。
 
 ## 为什么提交完整目标顺序
 
@@ -35,6 +35,7 @@ var result = await provider.ReorderTracksAsync(userId, remote.Id, change, ct);
 | 插件结果 | 主程序处理 |
 | --- | --- |
 | `Accepted` | 平台已确认，直接保存顺序和条目键，使旧的版本与指纹失效。下次普通同步再核对平台状态。 |
+| `ReadOnly` | 当前账号无权排序。提示远端不可编辑，恢复保存前的顺序，不重试或重新拉取。 |
 | `Conflict` | 原顺序、成员或版本已变，或服务端拒绝过期版本。同步最新歌单，请用户重新操作。 |
 | `Indeterminate` | 已发出请求但超时、取消或响应不明。仅重新读取，禁止重放写入。若刷新失败，下次排序先同步再核对基线。 |
 | `ProviderException` | 无法执行或平台明确拒绝，保留原顺序并显示原因。发送前取消沿用 `OperationCanceledException`。 |

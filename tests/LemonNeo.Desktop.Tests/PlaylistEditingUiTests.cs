@@ -47,7 +47,7 @@ public sealed class PlaylistEditingUiTests(AvaloniaFixture fixture)
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ReorderOnlineTracksByDraggingSelectedRowsAndVerifyTheRefreshedView(bool favorites)
+    public async Task ReorderOnlineTracksOnlyOnDoneAndKeepRowsInPlace(bool favorites)
     {
         using var paths = new TestPaths();
         var proxy = HttpClient.DefaultProxy;
@@ -104,22 +104,43 @@ public sealed class PlaylistEditingUiTests(AvaloniaFixture fixture)
                     }
                     Drag(0, 2);
                     Assert.Equal(["2", "3", "1", "4"], page.Tracks.Select(row => row.Track.Id.RemoteId));
-                    await provider.FirstOrderWritten.Task.WaitAsync(TimeSpan.FromSeconds(4));
-                    Assert.Equal(["2", "3", "1", "4"], (await provider.GetPlaylistAsync(online.Id))!.Tracks.Select(t => t.Id.RemoteId));
-                    page.IsSelectionMode = true;
+                    Assert.True(page.IsSelectionMode);
+                    await Task.Delay(850);
+                    Assert.Equal(0, provider.OrderWrites);
+                    Assert.Equal(["1", "2", "3", "4"], (await provider.GetPlaylistAsync(online.Id))!.Tracks.Select(t => t.Id.RemoteId));
                     page.Tracks[0].IsMarked = page.Tracks[2].IsMarked = true;
                     Drag(0, 3);
                     Assert.Equal(["3", "4", "2", "1"], page.Tracks.Select(row => row.Track.Id.RemoteId));
+                    await page.ReorderTracksAsync(page.Tracks[1], page.Tracks[0], false);
+                    Assert.Equal(["4", "3", "2", "1"], page.Tracks.Select(row => row.Track.Id.RemoteId));
+                    Assert.Equal(0, provider.OrderWrites);
+                    var rows = page.Tracks.ToArray();
+                    var refreshes = 0;
+                    shell.SharedContext.LibraryChanged += (_, _) => refreshes++;
+                    page.Tracks.CollectionChanged += (_, _) => refreshes++;
+                    window.UpdateLayout();
+                    var done = Assert.Single(view.GetVisualDescendants().OfType<Button>(),
+                        button => ReferenceEquals(button.Command, page.ToggleSelectionCommand));
+                    var center = done.TranslatePoint(new Point(done.Bounds.Width / 2, done.Bounds.Height / 2), window)!.Value;
+                    window.MouseMove(center);
+                    window.MouseDown(center, MouseButton.Left);
+                    window.MouseUp(center, MouseButton.Left);
+                    await page.ToggleSelectionCommand.ExecutionTask!;
+                    Assert.False(page.IsSelectionMode);
+                    Assert.Equal(0, refreshes);
+                    Assert.Equal(rows, page.Tracks);
                 }
                 finally { window.Close(); }
                 Assert.True(page.CanReorderTracks);
-                var second = page.ReorderTracksAsync(page.Tracks[1], page.Tracks[0], false);
-                Assert.Equal(["4", "3", "2", "1"], page.Tracks.Select(row => row.Track.Id.RemoteId));
                 Assert.Equal(1, provider.OrderWrites);
-                page.IsSelectionMode = false;
-                await second;
-                Assert.Equal(2, provider.OrderWrites);
                 Assert.Equal(["4", "3", "2", "1"], (await provider.GetPlaylistAsync(online.Id))!.Tracks.Select(t => t.Id.RemoteId));
+                await page.ReorderTracksAsync(page.Tracks[0], page.Tracks[1], true);
+                page.IsSelectionMode = false;
+                Assert.Equal(["4", "3", "2", "1"], page.Tracks.Select(row => row.Track.Id.RemoteId));
+                await page.ReorderTracksAsync(page.Tracks[0], page.Tracks[1], true);
+                await page.ReorderTracksAsync(page.Tracks[0], page.Tracks[1], true);
+                await page.ToggleSelectionCommand.ExecuteAsync(null);
+                Assert.Equal(1, provider.OrderWrites);
                 page.IsSelectionMode = true;
                 page.Filter = "Song";
                 Assert.False(page.CanReorderTracks);
@@ -131,12 +152,72 @@ public sealed class PlaylistEditingUiTests(AvaloniaFixture fixture)
                 Assert.Equal(["1", "2", "3", "4"], page.Tracks.Select(row => row.Track.Id.RemoteId));
                 await page.MoveTrackAsync(mirror.Id, page.Tracks[3].PlaylistItemId!.Value, 1);
                 Assert.Equal(["4", "1", "2", "3"], page.Tracks.Select(row => row.Track.Id.RemoteId));
+                Assert.Equal(1, provider.OrderWrites);
+                await page.ToggleSelectionCommand.ExecuteAsync(null);
+                Assert.Equal(2, provider.OrderWrites);
                 provider.RejectOrder = true;
-                var rejected = page.ReorderTracksAsync(page.Tracks[0], page.Tracks[3], true);
+                var notifications = new List<DesktopNotification>();
+                shell.SharedContext.Notifications.Published += notifications.Add;
+                await page.ReorderTracksAsync(page.Tracks[0], page.Tracks[3], true);
                 Assert.Equal(["1", "2", "3", "4"], page.Tracks.Select(row => row.Track.Id.RemoteId));
-                page.IsSelectionMode = false;
-                await rejected;
+                await page.ToggleSelectionCommand.ExecuteAsync(null);
+                Assert.Equal(3, provider.OrderWrites);
+                Assert.Contains(notifications, n => n.Level == NotificationLevel.Warning &&
+                    n.Message == text.Format(LanguageManager.Keys.PlaylistOrderReadOnly, "Mine"));
                 Assert.Equal(["4", "1", "2", "3"], page.Tracks.Select(row => row.Track.Id.RemoteId));
+
+                provider.RejectOrder = false;
+                await page.ReorderTracksAsync(page.Tracks[0], page.Tracks[3], true);
+                await page.RemoveTrackAsync(page.Tracks[1]);
+                Assert.Equal(["1", "3", "4"], page.Tracks.Select(row => row.Track.Id.RemoteId));
+                Assert.Equal(["4", "1", "3"], (await provider.GetPlaylistAsync(online.Id))!.Tracks.Select(t => t.Id.RemoteId));
+                await page.ToggleSelectionCommand.ExecuteAsync(null);
+                Assert.Equal(4, provider.OrderWrites);
+                Assert.Equal(["1", "3", "4"], (await provider.GetPlaylistAsync(online.Id))!.Tracks.Select(t => t.Id.RemoteId));
+                return true;
+            }, CancellationToken.None);
+        }
+        finally { HttpClient.DefaultProxy = proxy; }
+    }
+
+    [Fact]
+    public async Task LocalPlaylistOnlyPersistsDraftOnDone()
+    {
+        using var paths = new TestPaths();
+        var proxy = HttpClient.DefaultProxy;
+        try
+        {
+            await fixture.Session.Dispatch<bool>(async () =>
+            {
+                await using var host = new DesktopHost(paths, paths.MusicLibraryDirectory, paths.CacheDirectory, paths, []);
+                var settings = host.Settings.ForPackage(PackageNames.Desktop);
+                DesktopPreferences.Register(settings);
+                using var text = new LocalizationService(settings);
+                using var appearance = new AppearanceService(App.Current!, settings);
+                await using var shell = new MainViewModel(host, text, appearance, host.Get<ArtworkService>());
+                await host.Settings.LoadAsync();
+                await host.Get<LibraryService>().EnsureCreatedAsync();
+                await host.Get<PlaybackSessionService>().InitializeAsync();
+                shell.SharedContext.IsInitialized = true;
+                var playlists = host.Get<PlaylistService>();
+                var playlist = playlists.Create("Local");
+                foreach (var id in new[] { "1", "2", "3" })
+                    playlists.Add(playlist.Id, new Track { Id = new("test", id), Title = id });
+                shell.SharedContext.RefreshLibrary();
+                IEnumerable<string> Stored() => TrackSorting.Order(playlist, TrackSort.Manual).Select(i => i.Track.Title);
+                await using (var page = new LibraryViewModel(shell.SharedContext, shell.Navigation, shell.Playback,
+                    DesktopRoutes.Library, playlist.Id))
+                {
+                    page.IsSelectionMode = true;
+                    await page.ReorderTracksAsync(page.Tracks[0], page.Tracks[2], true);
+                    Assert.Equal(["2", "3", "1"], page.Tracks.Select(r => r.Track.Title));
+                    Assert.Equal(["1", "2", "3"], Stored());
+                    await page.ToggleSelectionCommand.ExecuteAsync(null);
+                    Assert.Equal(["2", "3", "1"], Stored());
+                    page.IsSelectionMode = true;
+                    await page.ReorderTracksAsync(page.Tracks[2], page.Tracks[0], false);
+                }
+                Assert.Equal(["2", "3", "1"], Stored());
                 return true;
             }, CancellationToken.None);
         }
@@ -368,17 +449,15 @@ public sealed class PlaylistEditingUiTests(AvaloniaFixture fixture)
         }
 
         public int OrderWrites { get; private set; }
-        public TaskCompletionSource FirstOrderWritten { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool RejectOrder { get; set; }
         public Task<PlaylistReorderResult> ReorderTracksAsync(string userId, string playlistId, PlaylistOrderChange change,
             CancellationToken cancellationToken = default)
         {
             var remote = _remotes[playlistId];
             OrderWrites++;
-            if (RejectOrder) throw new ProviderException("Rejected.");
+            if (RejectOrder) return Task.FromResult(PlaylistReorderResult.ReadOnly);
             var entries = remote.Tracks.ToDictionary(track => track.Id.RemoteId);
             _remotes[playlistId] = remote with { Tracks = change.OrderedEntryKeys.Select(key => entries[key]).ToArray() };
-            FirstOrderWritten.TrySetResult();
             return Task.FromResult(PlaylistReorderResult.Accepted);
         }
 

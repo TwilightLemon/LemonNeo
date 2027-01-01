@@ -38,7 +38,8 @@ public interface IEditablePlaylistProvider : IPlaylistProvider, IMusicProvider, 
     /// Reorder an owned playlist without changing membership. Verify the account and permissions,
     /// compare the source revision or complete entry order with change.Expected, then submit
     /// the requested permutation. Never clear and re-add members or replay an uncertain write.
-    /// Throw ProviderException for unsupported operations and definite refusals.
+    /// Return ReadOnly when this account cannot change the order. Throw ProviderException
+    /// for unsupported operations and other definite refusals.
     /// </summary>
     Task<PlaylistReorderResult> ReorderTracksAsync(string userId, string playlistId, PlaylistOrderChange change,
         CancellationToken cancellationToken = default);

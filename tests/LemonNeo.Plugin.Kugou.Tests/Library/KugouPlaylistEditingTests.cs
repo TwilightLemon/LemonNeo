@@ -49,6 +49,7 @@ public sealed class KugouPlaylistEditingTests
         Assert.Equal(["51", "52"], before.EntryKeys);
         Assert.Equal("12", before.Revision);
         var stale = new PlaylistOrderChange(new(before.EntryKeys, "11"), ["52", "51"]);
+        Assert.Equal(PlaylistReorderResult.ReadOnly, await plugin.ReorderTracksAsync("42", "cloud:8", stale));
         Assert.Equal(PlaylistReorderResult.Conflict, await plugin.ReorderTracksAsync("42", "cloud:7", stale));
         Assert.Equal(0, writes);
         Assert.Equal(PlaylistReorderResult.Indeterminate,

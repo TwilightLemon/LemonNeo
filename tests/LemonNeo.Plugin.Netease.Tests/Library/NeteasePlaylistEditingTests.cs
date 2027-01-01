@@ -23,6 +23,8 @@ public sealed class NeteasePlaylistEditingTests
         var change = new PlaylistOrderChange(new(["2", "1"]), ["1", "2"]);
         await Assert.ThrowsAsync<ProviderException>(() => plugin.ReorderTracksAsync("43", "7", change));
         Assert.Equal(PlaylistReorderResult.Accepted, await plugin.ReorderTracksAsync("42", "7", change));
+        handler.Owner = 43;
+        Assert.Equal(PlaylistReorderResult.ReadOnly, await plugin.ReorderTracksAsync("42", "7", change));
         var fields = Uri.UnescapeDataString(Assert.Single(handler.Writes)).Split('&');
         Assert.Contains("op=update", fields);
         Assert.Contains("pid=7", fields);
@@ -32,6 +34,7 @@ public sealed class NeteasePlaylistEditingTests
 
     private sealed class OrderHandler(int specialType) : HttpMessageHandler
     {
+        public int Owner { get; set; } = 42;
         public List<string> Writes { get; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
@@ -43,7 +46,7 @@ public sealed class NeteasePlaylistEditingTests
             {
                 "/api/nuser/account/get" => """{"code":200,"profile":{"userId":42}}""",
                 "/api/v6/playlist/detail" => $$$"""
-                    {"code":200,"playlist":{"id":7,"userId":42,"name":"Mine","specialType":{{{specialType}}},"trackCount":2,
+                    {"code":200,"playlist":{"id":7,"userId":{{{Owner}}},"name":"Mine","specialType":{{{specialType}}},"trackCount":2,
                      "trackIds":[{"id":2},{"id":1}],"tracks":[{"id":1,"name":"One"},{"id":2,"name":"Two"}]}}
                     """,
                 _ => """{"code":200}"""

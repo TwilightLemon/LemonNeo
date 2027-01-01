@@ -116,7 +116,7 @@ internal sealed partial class AppleMusicClient
     {
         // Use the original resource kind even when a library item also has a catalog match.
         var playlist = await GetLibraryPlaylistAsync(id, true, ct, catalog: false);
-        if (playlist is null || !CanReorder(playlist)) throw ReadOnly();
+        if (playlist is null || !CanReorder(playlist)) return PlaylistReorderResult.ReadOnly;
         var keys = change.Expected.EntryKeys;
         if (playlist.Attributes?.TrackCount is { } count && count != keys.Count) return PlaylistReorderResult.Conflict;
         var entries = new Dictionary<string, Resource>(StringComparer.Ordinal);
@@ -127,8 +127,15 @@ internal sealed partial class AppleMusicClient
         }
         if (entries.Count != keys.Count) return PlaylistReorderResult.Conflict;
         var data = change.OrderedEntryKeys.Select(key => entries[key]).Select(item => new { id = item.Id, type = item.Type }).ToArray();
-        return await PlaylistOrderChange.SubmitAsync(() =>
-            WriteAsync(HttpMethod.Put, new Uri($"{LibraryPlaylist(id)}/tracks"), new { data }, ct), ct);
+        var denied = false;
+        var result = await PlaylistOrderChange.SubmitAsync(async () =>
+        {
+            using var response = await player.SendAsync(HttpMethod.Put, new Uri($"{LibraryPlaylist(id)}/tracks"),
+                userToken, storefront, ct, new { data });
+            if (response.StatusCode == HttpStatusCode.Forbidden) denied = true;
+            else await ConfirmWriteAsync(response, ct);
+        }, ct);
+        return denied ? PlaylistReorderResult.ReadOnly : result;
     }
 
     private sealed record Song(string? Catalog, string? Library)
@@ -248,6 +255,11 @@ internal sealed partial class AppleMusicClient
     private async Task WriteAsync(HttpMethod method, Uri url, object? body, CancellationToken ct)
     {
         using var response = await player.SendAsync(method, url, userToken, storefront, ct, body);
+        await ConfirmWriteAsync(response, ct);
+    }
+
+    private static async Task ConfirmWriteAsync(HttpResponseMessage response, CancellationToken ct)
+    {
         EnsureSuccess(response);
         if (response.StatusCode == HttpStatusCode.NoContent) return;
         var text = await response.Content.ReadAsStringAsync(ct);

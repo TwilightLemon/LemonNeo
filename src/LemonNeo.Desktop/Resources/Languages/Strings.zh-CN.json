@@ -53,6 +53,7 @@
   "SortAlbum": "专辑",
   "SortDuration": "时长",
   "SaveOrder": "保存当前顺序",
+  "PlaylistOrderReadOnly": "远端歌单「{0}」不允许调整歌曲顺序，已恢复原顺序。",
   "PinPlaylist": "置顶",
   "UnpinPlaylist": "取消置顶",
   "PinnedLists": "置顶",

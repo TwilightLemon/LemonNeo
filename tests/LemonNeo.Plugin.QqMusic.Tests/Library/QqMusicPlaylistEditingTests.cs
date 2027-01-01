@@ -37,6 +37,7 @@ public sealed class QqMusicPlaylistEditingTests
         });
         var api = new QqMusicApiClient(http);
         var change = new PlaylistOrderChange(new(["a", "b", "c"]), ["b", "a", "c"]);
+        Assert.Equal(PlaylistReorderResult.ReadOnly, await api.ReorderTracksAsync(Session, "playlist:719", change, default));
         Assert.Equal(PlaylistReorderResult.Accepted, await api.ReorderTracksAsync(Session, "playlist:718", change, default));
         var param = Assert.Single(writes);
         Assert.Equal(directory, param.GetProperty("dirId").GetInt32());

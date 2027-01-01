@@ -77,8 +77,9 @@ public sealed partial class NeteaseUserPlugin
         using var document = await GetAuthenticatedJsonAsync($"api/v6/playlist/detail?id={playlistId}&n=1", cancellationToken);
         NeteaseApiClient.EnsureApiSuccess(document.RootElement);
         if (!document.RootElement.TryGetProperty("playlist", out var playlist) || playlist.ValueKind != JsonValueKind.Object ||
-            ReadString(playlist, "id") != playlistId || !Ownership(playlist, userId).Owned)
-            throw new ProviderException("This Netease playlist cannot be edited.");
+            ReadString(playlist, "id") != playlistId)
+            return PlaylistReorderResult.Conflict;
+        if (!Ownership(playlist, userId).Owned) return PlaylistReorderResult.ReadOnly;
         var expected = change.Expected.EntryKeys;
         if (!playlist.TryGetProperty("trackIds", out var ids) || ids.ValueKind != JsonValueKind.Array ||
             ids.GetArrayLength() != expected.Count || ReadInt32(playlist, "trackCount") is { } count && count != expected.Count ||

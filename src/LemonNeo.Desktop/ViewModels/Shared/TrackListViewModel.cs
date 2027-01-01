@@ -43,7 +43,7 @@ public abstract class TrackListViewModel : PageViewModel
                 ? Navigation.OpenCatalogItemAsync(item) : Task.CompletedTask);
         PlayNextCommand = new AsyncRelayCommand(() => Playback.QueueAsync(ActionTracks, true));
         AppendCommand = new AsyncRelayCommand(() => Playback.QueueAsync(ActionTracks, false));
-        ToggleSelectionCommand = new RelayCommand(() => IsSelectionMode = !IsSelectionMode);
+        ToggleSelectionCommand = new AsyncRelayCommand(ToggleSelectionAsync);
         SelectAllCommand = new RelayCommand(() => SetSelection(true));
         ClearSelectionCommand = new RelayCommand(() => SetSelection(false));
         Context.LibraryChanged += OnLibraryChanged;
@@ -115,6 +115,21 @@ public abstract class TrackListViewModel : PageViewModel
 
     protected virtual void OnSelectionModeChanged(bool active) { }
 
+    protected virtual Task ToggleSelectionAsync()
+    {
+        IsSelectionMode = !IsSelectionMode;
+        return Task.CompletedTask;
+    }
+
+    protected void PreviewOrder(IReadOnlyList<Guid> order)
+    {
+        var rows = _rows.ToDictionary(row => row.PlaylistItemId!.Value);
+        _rows = order.Select(id => rows[id]).ToArray();
+        for (var i = 0; i < _rows.Length; i++)
+            _rows[i].Update(_rows[i].Track, i + 1);
+        ApplyFilter();
+    }
+
     public string SelectionSummary => _text.Format(LanguageManager.Keys.SelectedTrackCount, ActionTracks.Count);
     public string SelectionModeLabel => _text[IsSelectionMode
         ? LanguageManager.Keys.FinishSelection
@@ -132,7 +147,7 @@ public abstract class TrackListViewModel : PageViewModel
     public AsyncRelayCommand<CatalogItem> OpenCatalogItemCommand { get; }
     public AsyncRelayCommand PlayNextCommand { get; }
     public AsyncRelayCommand AppendCommand { get; }
-    public RelayCommand ToggleSelectionCommand { get; }
+    public AsyncRelayCommand ToggleSelectionCommand { get; }
     public RelayCommand SelectAllCommand { get; }
     public RelayCommand ClearSelectionCommand { get; }
 

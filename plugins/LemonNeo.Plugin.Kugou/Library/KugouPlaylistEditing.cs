@@ -142,7 +142,8 @@ public sealed partial class KugouUserPlugin
         WithSessionAsync(async (session, ct) =>
         {
             if (session.UserId != userId) throw new ProviderException("Kugou account changed.");
-            var entry = await EditableEntryAsync(session, playlistId, ct, membership: true);
+            var entry = await FindEditableEntryAsync(session, playlistId, ct, membership: true);
+            if (entry is null) return PlaylistReorderResult.ReadOnly;
             var expected = change.Expected;
             if (entry.Summary.TrackCount is { } count && count != expected.EntryKeys.Count)
                 return PlaylistReorderResult.Conflict;
@@ -218,14 +219,18 @@ public sealed partial class KugouUserPlugin
     }
 
     private async Task<PlaylistEntry> EditableEntryAsync(KugouSessionState session, string playlistId, CancellationToken ct,
-        bool membership = false)
+        bool membership = false) =>
+        await FindEditableEntryAsync(session, playlistId, ct, membership)
+        ?? throw new ProviderException("This Kugou playlist cannot be edited.");
+
+    private async Task<PlaylistEntry?> FindEditableEntryAsync(KugouSessionState session, string playlistId,
+        CancellationToken ct, bool membership)
     {
         if (!playlistId.StartsWith("cloud:", StringComparison.Ordinal) ||
             !KugouTrackMapper.ValidId(playlistId["cloud:".Length..]))
             throw new ProviderException("Only Kugou playlists you created can be edited.");
         return (await ReadPlaylistsAsync(session, ct)).FirstOrDefault(item => item.Summary.Id == playlistId &&
-            (item.Summary.IsEditable || membership && item.Summary.IsFavorites))
-            ?? throw new ProviderException("This Kugou playlist cannot be edited.");
+            (item.Summary.IsEditable || membership && item.Summary.IsFavorites));
     }
 
     // A cloud file ID belongs to a single playlist. Never use the song ID in its place.
