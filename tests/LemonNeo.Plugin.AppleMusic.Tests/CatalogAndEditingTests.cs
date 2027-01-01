@@ -15,6 +15,79 @@ public sealed partial class AppleMusicTests
                           "albums":{"data":[{"type":"albums","id":"2"}]}}}
         """;
 
+    private const string Collaboration = """
+        {"id":"123","type":"songs","attributes":{"name":"One","artistName":"A & B, C","albumName":"LP"},
+         "relationships":{"artists":{"data":[{"type":"artists","id":"11","attributes":{"name":"A & B"}},
+                                              {"type":"artists","id":"22","attributes":{"name":"C"}}]},
+                          "albums":{"data":[{"type":"albums","id":"33","attributes":{"name":"LP"}}]}}}
+        """;
+
+    [Fact]
+    public async Task LibraryUsesNestedCatalogCreditsAndAlbumWithoutExtraLookup()
+    {
+        var (plugin, handler, _) = await SignedInAsync();
+        var song = $$$$"""
+            {"type":"library-songs","id":"i.1","attributes":{"name":"My title","artistName":"A & B, C"},
+             "relationships":{"artists":{"data":[{"type":"library-artists","id":"i.artist"}]},
+                              "albums":{"data":[{"type":"library-albums","id":"i.album"}]},
+                              "catalog":{"data":[{{{{Collaboration}}}}]}}}
+            """;
+        handler.Library = uri =>
+        {
+            Assert.Contains("include[songs]=artists,albums", Uri.UnescapeDataString(uri.Query));
+            return Detail(new { name = "Mix" }, song);
+        };
+        var playlist = await plugin.GetPlaylistAsync("p.1");
+        var track = Assert.Single(playlist!.Tracks);
+        Assert.Equal("library-songs:i.1", Assert.Single(playlist.EntryKeys!));
+        Assert.Equal("i.1", track.Id.RemoteId);
+        Assert.Equal("My title", track.Title);
+        Assert.Equal(["A & B", "C"], track.Artists.Select(artist => artist.Name));
+        Assert.Equal(["11", "22"], track.Artists.Select(artist => artist.Id?.RemoteId));
+        Assert.Equal("33", track.Album?.Id?.RemoteId);
+        Assert.DoesNotContain(handler.Paths, path => path.StartsWith("/v1/catalog/"));
+
+        handler.Catalog = uri => uri.AbsolutePath switch
+        {
+            "/v1/catalog/cn/artists/11" => """{"data":[{"type":"artists","id":"11","attributes":{"name":"A & B"}}]}""",
+            "/v1/catalog/cn/artists/22" => """{"data":[{"type":"artists","id":"22","attributes":{"name":"C"}}]}""",
+            "/v1/catalog/cn/albums/33" => """
+                {"data":[{"type":"albums","id":"33","attributes":{"name":"LP","trackCount":0},
+                 "relationships":{"tracks":{"data":[]}}}]}
+                """,
+            _ => throw new InvalidOperationException(uri.AbsoluteUri)
+        };
+        foreach (var artist in track.Artists)
+            Assert.Equal(artist.Name, (await plugin.GetArtistAsync(artist.Id!.Value.RemoteId))!.Name);
+        Assert.Equal("LP", (await plugin.GetAlbumAsync(track.Album!.Id!.Value.RemoteId))!.Album.Title);
+        await plugin.ShutdownAsync(default);
+    }
+
+    [Fact]
+    public async Task LibrarySongLookupUsesCatalogIdAndNeverExposesLibraryLinks()
+    {
+        var (plugin, handler, _) = await SignedInAsync();
+        handler.Library = _ => """
+            {"data":[{"type":"library-songs","id":"i.1","attributes":{"name":"One","artistName":"A & B, C",
+              "albumName":"LP","playParams":{"catalogId":"123"}},"relationships":{
+              "artists":{"data":[{"type":"artists","id":"i.invalid","attributes":{"name":"A & B, C"}}]},
+              "albums":{"data":[{"type":"albums","id":"i.invalid"}]}}}]}
+            """;
+        handler.Catalog = _ => throw new HttpRequestException("offline");
+        var fallback = await plugin.GetTrackAsync("i.1");
+        Assert.Null(Assert.Single(fallback!.Artists).Id);
+        Assert.Null(fallback.Album!.Id);
+        handler.Catalog = uri =>
+        {
+            Assert.Contains("ids=123&include=artists,albums", uri.Query);
+            return $$"""{"data":[{{Collaboration}}]}""";
+        };
+        var resolved = await plugin.GetTrackAsync("i.1");
+        Assert.Equal(["11", "22"], resolved!.Artists.Select(artist => artist.Id?.RemoteId));
+        Assert.Equal("33", resolved.Album!.Id?.RemoteId);
+        await plugin.ShutdownAsync(default);
+    }
+
     private static ExternalMusicIdentity Identity(string id) =>
         new([AppleMusicClient.NativeSongId(id) ?? throw new ArgumentException(id)]);
 
@@ -141,6 +214,7 @@ public sealed partial class AppleMusicTests
         var user = plugin.State.UserId!;
         const string video = """{"id":"i.mv","type":"library-music-videos","attributes":{"name":"Video"}}""";
         var attributes = new { name = "Mix", canEdit = true, tags = favorites ? new[] { "favorited" } : [] };
+        handler.Catalog = _ => $$"""{"data":[{{CatalogSong}}]}""";
         handler.Library = _ => Detail(attributes, Song + "," + video);
         var before = PlaylistOrderSnapshot.FromPlaylist((await plugin.GetPlaylistAsync("p.1"))!);
         var change = new PlaylistOrderChange(before, before.EntryKeys.Reverse().ToArray());
@@ -161,6 +235,7 @@ public sealed partial class AppleMusicTests
         handler.WriteStatus = HttpStatusCode.Forbidden;
         Assert.Equal(PlaylistReorderResult.ReadOnly, await plugin.ReorderTracksAsync(user, "p.1", change));
         Assert.Equal(2, handler.Writes.Count);
+        Assert.Single(handler.Paths, path => path == "/v1/catalog/cn/songs");
         await plugin.ShutdownAsync(default);
     }
 

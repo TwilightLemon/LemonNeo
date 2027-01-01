@@ -147,14 +147,21 @@ public sealed class PlaylistEditingUiTests(AvaloniaFixture fixture)
                 page.Filter = "";
                 page.SortBy(TrackSort.Title);
                 Assert.False(page.CanReorderTracks);
-                await page.SaveOrderAsync();
-                Assert.False(page.IsSorted);
                 Assert.Equal(["1", "2", "3", "4"], page.Tracks.Select(row => row.Track.Id.RemoteId));
-                await page.MoveTrackAsync(mirror.Id, page.Tracks[3].PlaylistItemId!.Value, 1);
+                await page.ToggleSelectionCommand.ExecuteAsync(null);
+                Assert.True(page.IsSorted);
+                Assert.Equal(1, provider.OrderWrites);
+                page.SortBy(TrackSort.Manual);
+                Assert.Equal(["4", "3", "2", "1"], page.Tracks.Select(row => row.Track.Id.RemoteId));
+                await page.MoveTrackAsync(mirror.Id, page.Tracks[3].PlaylistItemId!.Value, 2);
+                await page.MoveTrackAsync(mirror.Id, page.Tracks[3].PlaylistItemId!.Value, 3);
                 Assert.Equal(["4", "1", "2", "3"], page.Tracks.Select(row => row.Track.Id.RemoteId));
                 Assert.Equal(1, provider.OrderWrites);
+                page.SortBy(TrackSort.Title);
                 await page.ToggleSelectionCommand.ExecuteAsync(null);
                 Assert.Equal(2, provider.OrderWrites);
+                Assert.Equal(["4", "1", "2", "3"], (await provider.GetPlaylistAsync(online.Id))!.Tracks.Select(t => t.Id.RemoteId));
+                page.SortBy(TrackSort.Manual);
                 provider.RejectOrder = true;
                 var notifications = new List<DesktopNotification>();
                 shell.SharedContext.Notifications.Published += notifications.Add;
@@ -214,6 +221,13 @@ public sealed class PlaylistEditingUiTests(AvaloniaFixture fixture)
                     Assert.Equal(["1", "2", "3"], Stored());
                     await page.ToggleSelectionCommand.ExecuteAsync(null);
                     Assert.Equal(["2", "3", "1"], Stored());
+                    page.SortBy(TrackSort.Title);
+                    Assert.Equal(["1", "2", "3"], page.Tracks.Select(r => r.Track.Title));
+                    page.SelectedTrack = page.Tracks[0];
+                    Assert.False(page.CanMoveTrack);
+                    await page.MoveTrackAsync(playlist.Id, page.Tracks[0].PlaylistItemId!.Value, 1);
+                    page.SortBy(TrackSort.Manual);
+                    Assert.Equal(["2", "3", "1"], page.Tracks.Select(r => r.Track.Title));
                     page.IsSelectionMode = true;
                     await page.ReorderTracksAsync(page.Tracks[2], page.Tracks[0], false);
                 }

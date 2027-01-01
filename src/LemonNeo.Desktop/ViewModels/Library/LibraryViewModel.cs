@@ -115,11 +115,11 @@ public sealed class LibraryViewModel : TrackListViewModel
     public TrackSort Sort { get; private set; }
     public bool IsSorted => Sort != TrackSort.Manual;
     public string? ReorderHint => CanReorderTracks ? _text[LanguageManager.Keys.DragTracksToReorder] : null;
-    public bool CanChangeOrder => !_committingOrder && (CanEditPlaylist || CanEditMembership && string.IsNullOrWhiteSpace(Filter));
-    public bool CanReorderTracks => CanChangeOrder && !IsSorted && (IsSelectionMode || IsMirrored) &&
-        string.IsNullOrWhiteSpace(Filter);
-    public bool CanMoveTrack => !_committingOrder && (CanEditTrack || IsMirrored && CanChangeOrder && !IsSorted && CanInspectTrack &&
-        SelectedTrack?.PlaylistItemId is not null && SelectedTrack.PlaylistId == SelectedPlaylist?.Id);
+    private bool CanChangeOrder => !_committingOrder && !IsSorted && CanEditMembership &&
+        (CanEditPlaylist || string.IsNullOrWhiteSpace(Filter));
+    public bool CanReorderTracks => CanChangeOrder && (IsSelectionMode || IsMirrored) && string.IsNullOrWhiteSpace(Filter);
+    public bool CanMoveTrack => CanChangeOrder && CanInspectTrack && SelectedTrack?.PlaylistItemId is not null &&
+        SelectedTrack.PlaylistId == SelectedPlaylist?.Id;
     public bool CanMoveUp => CanMoveTrack && SelectedTrack!.Number > 1;
     public bool CanMoveDown => CanMoveTrack && SelectedTrack!.Number < SelectedPlaylist?.Items.Count;
     public override string PageTitle => SelectedPlaylist?.Name ?? base.PageTitle;
@@ -227,31 +227,6 @@ public sealed class LibraryViewModel : TrackListViewModel
         Sort = sort;
         RefreshProjection();
         OnPropertyChanged(nameof(IsSorted));
-    }
-
-    internal Task SaveOrderAsync()
-    {
-        if (SelectedPlaylist is not { } playlist || !CanChangeOrder || !IsSorted) return Task.CompletedTask;
-        var original = TrackSorting.Order(playlist, TrackSort.Manual).Select(i => i.Id).ToArray();
-        var target = UnfilteredTracks.Select(r => r.PlaylistItemId!.Value).ToArray();
-        // The sorted rows already match the desired projection. Don't display manual order in between.
-        Sort = TrackSort.Manual;
-        OnPropertyChanged(nameof(IsSorted));
-        RaiseInteractionProperties();
-        if (IsMirrored || IsSelectionMode) return StageOrder(playlist.Id, _draft?.Target ?? original, target);
-        return RunOperationAsync(async ct =>
-        {
-            try
-            {
-                var editing = _host.Get<PlaylistEditingService>();
-                NotifyOutcome(await editing.SaveLocalOrderAsync(playlist.Id, original, target, ct));
-            }
-            catch
-            {
-                RefreshTracks();
-                throw;
-            }
-        }, showBusy: false);
     }
 
     private Task StageOrder(Guid playlistId, IReadOnlyList<Guid> original, IReadOnlyList<Guid> target)
@@ -452,10 +427,9 @@ public sealed class LibraryViewModel : TrackListViewModel
 
     public Task MoveTrackAsync(Guid playlistId, Guid itemId, int position)
     {
-        if (_committingOrder) return Task.CompletedTask;
+        if (!CanChangeOrder || SelectedPlaylist?.Id != playlistId) return Task.CompletedTask;
         if (IsMirrored || IsSelectionMode)
         {
-            if (!CanChangeOrder || IsSorted || SelectedPlaylist?.Id != playlistId) return Task.CompletedTask;
             var original = UnfilteredTracks.Select(row => row.PlaylistItemId!.Value).ToArray();
             var target = original.ToList();
             if (position < 1 || position > target.Count || !target.Remove(itemId)) return Task.CompletedTask;
@@ -534,7 +508,7 @@ public sealed class LibraryViewModel : TrackListViewModel
                      nameof(HasSelectedPlaylist), nameof(CanEditPlaylistArtwork), nameof(PlaylistArtworkUri),
                      nameof(IsOnlineEditable), nameof(CanEditPlaylistDetails), nameof(CanEditMembership),
                      nameof(SelectedPlaylist), nameof(EmptyTitle), nameof(EmptyDescription), nameof(CanRemoveTracks),
-                     nameof(CanReorderTracks), nameof(CanChangeOrder), nameof(CanMoveTrack),
+                     nameof(CanReorderTracks), nameof(CanMoveTrack),
                      nameof(ReorderHint), nameof(IsMirrored), nameof(SyncPauseLabel), nameof(SyncDescription),
                      nameof(SyncDetails), nameof(CanMatchPlaylist)
                  }) OnPropertyChanged(name);

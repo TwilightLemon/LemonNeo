@@ -12,6 +12,28 @@ namespace LemonNeo.Plugin.AppleMusic.Tests;
 public sealed partial class AppleMusicTests
 {
     [Fact]
+    public async Task PersonalPlaylistImportKeepsLibraryIdentityAndIndividualCatalogLinks()
+    {
+        var (plugin, handler, _) = await SignedInAsync();
+        var registry = new Registry(plugin);
+        var library = new LibraryService(new MemoryRepository());
+        var playlists = new PlaylistService(library, new FractionalPlaylistOrderingService());
+        var folders = new FolderImportService(new HashSet<string>(), playlists, Path.GetTempPath,
+            NullLogger<FolderImportService>.Instance);
+        var sync = new PlaylistSyncService(library, playlists, new ImportService(registry, playlists), folders, registry);
+        handler.Library = _ => Detail(new { name = "Mix", canEdit = true }, Song);
+        handler.Catalog = _ => $$"""{"data":[{{Collaboration}}]}""";
+        var local = await sync.LinkEditableAsync(plugin.Id, "p.1");
+        var track = Assert.Single(local.Items).Track;
+        Assert.Equal("i.1", track.Id.RemoteId);
+        Assert.Equal("123", Assert.Single(track.ExternalIdentities).GetValue("catalog-song-id"));
+        Assert.Equal(["11", "22"], track.Artists.Select(artist => artist.Id?.RemoteId));
+        Assert.Equal("33", track.Album?.Id?.RemoteId);
+        Assert.Empty(handler.Writes);
+        await plugin.ShutdownAsync(default);
+    }
+
+    [Fact]
     public async Task CrossServiceHeartRoundTripsThroughTheHostAndStopsWhenSignedOut()
     {
         var (plugin, handler, _) = await SignedInAsync();
@@ -29,6 +51,7 @@ public sealed partial class AppleMusicTests
             handler.Writes.LastOrDefault().Method == HttpMethod.Post ? Song : "");
         handler.Catalog = uri =>
         {
+            if (uri.AbsolutePath == "/v1/catalog/cn/songs") return $$"""{"data":[{{CatalogSong}}]}""";
             Assert.Contains("types=songs", uri.Query);
             return """{"results":{"songs":{"data":[""" + CatalogSong + """]}}}""";
         };

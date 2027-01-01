@@ -2,11 +2,13 @@
 
 每个实现 [`IEditablePlaylistProvider`](../src/LemonNeo.Abstractions/Providers/PlaylistEditingContracts.cs) 的插件都必须实现 `ReorderTracksAsync`，接口没有默认实现。主程序按现有的歌单编辑权限调用该方法。插件负责判断远端权限，返回统一结果。无需能力标志、额外注册或预先查询支持情况。
 
-在线歌单首次拖动会进入管理模式。拖动、移动到指定位置和「保存当前顺序」只更新页面草稿。点击「完成」时，桌面端通过[编辑服务](../src/LemonNeo.Application/Library/PlaylistEditingService.cs)提交一次最终[排序请求](../src/LemonNeo.Abstractions/Providers/PlaylistOrderingContracts.cs)。恢复到初始顺序、按 Esc 取消或关闭页面时不提交。提交期间暂停排序，允许继续浏览。成功后保留现有歌曲行，无需刷新全库。管理模式中的本地歌单同样在「完成」时保存。增删歌曲仍单独保存，删除的条目会从草稿中移除。侧栏歌单次序和播放队列各自独立。
+只有「自定义顺序」允许手动移动歌曲。按添加时间、歌曲名称、艺术家、专辑或时长排序只影响应用内显示，既不修改自定义顺序，也不覆盖已有的手动排序草稿。
+
+在线歌单首次拖动会进入管理模式。拖动和移动到指定位置只更新页面草稿。点击「完成」时，桌面端通过[编辑服务](../src/LemonNeo.Application/Library/PlaylistEditingService.cs)提交一次最终[排序请求](../src/LemonNeo.Abstractions/Providers/PlaylistOrderingContracts.cs)。恢复到初始顺序、按 Esc 取消或关闭页面时不提交。提交期间暂停排序，允许继续浏览。成功后保留现有歌曲行，无需刷新全库。管理模式中的本地歌单同样在「完成」时保存。增删歌曲仍单独保存，删除的条目会从草稿中移除。侧栏歌单次序和播放队列各自独立。
 
 ## 为什么提交完整目标顺序
 
-拖动一首、多选移动、移到指定位置和保存排序都能在主程序中生成一次完整排列。插件根据平台协议转换为原生请求。这样可以在发送前发现分页截断、筛选漏项、重复提交同一条目等问题，也避免了逐首移动时下标变化和部分成功。
+拖动一首、多选移动和移到指定位置都能在主程序中生成一次完整排列。插件根据平台协议转换为原生请求。这样可以在发送前发现分页截断、筛选漏项、重复提交同一条目等问题，也避免了逐首移动时下标变化和部分成功。
 
 | 平台 | 参考实现的写入方式 | Lemon Neo 插件接入要点 |
 | --- | --- | --- |
@@ -44,5 +46,5 @@ var result = await provider.ReorderTracksAsync(userId, remote.Id, change, ct);
 
 1. 在 [PlaylistSyncService](../src/LemonNeo.Application/Library/PlaylistSyncService.cs) 将条目键与本地 `PlaylistItem.Id` 绑定，随镜像保存版本。旧镜像在首次完整同步后建立映射。对有稳定键的条目优先按键合并，保留本地 ID、添加时间、别名、元数据覆盖和解码设置。现有按 `Track.Id` 排队的方法可用于旧数据迁移。歌曲指纹相同时也要检测键序变化，单独更新版本。保存失败时连同原映射一起回滚。
 2. 应用层编辑服务接收操作开始时的基线和目标条目 ID。取得[同步锁并校验账号](../src/LemonNeo.Application/Library/PlaylistSyncService.Editing.cs)后核对本地基线。新添加的条目缺少平台键时先补读一次，允许平台把这些新增项放在开头。其他成员的相对顺序或成员集合发生变化时停止写入。
-3. [桌面端](../src/LemonNeo.Desktop/ViewModels/Library/LibraryViewModel.cs) 将拖动、移动位置和保存排序统一转为目标 ID 序列。按 [PlaylistService](../src/LemonNeo.Application/Library/PlaylistServices.cs) 的 SortKey 数值与条目 ID 还原原顺序，多选保留相对次序。筛选视图不能覆盖整表，临时排序需显式保存。保留本地歌单现有写入路径及镜像的直接写保护。
+3. [桌面端](../src/LemonNeo.Desktop/ViewModels/Library/LibraryViewModel.cs) 将手动移动转为目标 ID 序列。按 [PlaylistService](../src/LemonNeo.Application/Library/PlaylistServices.cs) 的 SortKey 数值与条目 ID 还原原顺序，多选保留相对次序。筛选视图和临时排序不能覆盖整表。保留本地歌单现有写入路径及镜像的直接写保护。
 4. 联调时验证跨页多选、重复条目交换、其他设备仅调序、账号切换、写入后超时、平台应答成功但回读不符、保存失败回滚及重启后的条目映射。冲突和结果不明的用例均应断言写请求没有被重试。

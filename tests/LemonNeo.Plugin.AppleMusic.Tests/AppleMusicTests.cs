@@ -76,6 +76,16 @@ public sealed partial class AppleMusicTests
     public async Task PagedPlaylistsAndTracksKeepOrderAndRecordingIds()
     {
         var (plugin, handler, _) = await SignedInAsync();
+        handler.Catalog = uri => uri.AbsolutePath switch
+        {
+            "/v1/catalog/cn/songs" when uri.Query.Contains("ids=123&") => $$"""{"data":[{{CatalogSong}}]}""",
+            "/v1/catalog/cn/music-videos" when uri.Query.Contains("ids=456&") => """
+                {"data":[{"type":"music-videos","id":"456","relationships":{
+                  "artists":{"data":[{"type":"artists","id":"5","attributes":{"name":"B"}}]},
+                  "albums":{"data":[{"type":"albums","id":"6","attributes":{"name":"Video LP"}}]}}}]}
+                """,
+            _ => throw new InvalidOperationException(uri.AbsoluteUri)
+        };
         handler.Library = uri => (uri.AbsolutePath, uri.Query.Contains("offset=")) switch
         {
             (Playlists, false) => $$"""{"data":[{{Playlist}}],"next":"/v1/me/library/playlists?offset=1"}""",
@@ -107,6 +117,10 @@ public sealed partial class AppleMusicTests
         Assert.Equal(TimeSpan.FromMilliseconds(150123), first.Duration);
         Assert.Equal("A", Assert.Single(first.Artists).Name);
         Assert.Equal("LP", first.Album?.Title);
+        Assert.Equal("2", playlist.Tracks[2].Album?.Id?.RemoteId);
+        Assert.Equal("5", Assert.Single(playlist.Tracks[3].Artists).Id?.RemoteId);
+        Assert.Equal("6", playlist.Tracks[3].Album?.Id?.RemoteId);
+        Assert.Single(handler.Paths, path => path == "/v1/catalog/cn/songs");
         var ids = Assert.Single(first.ExternalIdentities);
         Assert.Equal("123", ids.GetValue("catalog-song-id"));
         Assert.Equal("i.1", ids.GetValue("library-song-id"));
@@ -133,6 +147,46 @@ public sealed partial class AppleMusicTests
     }
 
     [Fact]
+    public async Task LargeLibraryPlaylistResolvesMissingCreditsInBatchesById()
+    {
+        var (plugin, handler, _) = await SignedInAsync();
+        var songs = Enumerable.Range(1, 201).Select(id => JsonSerializer.Serialize(new
+        {
+            type = "library-songs", id = $"i.{id}",
+            attributes = new { name = $"Song {id}", artistName = "A & B, C", albumName = "LP",
+                playParams = new { catalogId = id.ToString() } }
+        }));
+        handler.Library = _ => Detail(new { name = "Mix", trackCount = 201 }, string.Join(',', songs));
+        var batches = new List<int>();
+        handler.Catalog = uri =>
+        {
+            Assert.Equal("/v1/catalog/cn/songs", uri.AbsolutePath);
+            var ids = uri.Query.Split('&')[0]["?ids=".Length..].Split(',');
+            batches.Add(ids.Length);
+            var data = ids.Reverse().Select(id => new
+            {
+                type = "songs", id, relationships = new
+                {
+                    artists = new { data = new[] { new { type = "artists", id, attributes = new { name = $"Artist {id}" } } } },
+                    albums = new { data = new[] { new { type = "albums", id = $"8{id}" } } }
+                }
+            });
+            return JsonSerializer.Serialize(new { data });
+        };
+        var playlist = await plugin.GetPlaylistAsync("p.1");
+        Assert.Equal([100, 100, 1], batches);
+        Assert.Equal(201, playlist!.Tracks.Count);
+        for (var i = 0; i < playlist.Tracks.Count; i++)
+        {
+            var track = playlist.Tracks[i];
+            Assert.Equal($"i.{i + 1}", track.Id.RemoteId);
+            Assert.Equal($"{i + 1}", Assert.Single(track.Artists).Id?.RemoteId);
+            Assert.Equal($"8{i + 1}", track.Album?.Id?.RemoteId);
+        }
+        await plugin.ShutdownAsync(default);
+    }
+
+    [Fact]
     public async Task EmptyIncludedPlaylistIsCompleteWithoutASecondRequest()
     {
         var (plugin, handler, _) = await SignedInAsync();
@@ -151,6 +205,12 @@ public sealed partial class AppleMusicTests
     public async Task IncludedTracksContinueFromNextLinkAndPreserveCatalogRelationship()
     {
         var (plugin, handler, _) = await SignedInAsync();
+        handler.Catalog = uri =>
+        {
+            Assert.Equal("/v1/catalog/cn/songs", uri.AbsolutePath);
+            Assert.Contains("ids=99,123&include=artists,albums", uri.Query);
+            return $$"""{"data":[{{CatalogSong}}]}""";
+        };
         handler.Library = uri => uri.AbsolutePath.EndsWith("/tracks", StringComparison.Ordinal)
             ? $$"""{"data":[{{Song}}]}"""
             : """
@@ -164,6 +224,8 @@ public sealed partial class AppleMusicTests
         Assert.True(result!.IsComplete);
         Assert.Equal(["First", "One"], result.Tracks.Select(t => t.Title));
         Assert.Equal("99", Assert.Single(result.Tracks[0].ExternalIdentities).GetValue("catalog-song-id"));
+        Assert.Null(result.Tracks[0].Album);
+        Assert.Equal("2", result.Tracks[1].Album?.Id?.RemoteId);
         await plugin.ShutdownAsync(default);
     }
 

@@ -65,9 +65,8 @@ internal sealed partial class AppleMusicClient(WebPlayer player, string? userTok
     private static Uri LibraryPlaylist(string id) => ValidId(id) ? new Uri($"{Playlists}/{id}")
         : throw new ProviderException("Invalid Apple Music playlist ID.");
 
-    private async Task<Resource?> GetLibraryPlaylistAsync(string id, bool tracks, CancellationToken ct, bool catalog = true)
+    private async Task<Resource?> GetLibraryPlaylistAsync(string id, CancellationToken ct, string include = "")
     {
-        var include = !tracks ? "" : catalog ? "&include=tracks&include[library-songs]=catalog" : "&include=tracks";
         var page = await GetAsync(new Uri($"{LibraryPlaylist(id)}?{PlaylistFields}{include}"),
             ct, allowMissing: true);
         if (page is null || page.Data is []) return null;
@@ -78,9 +77,11 @@ internal sealed partial class AppleMusicClient(WebPlayer player, string? userTok
 
     private static string EntryKey(Resource item) => $"{item.Type}:{item.Id}";
 
-    internal async Task<RemotePlaylist?> GetPlaylistAsync(string id, CancellationToken ct)
+    internal async Task<RemotePlaylist?> GetPlaylistAsync(string id, CancellationToken ct, bool includeLinks = true)
     {
-        var playlist = await GetLibraryPlaylistAsync(id, true, ct);
+        var links = includeLinks ? LibraryTrackIncludes : "";
+        var playlist = await GetLibraryPlaylistAsync(id, ct,
+            "&include=tracks&include[library-songs]=catalog&include[library-music-videos]=catalog" + links);
         if (playlist is null) return null;
         var attributes = playlist.Attributes!;
         var tracks = new List<Track>();
@@ -88,8 +89,9 @@ internal sealed partial class AppleMusicClient(WebPlayer player, string? userTok
         // A newly created empty playlist may have no tracks relationship at all.
         if (attributes.TrackCount != 0 || playlist.Relationships?.Tracks is not null)
         {
-            await foreach (var item in ReadAllAsync(new Uri($"{LibraryPlaylist(id)}/tracks?include=catalog"), ct,
-                               playlist.Relationships?.Tracks, "include=catalog"))
+            var fields = "include=catalog" + links;
+            await foreach (var item in ReadAllAsync(new Uri($"{LibraryPlaylist(id)}/tracks?{fields}"), ct,
+                               playlist.Relationships?.Tracks, fields))
             {
                 tracks.Add(ToTrack(item));
                 keys.Add(EntryKey(item));
@@ -97,6 +99,7 @@ internal sealed partial class AppleMusicClient(WebPlayer player, string? userTok
         }
 
         if (attributes.TrackCount is { } count && count != tracks.Count) throw InvalidResponse();
+        if (includeLinks) await CompleteCatalogLinksAsync(tracks, ct);
         return new RemotePlaylist
         {
             Id = id, ProviderId = Apple, Name = attributes.Name!,
@@ -197,30 +200,26 @@ internal sealed partial class AppleMusicClient(WebPlayer player, string? userTok
             throw InvalidResponse();
         var video = item.Type.EndsWith("music-videos", StringComparison.Ordinal);
         var library = item.Type.StartsWith("library-", StringComparison.Ordinal);
-        var catalog = item.Relationships?.Catalog?.Data?.FirstOrDefault();
+        var catalog = item.Relationships?.Catalog?.Data?.FirstOrDefault(resource =>
+            resource?.Type == (video ? "music-videos" : "songs") && IsCatalogId(resource.Id));
         var a = item.Attributes ?? catalog?.Attributes ?? throw InvalidResponse();
         var title = a.Name ?? catalog?.Attributes?.Name;
         if (string.IsNullOrWhiteSpace(title)) throw InvalidResponse();
 
         var ids = new List<ExternalMusicId>();
-        var catalogId = library ? a.PlayParams?.CatalogId ?? catalog?.Id : item.Id;
-        if (ValidId(catalogId))
+        var catalogId = library ? catalog?.Id ?? a.PlayParams?.CatalogId : item.Id;
+        if (IsCatalogId(catalogId))
             ids.Add(new ExternalMusicId(Apple, catalogId!, video ? "catalog-music-video-id" : "catalog-song-id"));
         if (library)
             ids.Add(new ExternalMusicId(Apple, item.Id, video ? "library-music-video-id" : "library-song-id"));
-        var credits = Credits(item, a.ArtistName ?? catalog?.Attributes?.ArtistName);
-        var album = a.AlbumName ?? catalog?.Attributes?.AlbumName;
+        var artistName = a.ArtistName ?? catalog?.Attributes?.ArtistName;
+        var albumName = a.AlbumName ?? catalog?.Attributes?.AlbumName;
         var duration = a.DurationInMillis ?? catalog?.Attributes?.DurationInMillis;
         return new Track
         {
             Id = new MusicItemId(Apple, item.Id), Title = title,
-            Artists = credits,
-            Album = string.IsNullOrWhiteSpace(album) ? null : new AlbumRef
-            {
-                Title = album,
-                Id = item.Relationships?.Albums?.Data?.FirstOrDefault() is { Type: "albums" } release && ValidId(release.Id)
-                    ? new MusicItemId(Apple, release.Id) : null
-            },
+            Artists = Credits(catalog?.Relationships?.Artists?.Data is { Length: > 0 } ? catalog : item, artistName),
+            Album = AlbumLink(item, albumName, catalog),
             ArtworkUri = Cover(a.Artwork ?? catalog?.Attributes?.Artwork),
             Duration = duration is >= 0 and <= 86400000 ? TimeSpan.FromMilliseconds(duration.Value) : null,
             ExternalIdentities = [new ExternalMusicIdentity(ids)]

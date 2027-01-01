@@ -399,8 +399,10 @@ in that repository, and the licence texts ship in the plugin's `licenses/` folde
 
 Library playlists preserve order, repeated tracks and library-only uploads. The plugin keeps
 `applemusic/library-song-id` and `applemusic/catalog-song-id` together when both are known.
-Incomplete reads fail before the host imports or updates a playlist. Sync existing mirrors
-once to refresh their editing permissions.
+Artist and album links use catalog IDs. Separate artist credits come from catalog relationships,
+so punctuation in a band name stays intact. Missing relationships are fetched in batches.
+Library-only uploads retain the available display text. Incomplete playlist reads fail before
+the host imports or updates a playlist. Sync existing mirrors once to refresh their editing permissions.
 
 The plugin rechecks the account and remote editing flags before each change. Owned playlists
 support creation, name and description changes, appending songs, removal and deletion.

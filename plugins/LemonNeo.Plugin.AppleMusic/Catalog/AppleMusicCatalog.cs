@@ -42,6 +42,8 @@ internal sealed partial class AppleMusicClient
 {
     internal const string PublicPrefix = "catalog:";
     private const string SongIncludes = "include[songs]=artists,albums";
+    private const string LinkFields = "&fields[artists]=name&fields[albums]=name";
+    private const string LibraryTrackIncludes = "&" + SongIncludes + "&include[music-videos]=artists,albums" + LinkFields;
     private sealed record SearchResponse(Dictionary<string, Page>? Results);
 
     private Uri Catalog
@@ -113,10 +115,60 @@ internal sealed partial class AppleMusicClient
     {
         if (!ValidId(id)) return null;
         var library = id.StartsWith("i.", StringComparison.Ordinal);
-        var uri = library ? new Uri(WebPlayer.Api, $"library/songs/{id}?include=catalog")
+        var uri = library ? new Uri(WebPlayer.Api, $"library/songs/{id}?include=catalog{LibraryTrackIncludes}")
                           : new Uri($"{ItemUri("songs", id)}?include=artists,albums");
         var item = await SingleAsync(uri, library ? "library-songs" : "songs", id, ct);
-        return item is null ? null : ToTrack(item);
+        if (item is null) return null;
+        if (!library) return ToTrack(item);
+        Track[] tracks = [ToTrack(item)];
+        await CompleteCatalogLinksAsync(tracks, ct);
+        return tracks[0];
+    }
+
+    // Library resources can contain just a catalog ID. Resolve missing relationships by ID,
+    // keeping library identity, duplicate entries, custom titles and playlist order intact.
+    private async Task CompleteCatalogLinksAsync(IList<Track> tracks, CancellationToken ct)
+    {
+        static bool HasArtists(Track track) => track.Artists.Count > 0 && track.Artists.All(a => a.Id is not null);
+        var missing = from index in Enumerable.Range(0, tracks.Count)
+                      let track = tracks[index]
+                      where track.Album?.Id is null || !HasArtists(track)
+                      from id in track.ExternalIds
+                      where id.Kind is "catalog-song-id" or "catalog-music-video-id"
+                      group (index, id.Value) by id.Kind == "catalog-song-id" ? "songs" : "music-videos";
+        foreach (var group in missing)
+        {
+            var rows = group.ToLookup(row => row.Value, row => row.index);
+            foreach (var batch in rows.Select(row => row.Key).Chunk(100))
+            {
+                ct.ThrowIfCancellationRequested();
+                var uri = new Uri(Catalog, $"{group.Key}?ids={string.Join(',', batch)}&include=artists,albums{LinkFields}");
+                Page? page;
+                try { page = await GetAsync(uri, ct, allowMissing: true); }
+                catch (Exception error) when (!ct.IsCancellationRequested &&
+                    error is ProviderException or HttpRequestException or TaskCanceledException)
+                {
+                    // Optional links must not prevent importing a complete personal playlist.
+                    return;
+                }
+                foreach (var item in page?.Data ?? [])
+                {
+                    if (item?.Type != group.Key || !IsCatalogId(item.Id)) continue;
+                    var artists = Credits(item, item.Attributes?.ArtistName);
+                    foreach (var index in rows[item.Id])
+                    {
+                        var track = tracks[index];
+                        var album = AlbumLink(item, track.Album?.Title ?? item.Attributes?.AlbumName);
+                        tracks[index] = track with
+                        {
+                            Artists = !HasArtists(track) && artists.Count > 0 && artists.All(a => a.Id is not null)
+                                ? artists : track.Artists,
+                            Album = track.Album?.Id is null && album?.Id is not null ? album : track.Album
+                        };
+                    }
+                }
+            }
+        }
     }
 
     internal async Task<Artist?> GetArtistAsync(string id, CancellationToken ct)
@@ -189,17 +241,31 @@ internal sealed partial class AppleMusicClient
             DateTimeStyles.None, out var date) ? date : null
     };
 
+    private static bool IsCatalogId(string? id) => ValidId(id) && id!.All(char.IsAsciiDigit);
+
+    private static AlbumRef? AlbumLink(Resource item, string? title, Resource? catalog = null)
+    {
+        static Resource? Release(Resource? source) => source?.Relationships?.Albums?.Data?
+            .FirstOrDefault(album => album?.Type == "albums" && IsCatalogId(album.Id));
+        var release = Release(catalog) ?? Release(item);
+        if (string.IsNullOrWhiteSpace(title)) title = release?.Attributes?.Name;
+        return string.IsNullOrWhiteSpace(title) ? null : new AlbumRef
+        {
+            Title = title, Id = release is null ? null : new MusicItemId(Apple, release.Id)
+        };
+    }
+
     private static IReadOnlyList<ArtistRef> Credits(Resource item, string? fallback)
     {
         var artists = item.Relationships?.Artists?.Data ?? [];
-        var credits = artists.Where(a => a?.Type == "artists" && ValidId(a.Id) && !string.IsNullOrWhiteSpace(a.Attributes?.Name))
+        var credits = artists.Where(a => a?.Type == "artists" && IsCatalogId(a.Id) && !string.IsNullOrWhiteSpace(a.Attributes?.Name))
             .Select(a => new ArtistRef { Name = a.Attributes!.Name!, Id = new MusicItemId(Apple, a.Id) }).ToArray();
-        if (credits.Length > 0) return credits;
+        if (credits.Length > 0 && credits.Length == artists.Length) return credits;
         if (string.IsNullOrWhiteSpace(fallback)) return [];
         return [new ArtistRef
         {
             Name = fallback,
-            Id = artists is [{ Type: "artists" } only] && ValidId(only.Id) ? new MusicItemId(Apple, only.Id) : null
+            Id = artists is [{ Type: "artists" } only] && IsCatalogId(only.Id) ? new MusicItemId(Apple, only.Id) : null
         }];
     }
 

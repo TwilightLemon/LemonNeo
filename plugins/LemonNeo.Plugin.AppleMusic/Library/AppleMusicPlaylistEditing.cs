@@ -103,7 +103,7 @@ internal sealed partial class AppleMusicClient
 
     internal async Task ChangePlaylistAsync(string id, string? name, string? description, bool delete, CancellationToken ct)
     {
-        var item = await GetLibraryPlaylistAsync(id, false, ct);
+        var item = await GetLibraryPlaylistAsync(id, ct);
         if (item is null || !CanEdit(item) || delete && item.Attributes?.CanDelete == false)
             throw ReadOnly();
         await WriteAsync(delete ? HttpMethod.Delete : HttpMethod.Patch, LibraryPlaylist(id),
@@ -115,7 +115,7 @@ internal sealed partial class AppleMusicClient
     internal async Task<PlaylistReorderResult> ReorderTracksAsync(string id, PlaylistOrderChange change, CancellationToken ct)
     {
         // Use the original resource kind even when a library item also has a catalog match.
-        var playlist = await GetLibraryPlaylistAsync(id, true, ct, catalog: false);
+        var playlist = await GetLibraryPlaylistAsync(id, ct, "&include=tracks");
         if (playlist is null || !CanReorder(playlist)) return PlaylistReorderResult.ReadOnly;
         var keys = change.Expected.EntryKeys;
         if (playlist.Attributes?.TrackCount is { } count && count != keys.Count) return PlaylistReorderResult.Conflict;
@@ -167,14 +167,14 @@ internal sealed partial class AppleMusicClient
         IEnumerable<Track> tracks;
         if (add)
         {
-            var details = await GetLibraryPlaylistAsync(id, false, ct);
+            var details = await GetLibraryPlaylistAsync(id, ct);
             if (details is null || !(CanEdit(details) || IsFavorites(details))) throw ReadOnly();
             favorites = IsFavorites(details);
             tracks = (details.Relationships?.Tracks?.Data ?? []).Select(ToTrack);
         }
         else
         {
-            var playlist = await GetPlaylistAsync(id, ct);
+            var playlist = await GetPlaylistAsync(id, ct, includeLinks: false);
             if (playlist is null || !(playlist.IsEditable || playlist.IsFavorites)) throw ReadOnly();
             favorites = playlist.IsFavorites;
             tracks = playlist.Tracks;
