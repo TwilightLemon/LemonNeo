@@ -211,12 +211,27 @@ result for that ID. The optional cached provider ID records provenance and does 
 platform-ID cache format 1 is supported directly. The intermediate provider-scoped format 2
 is treated as a miss.
 
-Lyricify accepts lyric ID schemes from eight platforms.
+The Apple Music plugin fetches TTML for `applemusic:catalog-song-id` using the signed-in account.
+It uses the Lyricify parser locally. The separate Lyricify plugin handles seven other platforms.
 QQ lyrics use `qqmusic:song-id`. Kugou resolves download credentials by audio hash and
 tries up to three candidates in server order. Download credentials, decryption
 and parsing stay inside the plugin.
 
 ### Desktop lyric presentation
+
+In the scrolling lyrics view, **Center** keeps all voices centered. **Left** follows
+per-line vocalist alignment when supplied, with unmarked lines on the left. Translations
+and pronunciation follow the lead. Backing vocals use their own timing, smaller text
+and optional translation. Clicking the backing vocal seeks to its own start. Overlapping
+voices can highlight together without changing the lead used for scrolling.
+The lead retains its completed highlight until the next lyric replaces it. Timed
+backing vocals and their translations reserve space in the 320 ms before the first
+syllable. The text fades in from blur at that syllable and fades out into blur
+after the last. The space closes only once the text is transparent. Reduced motion
+skips these transitions.
+The single- and double-line desktop views keep the outgoing text and its scroll
+offset through the block fade. A backing vocal that finishes last fades with the
+block so the window stays the same size until the switch.
 
 See [Folia lyric animations](folia-lyrics.md) for the scene list, engine and preview harness.
 

@@ -7,7 +7,7 @@
   <Target Name="BuildHostPlugins" BeforeTargets="Build"
           Condition="'$(IsLemonNeoHost)' == 'true' and '$(SkipHostPlugins)' != 'true'">
     <MSBuild Projects="@(DefaultPluginProjects)" Targets="Restore;Build"
-             Properties="Configuration=$(Configuration);PluginDeploymentRoot=$(TargetDir)plugins/"
+             Properties="Configuration=$(Configuration);PluginDeploymentRoot=$(TargetDir)plugins/;AppleMusicBridgeHostRid=$(RuntimeIdentifier)"
              RemoveProperties="TargetFramework;RuntimeIdentifier;SelfContained;IsLemonNeoHost"
              BuildInParallel="false" />
   </Target>

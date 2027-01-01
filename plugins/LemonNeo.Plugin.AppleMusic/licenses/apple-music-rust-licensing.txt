@@ -1,0 +1,14 @@
+Dual licensed under either of
+
+  * MIT License (LICENSE-MIT)
+  * Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+
+at your option.
+
+Vendored and reference third-party material is listed in LICENSE-THIRD-PARTY.md.
+
+Several modules in `crates/am-auth` are ports of hiro
+(https://github.com/WorldObservationLog/hiro), which is licensed under
+AGPL-3.0-only. Those modules are not covered by the MIT/Apache-2.0 grant above; see
+LICENSE-THIRD-PARTY.md and `crates/am-auth/LICENSE-hiro`. A distribution that includes
+them must comply with AGPL-3.0.

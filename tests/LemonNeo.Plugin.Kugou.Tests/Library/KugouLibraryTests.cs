@@ -362,7 +362,10 @@ public sealed class KugouLibraryTests
         Assert.Equal(1, result.Modified);
         Assert.Equal(originalCount + 1, linked.Items.Count);
         Assert.Equal(1, writes);
+        Assert.Equal(4, pageReads);
+        Assert.True((await sync.SynchronizeAsync(linked.Id)).Succeeded);
         Assert.Equal(8, pageReads);
+        Assert.Equal(originalCount + 1, linked.Items.Count);
         Assert.True(sync.GetMirror(linked.Id)!.IsFavorites);
         Assert.Null(sync.GetMirror(linked.Id)!.LastError);
         await plugin.ShutdownAsync(default);

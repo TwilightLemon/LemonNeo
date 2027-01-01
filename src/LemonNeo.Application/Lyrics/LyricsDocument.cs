@@ -103,6 +103,18 @@ public static class LyricsDocument
                 Math.Abs((long)timed[low].Start - start) < Math.Abs((long)timed[nearest].Start - start)) nearest = low;
             if (Math.Abs((long)timed[nearest].Start - start) <= AuxiliaryToleranceMs)
             {
+                // Simultaneous singers share a timestamp. Keep their translations on their own sides.
+                if (line.Alignment != LyricsLineAlignment.Unspecified)
+                {
+                    var first = nearest;
+                    while (first > 0 && timed[first - 1].Start == timed[nearest].Start) first--;
+                    for (var i = first; i < timed.Length && timed[i].Start == timed[nearest].Start; i++)
+                    {
+                        if (main[timed[i].Index].Alignment != line.Alignment) continue;
+                        nearest = i;
+                        break;
+                    }
+                }
                 var target = timed[nearest];
                 var delta = target.Start - start;
                 var nextStart = nearest + 1 < timed.Length ? (int?)timed[nearest + 1].Start : null;

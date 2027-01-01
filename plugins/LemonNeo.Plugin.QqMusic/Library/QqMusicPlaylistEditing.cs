@@ -61,6 +61,11 @@ public sealed partial class QqMusicUserPlugin
         CancellationToken cancellationToken = default) =>
         ChangeTracksAsync(userId, playlistId, recordings, add: true, cancellationToken);
 
+    public Task<PlaylistReorderResult> ReorderTracksAsync(string userId, string playlistId, PlaylistOrderChange change,
+        CancellationToken cancellationToken = default) =>
+        OwnedAccountAsync(userId, (api, session, ct) =>
+            api.ReorderTracksAsync(session, playlistId, change, ct), cancellationToken);
+
     public Task RemoveTracksAsync(string userId, string playlistId, IReadOnlyList<ExternalMusicIdentity> recordings,
         CancellationToken cancellationToken = default) =>
         ChangeTracksAsync(userId, playlistId, recordings, add: false, cancellationToken);
@@ -165,6 +170,33 @@ internal sealed partial class QqMusicApiClient
         }, ct);
     }
 
+    internal async Task<PlaylistReorderResult> ReorderTracksAsync(QqMusicCredentials session, string playlistId,
+        PlaylistOrderChange change, CancellationToken ct)
+    {
+        var owned = await FindEditablePlaylistAsync(session, playlistId, ct, membership: true);
+        if (owned is null) return PlaylistReorderResult.ReadOnly;
+        var id = owned.Summary.Id["playlist:".Length..];
+        var entries = new Dictionary<string, (long Id, int Type)>(StringComparer.Ordinal);
+        var playlist = await GetPlaylistAsync(session, id, ct, entries);
+        if (playlist is null || !change.Expected.MatchesPlaylist(playlist) ||
+            owned.Summary.TrackCount is { } count && count != playlist.Tracks.Count)
+            return PlaylistReorderResult.Conflict;
+
+        // SeqSonglist replaces the order of the whole list. Never submit only the moved rows.
+        var pairs = change.OrderedEntryKeys.Select(key => entries[key]).Select(song => new
+        {
+            songId = song.Id,
+            songType = song.Type switch { 0 or 1 => 0, 5 or 111 or 112 or 113 => song.Type, _ => 1 }
+        }).ToArray();
+        return await PlaylistOrderChange.SubmitAsync(() =>
+            WritePlaylistAsync(session, "music.musicasset.PlaylistDetailWrite", "SeqSonglist", new
+            {
+                dirId = long.Parse(owned.DirectoryId, CultureInfo.InvariantCulture),
+                tid = long.Parse(id, CultureInfo.InvariantCulture),
+                v_songPair = pairs
+            }, ct), ct);
+    }
+
     internal async Task ChangePlaylistTracksAsync(QqMusicCredentials session, string playlistId,
         IReadOnlyList<ExternalMusicIdentity> recordings, bool add, CancellationToken ct)
     {
@@ -194,15 +226,17 @@ internal sealed partial class QqMusicApiClient
     }
 
     private async Task<QqOwnedPlaylist> EditablePlaylistAsync(QqMusicCredentials session, string playlistId,
-        CancellationToken ct, bool membership = false)
+        CancellationToken ct, bool membership = false) =>
+        await FindEditablePlaylistAsync(session, playlistId, ct, membership)
+        ?? throw new ProviderException("Only QQ Music playlists you created can be edited.");
+
+    private async Task<QqOwnedPlaylist?> FindEditablePlaylistAsync(QqMusicCredentials session, string playlistId,
+        CancellationToken ct, bool membership)
     {
         var (kind, id) = QqMusicUserPlugin.ParseRemotePlaylistId(playlistId);
         if (kind != "playlist") throw new ProviderException("QQ Music albums cannot be edited.");
-        var owned = (await GetOwnedPlaylistsAsync(session, ct))
-            .FirstOrDefault(item => item.Summary.Id == $"playlist:{id}");
-        if (owned is null || !(owned.Summary.IsEditable || membership && owned.Summary.IsFavorites))
-            throw new ProviderException("Only QQ Music playlists you created can be edited.");
-        return owned;
+        return (await GetOwnedPlaylistsAsync(session, ct)).FirstOrDefault(item =>
+            item.Summary.Id == $"playlist:{id}" && (item.Summary.IsEditable || membership && item.Summary.IsFavorites));
     }
 
     private Task<JsonElement> WritePlaylistAsync(QqMusicCredentials session, string module, string method,

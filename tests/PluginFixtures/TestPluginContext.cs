@@ -27,7 +27,8 @@ internal sealed class TestPluginContext : IPluginContext, ISettingsScope, ICrede
     public IWebProxy NetworkProxy => HttpClient.DefaultProxy;
     public ISettingsScope Settings => this;
     public ICredentialVault Credentials => this;
-    public string CacheDirectory => throw new NotSupportedException();
+    public string? CacheRoot { get; init; }
+    public string CacheDirectory => CacheRoot ?? throw new NotSupportedException();
 
     public void RegisterProvider(IMusicProvider provider) => Providers.Add(provider);
     public void Register<T>(string entityName, T defaults, Func<T, T>? normalize = null) where T : class =>

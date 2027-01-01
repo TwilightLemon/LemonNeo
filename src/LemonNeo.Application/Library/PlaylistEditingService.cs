@@ -1,13 +1,91 @@
+using System.Globalization;
+using LemonNeo.Abstractions.Providers;
 using LemonNeo.Core.Exceptions;
 using LemonNeo.Core.Library;
 using LemonNeo.Core.Music;
 
 namespace LemonNeo.Application.Library;
 
-/// <summary>Plans membership writes against a stable mirror and verifies the subsequent sync.</summary>
+/// <summary>Plans writes against a stable mirror and applies acknowledged edits locally.</summary>
 public sealed class PlaylistEditingService(PlaylistSyncService sync, LibraryService library,
     PlaylistService playlists, PlaylistRecordingResolver resolver)
 {
+    public async Task<PlaylistEditOutcome> SaveLocalOrderAsync(Guid playlistId, IReadOnlyList<Guid> original,
+        IReadOnlyList<Guid> target, CancellationToken cancellationToken = default)
+    {
+        using var lease = await sync.AcquireLibraryChangeAsync(cancellationToken);
+        var playlist = playlists.GetRequired(playlistId);
+        if (!CurrentOrder(playlist).SequenceEqual(original))
+            throw new InvalidOperationException("The playlist changed. Refresh and try again.");
+        if (original.SequenceEqual(target)) return new(true, playlist);
+        playlists.SaveOrder(playlistId, target);
+        try { await library.SaveAsync(cancellationToken); }
+        catch
+        {
+            playlists.SaveOrder(playlistId, original);
+            throw;
+        }
+        return new(true, playlist, Modified: 1);
+    }
+
+    private static IEnumerable<Guid> CurrentOrder(Playlist playlist) =>
+        playlist.Items.OrderBy(item => FractionalPlaylistOrderingService.Parse(item.SortKey))
+            .ThenBy(item => item.Id).Select(item => item.Id);
+
+    public async Task<PlaylistEditOutcome> SaveOnlineOrderAsync(Guid playlistId, IReadOnlyList<Guid> original,
+        IReadOnlyList<Guid> target, CancellationToken cancellationToken = default)
+    {
+        using var lease = await sync.AcquireLibraryChangeAsync(cancellationToken);
+        var context = sync.RequireEditable(playlistId, membership: true);
+        var pending = context.Mirror.PendingAdditions?.ToHashSet();
+        // Mirrors imported before entry keys were stored need one complete read before the first drag.
+        if (context.Mirror.EntryKeys is null || context.Mirror.LastError is not null)
+        {
+            var read = await sync.RefreshAsync(playlistId, cancellationToken);
+            if (!read.LocalRefreshed) throw new ProviderException(read.Error ?? "Could not refresh the playlist.");
+            context = sync.RequireEditable(playlistId, membership: true);
+        }
+        var keys = context.Mirror.EntryKeys ??
+            throw new ProviderException("The service cannot distinguish all entries in this playlist.");
+        var current = CurrentOrder(context.Playlist).ToArray();
+        // Some services prepend new songs. Accept only insertion-position differences for our
+        // own additions, never a concurrent change to the old members or their relative order.
+        var sameOrder = original.SequenceEqual(current) || pending is not null &&
+            original.Count == current.Length && current.ToHashSet().SetEquals(original) &&
+            original.Where(id => !pending.Contains(id)).SequenceEqual(current.Where(id => !pending.Contains(id)));
+        if (!sameOrder || keys.Count != current.Length ||
+            target.Count != current.Length || !current.ToHashSet().SetEquals(target))
+            throw new ProviderException("The playlist changed. Refresh and try again.");
+
+        var lookup = current.Zip(keys).ToDictionary(pair => pair.First, pair => pair.Second);
+        var change = new PlaylistOrderChange(new(keys, context.Mirror.OrderRevision), target.Select(id => lookup[id]).ToArray());
+        if (change.IsNoOp) return new(true, context.Playlist);
+        var result = await context.Provider.ReorderTracksAsync(context.AccountId, context.Mirror.RemotePlaylistId,
+            change, cancellationToken);
+        if (result == PlaylistReorderResult.ReadOnly) return new(false, context.Playlist, OrderReadOnly: true);
+        if (result == PlaylistReorderResult.Accepted)
+        {
+            var items = context.Playlist.Items.ToDictionary(item => item.Id);
+            var ordered = target.Select(id => items[id]).ToArray();
+            return await sync.CommitEditAsync(context.Mirror, context.Playlist, change.OrderedEntryKeys, 1, playlist =>
+            {
+                for (var i = 0; i < ordered.Length; i++)
+                    ordered[i].SortKey = ((i + 1) * 1000m).ToString(CultureInfo.InvariantCulture);
+                playlist.Items.Clear();
+                playlist.Items.AddRange(ordered);
+            }, orderOnly: true);
+        }
+        // A cancelled or interrupted write might have reached the server. Only repeat the read.
+        var outcome = await sync.RefreshAsync(playlistId, CancellationToken.None);
+        if (result == PlaylistReorderResult.Conflict)
+            throw new ProviderException("The remote playlist changed. Check the latest order and try again.");
+        if (!outcome.LocalRefreshed) return outcome with { Succeeded = false };
+        var refreshed = sync.GetMirror(playlistId);
+        if (refreshed?.EntryKeys is not { } actual || !change.HasTargetOrder(new(actual, refreshed.OrderRevision)))
+            throw new ProviderException("The service did not confirm the requested order. The current playlist was reloaded.");
+        return outcome with { Modified = 1 };
+    }
+
     public async Task<PlaylistEditOutcome> AddTracksAsync(Guid playlistId, IReadOnlyList<Track> tracks,
         CancellationToken cancellationToken = default, ExternalMusicIdentity? preferred = null)
     {
@@ -20,6 +98,7 @@ public sealed class PlaylistEditingService(PlaylistSyncService sync, LibraryServ
         var pending = new List<(Track Source, ExternalMusicIdentity Recording)>();
         var unique = new TrackIdentity.PendingRecordings(provider);
         var additions = new List<ExternalMusicIdentity>();
+        var nativeTracks = new List<Track>();
         foreach (var track in tracks.DistinctBy(track => track.Id))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -33,14 +112,34 @@ public sealed class PlaylistEditingService(PlaylistSyncService sync, LibraryServ
             var recording = await resolver.ResolveAsync(provider, playlist, track,
                 tracks.Count == 1 ? preferred : null, cancellationToken);
             pending.Add((track, recording));
-            if (!known.Find(recording).Any() && unique.TryAdd(recording)) additions.Add(recording);
+            if (!known.Find(recording).Any() && unique.TryAdd(recording))
+            {
+                additions.Add(recording);
+                if (track.Id.ProviderId == provider.Id && provider.GetNativePlaylistId(track.Id.RemoteId) is { } native &&
+                    recording.Ids.Contains(native))
+                    nativeTracks.Add(track);
+            }
         }
 
         var outcome = new PlaylistEditOutcome(true, playlist);
         if (additions.Count > 0)
         {
             await provider.AddTracksAsync(context.AccountId, context.Mirror.RemotePlaylistId, additions, cancellationToken);
-            outcome = await sync.RefreshAsync(playlistId, cancellationToken, additions.Count);
+            // A foreign recording may map to a different native ID. Only the provider can supply that row.
+            if (nativeTracks.Count != additions.Count)
+                outcome = await sync.RefreshAsync(playlistId, CancellationToken.None, additions.Count);
+            else
+            {
+                var end = playlist.Items.Select(i => FractionalPlaylistOrderingService.Parse(i.SortKey)).DefaultIfEmpty().Max();
+                var added = nativeTracks.Select((track, i) => new PlaylistItem
+                {
+                    Track = track, SortKey = (end + (i + 1) * 1000m).ToString(CultureInfo.InvariantCulture)
+                }).ToArray();
+                PlaylistService.RestoreSyncedPreferences(playlist, added);
+                // Library and file IDs may be assigned only after insertion. Resolve them on the next sync.
+                outcome = await sync.CommitEditAsync(context.Mirror, playlist, null, added.Length,
+                    local => local.Items.AddRange(added), added.Select(item => item.Id).ToArray());
+            }
         }
         if (!outcome.LocalRefreshed) return outcome;
         if (pending.Count > 0)
@@ -80,10 +179,13 @@ public sealed class PlaylistEditingService(PlaylistSyncService sync, LibraryServ
         var recordings = removed.Select(track => PlaylistRecordingResolver.ForMember(context.Provider, track))
             .Distinct().ToArray();
         await context.Provider.RemoveTracksAsync(context.AccountId, context.Mirror.RemotePlaylistId, recordings, cancellationToken);
-        var outcome = await sync.RefreshAsync(playlistId, cancellationToken, removed.Length);
-        if (outcome.LocalRefreshed && context.Playlist.Items.Any(item => ids.Contains(item.Id)))
-            return outcome with { LocalRefreshed = false };
-        return outcome;
+        var keys = context.Mirror.EntryKeys;
+        if (keys is not null)
+            keys = context.Playlist.Items.OrderBy(item => FractionalPlaylistOrderingService.Parse(item.SortKey))
+                .ThenBy(item => item.Id).Zip(keys).Where(pair => !ids.Contains(pair.First.Id))
+                .Select(pair => pair.Second).ToArray();
+        return await sync.CommitEditAsync(context.Mirror, context.Playlist, keys, removed.Length,
+            playlist => playlist.Items.RemoveAll(item => ids.Contains(item.Id)));
     }
 
     // Keep the original recording identity beside the provider-native entry so cross-service favorites

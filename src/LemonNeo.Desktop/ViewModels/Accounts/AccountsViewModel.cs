@@ -35,6 +35,7 @@ public sealed partial class AccountsViewModel : PageViewModel
         _artwork = _host.Get<ArtworkService>();
         LoginCommand = new AsyncRelayCommand(LoginAsync);
         WebLoginCommand = new AsyncRelayCommand(WebLoginAsync);
+        PasswordLoginCommand = new AsyncRelayCommand(PasswordLoginAsync);
         LogoutCommand = new AsyncRelayCommand(LogoutAsync);
         Context.AuthenticationChanged += OnAuthenticationChanged;
         RefreshServices();
@@ -119,11 +120,15 @@ public sealed partial class AccountsViewModel : PageViewModel
     public bool CanUseQrLogin => _methods.Contains(AuthMethod.QrCode) && Provider is IQrCodeAuthenticationProvider;
     public bool CanUseWebLogin => WebLoginWindow.IsSupported && _methods.Contains(AuthMethod.Browser)
                                   && Provider is IWebAuthenticationProvider;
+    public bool CanUsePasswordLogin => _methods.Contains(AuthMethod.Password) &&
+                                       Provider is IPasswordAuthenticationProvider;
     private bool DefaultCookieEditor => CanUseCookie && !CanUseWebLogin && !CanUseQrLogin && !IsAuthenticated;
     public bool ShowWebLogin => CanUseWebLogin && !IsAuthenticated;
+    public bool ShowPasswordLogin => CanUsePasswordLogin && !IsAuthenticated;
     public bool CanLogout => CanInteract && IsAuthenticated;
     public AsyncRelayCommand LoginCommand { get; }
     public AsyncRelayCommand WebLoginCommand { get; }
+    public AsyncRelayCommand PasswordLoginCommand { get; }
     public AsyncRelayCommand LogoutCommand { get; }
 
     private async Task LoadMethodsAsync(IAuthenticationProvider? provider, int version)
@@ -154,6 +159,31 @@ public sealed partial class AccountsViewModel : PageViewModel
     }
 
     private Task WebLoginAsync() => InteractiveLoginAsync(false);
+
+    private Task PasswordLoginAsync()
+    {
+        return ExecuteAsync(async ct =>
+        {
+            if (Provider is not IPasswordAuthenticationProvider password || SelectedService is not { Id: { } id } service ||
+                Avalonia.Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime { MainWindow: { } owner })
+                throw new ArgumentException(_text[LanguageManager.Keys.WebLoginUnavailable]);
+            var previousState = Provider.State;
+            var completed = false;
+            try
+            {
+                var window = new PasswordLoginWindow(password, _text, service.Name);
+                if (await window.SignInAsync(owner, ct) is not { IsAuthenticated: true }) return;
+                completed = true;
+                IsCookieEditorOpen = false;
+                Notify(NotificationLevel.Success, LanguageManager.Keys.LoginCompleted);
+            }
+            finally
+            {
+                if (completed || Provider.State != previousState) Context.NotifyAuthenticationChanged(id);
+                RaiseAccountProperties();
+            }
+        });
+    }
 
     [RelayCommand]
     private Task QrLoginAsync() => InteractiveLoginAsync(true);
@@ -285,7 +315,7 @@ public sealed partial class AccountsViewModel : PageViewModel
                      nameof(HasPluginAttribution), nameof(PluginAttribution), nameof(IsAuthenticated),
                      nameof(AuthenticationStatus), nameof(AccountName), nameof(AccountId), nameof(CanLogin),
                      nameof(CanLogout), nameof(CanUseWebLogin), nameof(ShowWebLogin), nameof(CanUseQrLogin),
-                     nameof(CanUseCookie)
+                     nameof(CanUseCookie), nameof(CanUsePasswordLogin), nameof(ShowPasswordLogin)
                  })
             OnPropertyChanged(name);
     }

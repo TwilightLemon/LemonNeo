@@ -8,7 +8,25 @@ internal sealed class TrackCollection<T> : ObservableCollection<T> where T : cla
 {
     public void Update(IReadOnlyList<T> values, bool replaceResults)
     {
-        if (Count == values.Count && this.SequenceEqual(values, ReferenceEqualityComparer.Instance)) return;
+        if (Count == values.Count)
+        {
+            var first = 0;
+            while (first < Count && ReferenceEquals(this[first], values[first])) first++;
+            if (first == Count) return;
+            // Dragging a row down a long list otherwise moves every intervening row one by one.
+            var last = Count - 1;
+            while (last > first && ReferenceEquals(this[last], values[last])) last--;
+            if (!replaceResults && ReferenceEquals(this[first], values[last]))
+            {
+                var index = first;
+                while (index < last && ReferenceEquals(this[index + 1], values[index])) index++;
+                if (index == last)
+                {
+                    Move(first, last);
+                    return;
+                }
+            }
+        }
         if (replaceResults)
         {
             // Publish a new filter projection in one notification, even for very large playlists.

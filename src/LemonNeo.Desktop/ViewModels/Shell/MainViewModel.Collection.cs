@@ -145,7 +145,8 @@ public sealed partial class MainViewModel
             });
             await _host.Settings.SaveAsync(ct);
         }
-        Context.RefreshLibrary();
+        if (_host.Get<PlaylistSyncService>().GetMirror(playlist.Id) is null) Context.RefreshLibrary();
+        else RefreshFavorite(this, EventArgs.Empty);
         NotifyOutcome(change.Outcome, playlist.Name, change.Removed);
     }
 
@@ -245,7 +246,8 @@ public sealed partial class MainViewModel
                 linked = await EnsureLinkedCoreAsync(target, ct);
                 if (linked is null) continue;
                 var outcome = await editing.AddTracksAsync(linked.Id, tracks, ct, preferred);
-                Context.RefreshLibrary();
+                // Recording aliases can be resolved after the membership change was published.
+                if (linked.Id == Preferences.FavoritePlaylistId) RefreshFavorite(this, EventArgs.Empty);
                 Context.Settings.Apply<LibraryPreferences>(preferences =>
                     preferences.Remember([linked.Id]) with { InsertAtStart = atStart });
                 await _host.Settings.SaveAsync(ct);

@@ -1,6 +1,7 @@
 using LemonNeo.Abstractions.Plugins;
 using LemonNeo.Abstractions.Providers;
 using LemonNeo.Core.Music;
+using LemonNeo.Plugin.Shared;
 using Lyricify.Lyrics.Decrypter.Krc;
 using Lyricify.Lyrics.Helpers;
 using Lyricify.Lyrics.Models;
@@ -46,7 +47,6 @@ public sealed class LyricifyLyricsPlugin : ILemonPlugin, IMusicProvider, ILyrics
         new(MusicIdNamespaces.QQMusic, "song-id"),
         new(MusicIdNamespaces.NeteaseMusic, "song-id"),
         new(MusicIdNamespaces.KugouMusic, "audio-hash"),
-        new(MusicIdNamespaces.AppleMusic, "catalog-song-id"),
         new(MusicIdNamespaces.Spotify, "track-id"),
         new(MusicIdNamespaces.Musixmatch, "track-id"),
         new(MusicIdNamespaces.SodaMusic, "track-id"),
@@ -65,7 +65,6 @@ public sealed class LyricifyLyricsPlugin : ILemonPlugin, IMusicProvider, ILyrics
             MusicIdNamespaces.QQMusic => FetchQqAsync(id, cancellationToken),
             MusicIdNamespaces.NeteaseMusic => FetchNeteaseAsync(id, cancellationToken),
             MusicIdNamespaces.KugouMusic => FetchKugouAsync(id, cancellationToken),
-            MusicIdNamespaces.AppleMusic => FetchAppleAsync(id, cancellationToken),
             MusicIdNamespaces.Spotify => FetchSpotifyAsync(id, cancellationToken),
             MusicIdNamespaces.Musixmatch => FetchMusixmatchAsync(id, cancellationToken),
             MusicIdNamespaces.SodaMusic => FetchSodaAsync(id, cancellationToken),
@@ -124,13 +123,6 @@ public sealed class LyricifyLyricsPlugin : ILemonPlugin, IMusicProvider, ILyrics
         return string.IsNullOrWhiteSpace(raw) ? null : Parse(raw, LyricsRawTypes.Krc, id);
     }
 
-    private static async Task<LemonLyrics?> FetchAppleAsync(ExternalMusicId id, CancellationToken token)
-    {
-        var response = await new global::Lyricify.Lyrics.Providers.Web.AppleMusic.Api()
-            .GetLyrics(id.Value).WaitAsync(RequestTimeout, token);
-        return string.IsNullOrWhiteSpace(response?.Ttml) ? null : Parse(response.Ttml, LyricsRawTypes.Ttml, id);
-    }
-
     private static async Task<LemonLyrics?> FetchSpotifyAsync(ExternalMusicId id, CancellationToken token)
     {
         var raw = await new global::Lyricify.Lyrics.Providers.Web.Spotify.Api()
@@ -183,11 +175,6 @@ public sealed class LyricifyLyricsPlugin : ILemonPlugin, IMusicProvider, ILyrics
     {
         var spotifySpDc = Environment.GetEnvironmentVariable("LEMONNEO_SPOTIFY_SP_DC");
         if (!string.IsNullOrWhiteSpace(spotifySpDc)) new Api().SetSpDc(spotifySpDc);
-
-        var appleMediaUserToken = Environment.GetEnvironmentVariable("LEMONNEO_APPLE_MUSIC_USER_TOKEN");
-        if (!string.IsNullOrWhiteSpace(appleMediaUserToken))
-            new global::Lyricify.Lyrics.Providers.Web.AppleMusic.Api()
-                .SetMediaUserToken(appleMediaUserToken);
 
         var musixmatchUserToken = Environment.GetEnvironmentVariable("LEMONNEO_MUSIXMATCH_USER_TOKEN");
         if (!string.IsNullOrWhiteSpace(musixmatchUserToken))

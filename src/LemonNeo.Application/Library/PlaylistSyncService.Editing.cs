@@ -15,7 +15,8 @@ public sealed record PlaylistEditOutcome(
     Playlist? Playlist = null,
     bool LocalRefreshed = true,
     string? Error = null,
-    int Modified = 0);
+    int Modified = 0,
+    bool OrderReadOnly = false);
 
 public sealed partial class PlaylistSyncService
 {
@@ -141,9 +142,17 @@ public sealed partial class PlaylistSyncService
         try
         {
             var context = RequireEditable(playlistId);
+            name = name.Trim();
+            description = description?.Trim();
+            if (context.Playlist.Name == name && (context.Playlist.Description ?? "") == (description ?? ""))
+                return new(true, context.Playlist);
             await context.Provider.UpdatePlaylistAsync(context.AccountId, context.Mirror.RemotePlaylistId,
-                name.Trim(), description?.Trim(), cancellationToken);
-            return await RefreshAsync(playlistId, cancellationToken);
+                name, description, cancellationToken);
+            return await CommitEditAsync(context.Mirror, context.Playlist, context.Mirror.EntryKeys, 1, playlist =>
+            {
+                playlist.Name = name;
+                playlist.Description = description;
+            });
         }
         finally { _gate.Release(); }
     }
@@ -193,6 +202,63 @@ public sealed partial class PlaylistSyncService
         if (account != mirror.AccountId)
             throw new InvalidOperationException("Sign in to the account that owns this playlist.");
         return (provider, account, mirror, playlists.GetRequired(playlistId));
+    }
+
+    // Called under the edit gate after the service acknowledged a specific change. Never replay a
+    // remote write on a disk error. A subsequent ordinary sync reconciles server-side changes.
+    internal async Task<PlaylistEditOutcome> CommitEditAsync(PlaylistMirror source, Playlist playlist,
+        IReadOnlyList<string>? keys, int modified, Action<Playlist> apply, IReadOnlyList<Guid>? additions = null,
+        bool orderOnly = false)
+    {
+        var id = playlist.Id;
+        PlaylistItem[] items;
+        string[] sortKeys;
+        var previous = (playlist.Name, playlist.Description, playlist.UpdatedAt);
+        PlaylistMirror mirror;
+        using (library.BeginMutation())
+        {
+            if (GetMirror(id) is not { } current || !SameSource(current, source) || !Owns(current) ||
+                !library.Current.Playlists.Contains(playlist))
+                return new(true, playlist, false, "The playlist account changed. Sync to check the edit.");
+            mirror = current;
+            items = playlist.Items.ToArray();
+            sortKeys = items.Select(item => item.SortKey).ToArray();
+            apply(playlist);
+            playlist.UpdatedAt = DateTimeOffset.UtcNow;
+            library.Touch(id);
+            var pending = current.PendingAdditions;
+            if (pending is not null || additions is not null)
+            {
+                var ids = playlist.Items.Select(item => item.Id).ToHashSet();
+                pending = (pending ?? []).Concat(additions ?? []).Where(ids.Contains).ToArray();
+            }
+            ReplaceMirror(current, current with
+            {
+                EntryKeys = keys, OrderRevision = null, ContentFingerprint = null, LastError = null,
+                PendingAdditions = pending is { Count: > 0 } ? pending : null
+            });
+        }
+        try { await library.SaveAsync(CancellationToken.None); }
+        catch (Exception error)
+        {
+            using (library.BeginMutation())
+            {
+                if (GetMirror(id) is { } latest && SameSource(latest, source) && library.Current.Playlists.Contains(playlist))
+                {
+                    (playlist.Name, playlist.Description, playlist.UpdatedAt) = previous;
+                    for (var i = 0; i < items.Length; i++) items[i].SortKey = sortKeys[i];
+                    playlist.Items.Clear();
+                    playlist.Items.AddRange(items);
+                    library.Touch(id);
+                    ReplaceMirror(latest, mirror with { IsPaused = latest.IsPaused, LastError = error.Message });
+                }
+            }
+            Changed?.Invoke(this, EventArgs.Empty);
+            return new(true, playlist, false, error.Message, modified);
+        }
+        // The editing page already displays the new order. Membership and playlist details are unchanged.
+        if (!orderOnly) Changed?.Invoke(this, EventArgs.Empty);
+        return new(true, playlist, Modified: modified);
     }
 
     internal async Task<PlaylistEditOutcome> RefreshAsync(Guid playlistId, CancellationToken cancellationToken,

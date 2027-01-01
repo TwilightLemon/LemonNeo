@@ -137,6 +137,42 @@ public sealed partial class KugouUserPlugin
         }, cancellationToken);
     }
 
+    public Task<PlaylistReorderResult> ReorderTracksAsync(string userId, string playlistId, PlaylistOrderChange change,
+        CancellationToken cancellationToken = default) =>
+        WithSessionAsync(async (session, ct) =>
+        {
+            if (session.UserId != userId) throw new ProviderException("Kugou account changed.");
+            var entry = await FindEditableEntryAsync(session, playlistId, ct, membership: true);
+            if (entry is null) return PlaylistReorderResult.ReadOnly;
+            var expected = change.Expected;
+            if (entry.Summary.TrackCount is { } count && count != expected.EntryKeys.Count)
+                return PlaylistReorderResult.Conflict;
+            // A matching directory version covers the complete file-ID vector from the last sync.
+            // Otherwise read only the cloud index, without enriching every song from the catalogue.
+            var revision = entry.Version;
+            if (expected.Revision is null || revision is null or "0")
+            {
+                var index = await ReadPlaylistIndexAsync(session, entry, ct);
+                if (!index.EntryKeys.SequenceEqual(expected.EntryKeys)) return PlaylistReorderResult.Conflict;
+                revision = index.Revision;
+            }
+            if (expected.Revision is not null && expected.Revision != revision) return PlaylistReorderResult.Conflict;
+            if (!long.TryParse(revision, NumberStyles.None, CultureInfo.InvariantCulture, out var version))
+                throw new ProviderException("Kugou did not provide playlist entry IDs and a version.");
+            var data = change.OrderedEntryKeys.Select((key, sort) =>
+            {
+                if (!long.TryParse(key, NumberStyles.None, CultureInfo.InvariantCulture, out var fileid) || fileid <= 0)
+                    throw new ProviderException("Invalid Kugou playlist entry ID.");
+                return new { fileid, sort };
+            }).ToArray();
+            if (_session?.UserId != userId) throw new ProviderException("Kugou account changed.");
+            return await PlaylistOrderChange.SubmitAsync(() => Api.CloudPlaylistRequestAsync("/v1/modify_song_sort", new
+            {
+                listid = long.Parse(playlistId["cloud:".Length..], CultureInfo.InvariantCulture),
+                list_ver = version, type = 0, data
+            }, session, ct), ct);
+        }, cancellationToken, replayAfterRenewal: false);
+
     public Task RemoveTracksAsync(string userId, string playlistId, IReadOnlyList<ExternalMusicIdentity> recordings,
         CancellationToken cancellationToken = default)
     {
@@ -183,19 +219,25 @@ public sealed partial class KugouUserPlugin
     }
 
     private async Task<PlaylistEntry> EditableEntryAsync(KugouSessionState session, string playlistId, CancellationToken ct,
-        bool membership = false)
+        bool membership = false) =>
+        await FindEditableEntryAsync(session, playlistId, ct, membership)
+        ?? throw new ProviderException("This Kugou playlist cannot be edited.");
+
+    private async Task<PlaylistEntry?> FindEditableEntryAsync(KugouSessionState session, string playlistId,
+        CancellationToken ct, bool membership)
     {
         if (!playlistId.StartsWith("cloud:", StringComparison.Ordinal) ||
             !KugouTrackMapper.ValidId(playlistId["cloud:".Length..]))
             throw new ProviderException("Only Kugou playlists you created can be edited.");
         return (await ReadPlaylistsAsync(session, ct)).FirstOrDefault(item => item.Summary.Id == playlistId &&
-            (item.Summary.IsEditable || membership && item.Summary.IsFavorites))
-            ?? throw new ProviderException("This Kugou playlist cannot be edited.");
+            (item.Summary.IsEditable || membership && item.Summary.IsFavorites));
     }
 
     // A cloud file ID belongs to a single playlist. Never use the song ID in its place.
     private sealed class PlaylistIndex
     {
+        public List<string> EntryKeys { get; } = [];
+        public string? Revision { get; set; }
         private readonly HashSet<long> _files = [];
         private readonly Dictionary<string, long> _songs = [];
         private readonly Dictionary<string, long> _hashes = new(StringComparer.OrdinalIgnoreCase);
@@ -216,6 +258,7 @@ public sealed partial class KugouUserPlugin
         {
             if (!long.TryParse(row.Text("fileid", "file_id"), out var file) || file <= 0 || !_files.Add(file))
                 throw new ProviderException("Missing or repeated Kugou playlist entry.");
+            EntryKeys.Add(file.ToString(CultureInfo.InvariantCulture));
             var song = KugouTrackMapper.SongId(row);
             var hash = KugouTrackMapper.Hash(row);
             if (song is null && hash is null) throw new ProviderException("Missing Kugou recording identity.");
@@ -275,6 +318,7 @@ public sealed partial class KugouUserPlugin
                     latest.Summary.TrackCount is { } count && count != index.Count)
                     throw new ProviderException("Kugou playlist changed during pagination.");
             }
+            index.Revision = version;
             return index;
         }
     }

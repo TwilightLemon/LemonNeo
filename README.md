@@ -148,8 +148,29 @@ Metadata is not tied to whichever service a track came from:
 | `LemonNeo.Plugin.Netease` | Netease Cloud Music library, recommendations and authorized playback | all |
 | `LemonNeo.Plugin.QqMusic` | QQ Music library and recommendations | all |
 | `LemonNeo.Plugin.Kugou` | Kugou Music library, catalogue, recommendations and authorized playback | all |
+| `LemonNeo.Plugin.AppleMusic` | Apple Music search, native/web sign-in, Hi-Res playback, playlist editing and favorites | Windows, macOS |
 | `LemonNeo.Plugin.GdStudioNetease` | Alternative Netease playback source | all |
 | `LemonNeo.Plugin.Lyricify` | Lyrics | all |
+
+Search Apple Music songs, albums, artists and public playlists without signing in.
+Under **Accounts → Apple Music**, use **Sign in** to connect through the Apple Music website, or
+**Password sign-in** to let the bundled native helper sign in directly with your Apple Account,
+including Apple's two-factor verification. Password sign-in supplies the session needed for
+Apple Music playback. Choose **Import playlists → Apple Music** and enable sync to edit playlists
+you own. Sync existing mirrors once to refresh permissions. Public and followed playlists remain
+read-only. In the playlist picker, select the heart beside **Favorite Songs** to use it as your
+quick-favorite target. The native helper streams decoded PCM as a loopback WAV to the built-in
+BASS engine. Playback uses the existing audio cache, so the decoded WAV may be stored in the
+playback cache and reused later.
+
+Native playback uses the prebuilt helper from the separate
+[lemonneo-apple-music-bridge](https://github.com/TwilightLemon/lemonneo-apple-music-bridge) project.
+During a normal `dotnet build` or `dotnet publish`, the helper is downloaded for the target
+platform RID, verified against the SHA-256 pinned in
+[build/AppleMusicBridge.targets](build/AppleMusicBridge.targets), and installed into the Apple
+Music plugin's `native/<rid>/` folder. This uses MSBuild's built-in download and hash tasks, so
+no PowerShell or Rust toolchain is required. To build without the native helper, pass
+`-p:AppleMusicBridgeSkipDownload=true`; website sign-in and catalogue features still work.
 
 In **Accounts → Kugou Music**, scan the sign-in code with 酷狗概念版 and confirm on your phone.
 Open **Import playlists** to play or import your playlists, saved albums and purchased albums.

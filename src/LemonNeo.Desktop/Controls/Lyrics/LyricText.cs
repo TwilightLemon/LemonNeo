@@ -178,7 +178,7 @@ public sealed class LyricText : TextBlock
         }
 
         if (change.Property == ReachedBrushProperty || change.Property == IsVerticalProperty ||
-            change.Property == TextProperty || change.Property == FontFamilyProperty ||
+            change.Property == TextProperty || change.Property == TextAlignmentProperty || change.Property == FontFamilyProperty ||
             change.Property == FontSizeProperty || change.Property == FontWeightProperty ||
             change.Property == FontStyleProperty || change.Property == FontStretchProperty ||
             change.Property == LetterSpacingProperty || change.Property == FontFeaturesProperty ||

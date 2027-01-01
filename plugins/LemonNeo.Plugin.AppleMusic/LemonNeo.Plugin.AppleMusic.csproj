@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <Import Project="../Shared/Lyricify.props" />
+    <ItemGroup>
+        <ProjectReference Include="../../src/LemonNeo.Core/LemonNeo.Core.csproj" />
+        <ProjectReference Include="../../src/LemonNeo.Abstractions/LemonNeo.Abstractions.csproj" />
+        <InternalsVisibleTo Include="LemonNeo.Plugin.AppleMusic.Tests" />
+        <None Update="plugin.json" CopyToOutputDirectory="PreserveNewest" />
+        <None Update="licenses/**/*"
+              CopyToOutputDirectory="PreserveNewest"
+              CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+    <Import Project="../../build/AppleMusicBridge.targets" />
+</Project>

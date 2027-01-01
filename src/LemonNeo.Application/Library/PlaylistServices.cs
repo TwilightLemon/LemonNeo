@@ -220,14 +220,24 @@ public sealed partial class PlaylistService(
         EnsureEditable(playlistId);
         var playlist = GetRequired(playlistId);
         var items = playlist.Items.OrderBy(item => FractionalPlaylistOrderingService.Parse(item.SortKey))
-            .ThenBy(item => item.Id).ToList();
-        var moving = items.Where(item => itemIds.Contains(item.Id)).ToArray();
-        if (moving.Length != itemIds.Distinct().Count()) throw new ArgumentException("A playlist item was not found.");
-        var target = GetItemRequired(playlistId, targetId);
-        if (moving.Length == 0 || moving.Contains(target)) return;
-        items.RemoveAll(item => itemIds.Contains(item.Id));
-        items.InsertRange(items.IndexOf(target) + (after ? 1 : 0), moving);
-        SetOrder(playlist, items);
+            .ThenBy(item => item.Id).Select(item => item.Id).ToArray();
+        var target = PlanReorder(items, itemIds, targetId, after);
+        if (items.SequenceEqual(target)) return;
+        var byId = playlist.Items.ToDictionary(item => item.Id);
+        SetOrder(playlist, target.Select(id => byId[id]));
+    }
+
+    public static IReadOnlyList<Guid> PlanReorder(IReadOnlyList<Guid> original, IReadOnlyCollection<Guid> itemIds,
+        Guid targetId, bool after)
+    {
+        var selected = itemIds.ToHashSet();
+        var moving = original.Where(selected.Contains).ToArray();
+        if (moving.Length != selected.Count || !original.Contains(targetId))
+            throw new ArgumentException("A playlist item was not found.");
+        if (moving.Length == 0 || selected.Contains(targetId)) return original;
+        var result = original.Where(id => !selected.Contains(id)).ToList();
+        result.InsertRange(result.IndexOf(targetId) + (after ? 1 : 0), moving);
+        return result;
     }
 
     public void SaveOrder(Guid playlistId, IReadOnlyList<Guid> ids)

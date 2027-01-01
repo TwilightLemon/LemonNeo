@@ -144,6 +144,13 @@ public sealed class LyricFocusTests(AvaloniaFixture fixture)
             Assert.False(next.IsHighlighted);
             lyrics.PositionMilliseconds = 9000;
             Assert.True(next.IsHighlighted);
+            lyrics.VisibleLineCount = 0;
+            lyrics.PositionMilliseconds = 3200;
+            var previous = live.GetVisualDescendants().OfType<LyricText>().Single(text => text.Text == "One");
+            Assert.True(previous.IsHighlighted);
+            Assert.Equal(1, previous.LineProgress);
+            lyrics.PositionMilliseconds = 9000;
+            Assert.False(previous.IsHighlighted);
         }
         finally { window.Close(); }
     }, CancellationToken.None);

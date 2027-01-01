@@ -46,7 +46,9 @@ internal sealed class NetworkProxy : IWebProxy, IDisposable
 
     public bool IsBypassed(Uri host)
     {
-        return _snapshot.Proxy?.IsBypassed(host) ?? true;
+        // Plugin-supplied loopback streams must never leave the machine through a proxy,
+        // even when a custom proxy did not include local addresses in its bypass list.
+        return host.IsLoopback || (_snapshot.Proxy?.IsBypassed(host) ?? true);
     }
 
     private sealed class Snapshot(IWebProxy? proxy)

@@ -120,6 +120,20 @@ jobs:
           for file in "${files[@]}"; do
             test -f "$native/$file" || { echo "::error::Missing $native/$file"; exit 1; }
           done
+          case "$RID" in
+            win-*) music_helper=lemonneo-apple-music-bridge.exe ;;
+            *) music_helper=lemonneo-apple-music-bridge ;;
+          esac
+          music_plugin="publish/plugins/LemonNeo.Plugin.AppleMusic"
+          test -f "$music_plugin/native/$RID/$music_helper" || {
+            echo "::error::Missing $music_plugin/native/$RID/$music_helper"; exit 1;
+          }
+          case "$RID" in
+            win-*) ;;
+            *) chmod +x "$music_plugin/native/$RID/$music_helper" ;;
+          esac
+          test -f "$music_plugin/licenses/AGPL-3.0-only.txt"
+          test -f "$music_plugin/licenses/apple-music-rust-MIT.txt"
 
       - name: Verify plugin deployment
         shell: bash

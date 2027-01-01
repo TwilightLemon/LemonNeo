@@ -16,6 +16,9 @@ public sealed class LibraryViewModel : TrackListViewModel
     private readonly Guid? _playlistId;
     private Track? _lastPlaybackTrack;
     private Guid[] _queueIds = [];
+    private sealed record OrderDraft(Guid PlaylistId, IReadOnlyList<Guid> Original, IReadOnlyList<Guid> Target, bool Online);
+    private OrderDraft? _draft;
+    private bool _committingOrder;
 
     public LibraryViewModel(DesktopContext context, DesktopNavigation navigation, PlaybackViewModel playback,
         string route, Guid? playlistId = null)
@@ -112,9 +115,13 @@ public sealed class LibraryViewModel : TrackListViewModel
     public TrackSort Sort { get; private set; }
     public bool IsSorted => Sort != TrackSort.Manual;
     public string? ReorderHint => CanReorderTracks ? _text[LanguageManager.Keys.DragTracksToReorder] : null;
-    public bool CanReorderTracks => CanEditPlaylist && !IsSorted && IsSelectionMode && string.IsNullOrWhiteSpace(Filter);
-    public bool CanMoveUp => CanEditTrack && SelectedTrack!.Number > 1;
-    public bool CanMoveDown => CanEditTrack && SelectedTrack!.Number < SelectedPlaylist?.Items.Count;
+    private bool CanChangeOrder => !_committingOrder && !IsSorted && CanEditMembership &&
+        (CanEditPlaylist || string.IsNullOrWhiteSpace(Filter));
+    public bool CanReorderTracks => CanChangeOrder && (IsSelectionMode || IsMirrored) && string.IsNullOrWhiteSpace(Filter);
+    public bool CanMoveTrack => CanChangeOrder && CanInspectTrack && SelectedTrack?.PlaylistItemId is not null &&
+        SelectedTrack.PlaylistId == SelectedPlaylist?.Id;
+    public bool CanMoveUp => CanMoveTrack && SelectedTrack!.Number > 1;
+    public bool CanMoveDown => CanMoveTrack && SelectedTrack!.Number < SelectedPlaylist?.Items.Count;
     public override string PageTitle => SelectedPlaylist?.Name ?? base.PageTitle;
     public override string PageDescription => IsLibrary ? SelectedPlaylist?.Description ?? "" : base.PageDescription;
 
@@ -146,10 +153,38 @@ public sealed class LibraryViewModel : TrackListViewModel
             ? _host.Get<PlaybackSessionService>().Queue.Items
                 .Select((i, index) => new TrackRow(i.Track, index + 1, _text, i.Id, playbackEntry: i.PlaylistEntry))
             : SelectedPlaylist is { } playlist
-                ? TrackSorting.Order(playlist, Sort)
+                ? DisplayOrder(playlist)
                     .Select((i, index) =>
                         new TrackRow(i.Track, index + 1, _text, PlaylistId: playlist.Id, PlaylistItemId: i.Id))
                 : [];
+    }
+
+    protected override void RefreshTracks()
+    {
+        // Membership edits are saved independently. Remove deleted entries from both sides
+        // before publishing rows so that surviving tracks never jump back to their old order.
+        if (!_committingOrder && _draft is { } draft && SelectedPlaylist is { } playlist &&
+            playlist.Items.Count < draft.Original.Count)
+        {
+            var remaining = playlist.Items.Select(item => item.Id).ToHashSet();
+            var original = draft.Original.Where(remaining.Contains).ToArray();
+            if (original.SequenceEqual(TrackSorting.Order(playlist, TrackSort.Manual).Select(item => item.Id)))
+            {
+                var target = draft.Target.Where(remaining.Contains).ToArray();
+                _draft = original.SequenceEqual(target) ? null : draft with { Original = original, Target = target };
+            }
+        }
+        base.RefreshTracks();
+    }
+
+    private IEnumerable<PlaylistItem> DisplayOrder(Playlist playlist)
+    {
+        if (!IsSorted && _draft?.Target is { } ids && playlist.Items.Count == ids.Count)
+        {
+            var byId = playlist.Items.ToDictionary(item => item.Id);
+            if (ids.All(byId.ContainsKey)) return ids.Select(id => byId[id]);
+        }
+        return TrackSorting.Order(playlist, Sort);
     }
 
     public override Task PlayAsync(TrackRow? selected = null) => PlayRowsAsync(selected, false);
@@ -194,22 +229,56 @@ public sealed class LibraryViewModel : TrackListViewModel
         OnPropertyChanged(nameof(IsSorted));
     }
 
-    internal Task SaveOrderAsync() => ExecuteAsync(async ct =>
+    private Task StageOrder(Guid playlistId, IReadOnlyList<Guid> original, IReadOnlyList<Guid> target)
     {
-        if (SelectedPlaylist is not { } playlist || IsMirrored || !IsSorted) return;
-        var service = _host.Get<PlaylistService>();
-        var previous = TrackSorting.Order(playlist, TrackSort.Manual).Select(i => i.Id).ToArray();
-        service.SaveOrder(playlist.Id, UnfilteredTracks.Select(r => r.PlaylistItemId!.Value).ToArray());
-        try { await _host.Get<LibraryService>().SaveAsync(ct); }
-        catch
+        if (original.SequenceEqual(target) || _committingOrder) return Task.CompletedTask;
+        IsSelectionMode = true;
+        var baseline = _draft?.Original ?? original;
+        _draft = baseline.SequenceEqual(target) ? null : new(playlistId, baseline, target, IsMirrored);
+        PreviewOrder(target);
+        return Task.CompletedTask;
+    }
+
+    protected override void OnSelectionModeChanged(bool active)
+    {
+        // Escape exits management without executing the Done command.
+        if (active || _committingOrder || _draft is null) return;
+        _draft = null;
+        RefreshTracks();
+    }
+
+    protected override async Task ToggleSelectionAsync()
+    {
+        if (!IsSelectionMode || _draft is not { } draft)
         {
-            service.SaveOrder(playlist.Id, previous);
-            throw;
+            await base.ToggleSelectionAsync();
+            return;
         }
-        SortBy(TrackSort.Manual);
-        Context.RefreshLibrary();
-        Notify(NotificationLevel.Success, LanguageManager.Keys.LibrarySaved);
-    });
+
+        _committingOrder = true;
+        IsSelectionMode = false;
+        var saved = false;
+        try
+        {
+            var editing = _host.Get<PlaylistEditingService>();
+            var outcome = draft.Online
+                ? await editing.SaveOnlineOrderAsync(draft.PlaylistId, draft.Original, draft.Target)
+                : await editing.SaveLocalOrderAsync(draft.PlaylistId, draft.Original, draft.Target);
+            saved = outcome.Succeeded && outcome.LocalRefreshed;
+            NotifyOutcome(outcome);
+        }
+        catch (Exception exception)
+        {
+            Notify(NotificationLevel.Error, LanguageManager.Keys.OperationFailed, exception.Message);
+        }
+        finally
+        {
+            _draft = null;
+            _committingOrder = false;
+            if (!saved) RefreshTracks();
+            RaiseInteractionProperties();
+        }
+    }
 
     public Task ReloadLibraryAsync()
     {
@@ -223,7 +292,7 @@ public sealed class LibraryViewModel : TrackListViewModel
     public Task UpdatePlaylistAsync(Playlist playlist, string name, string? description,
         bool artworkChanged, Uri? artworkFile)
     {
-        return ExecuteAsync(async ct =>
+        return RunOperationAsync(async ct =>
         {
             var playlists = _host.Get<PlaylistService>();
             var library = _host.Get<LibraryService>();
@@ -232,7 +301,6 @@ public sealed class LibraryViewModel : TrackListViewModel
             {
                 if (!ReferenceEquals(Context.Playlists.FirstOrDefault(item => item.Id == playlist.Id), playlist)) return;
                 var outcome = await sync.UpdateOnlinePlaylistAsync(playlist.Id, name, description, ct);
-                Context.RefreshLibrary();
                 NotifyOutcome(outcome);
                 return;
             }
@@ -255,7 +323,7 @@ public sealed class LibraryViewModel : TrackListViewModel
             await library.SaveAsync(CancellationToken.None);
             Context.RefreshLibrary();
             Notify(NotificationLevel.Success, LanguageManager.Keys.LibrarySaved);
-        });
+        }, busyDelay: TimeSpan.FromMilliseconds(300));
     }
 
     public Task DeletePlaylistAsync(Guid id)
@@ -293,6 +361,11 @@ public sealed class LibraryViewModel : TrackListViewModel
 
     private void NotifyOutcome(PlaylistEditOutcome outcome)
     {
+        if (outcome.OrderReadOnly)
+        {
+            Notify(NotificationLevel.Warning, LanguageManager.Keys.PlaylistOrderReadOnly, outcome.Playlist?.Name ?? "");
+            return;
+        }
         if (outcome.LocalRefreshed)
         {
             Notify(NotificationLevel.Success, LanguageManager.Keys.LibrarySaved);
@@ -323,12 +396,12 @@ public sealed class LibraryViewModel : TrackListViewModel
 
     internal Task RemovePlaylistTracksAsync(Guid playlistId, IReadOnlyList<Guid> ids)
     {
-        return ExecuteAsync(async ct =>
+        return RunOperationAsync(async ct =>
         {
             var outcome = await _host.Get<PlaylistEditingService>().RemoveItemsAsync(playlistId, ids, ct);
-            Context.RefreshLibrary();
+            if (!IsMirrored) Context.RefreshLibrary();
             NotifyOutcome(outcome);
-        });
+        }, busyDelay: TimeSpan.FromMilliseconds(300));
     }
 
     public Task ReorderTracksAsync(TrackRow source, TrackRow target, bool after)
@@ -339,18 +412,14 @@ public sealed class LibraryViewModel : TrackListViewModel
         var ids = IsSelectionMode && source.IsMarked
             ? ActionTracks.Select(t => t.PlaylistItemId!.Value).ToArray()
             : [sourceId];
-        return ExecuteAsync(async ct =>
-        {
-            _host.Get<PlaylistService>().Reorder(playlist.Id, ids, targetId, after);
-            await _host.Get<LibraryService>().SaveAsync(ct);
-            Context.RefreshLibrary();
-            Notify(NotificationLevel.Success, LanguageManager.Keys.LibrarySaved);
-        });
+        var original = UnfilteredTracks.Select(row => row.PlaylistItemId!.Value).ToArray();
+        if (!original.Contains(sourceId) || !original.Contains(targetId)) return Task.CompletedTask;
+        return StageOrder(playlist.Id, original, PlaylistService.PlanReorder(original, ids, targetId, after));
     }
 
     public Task MoveSelectedTrackAsync(int offset)
     {
-        if (!CanEditTrack || SelectedTrack is not
+        if (!CanMoveTrack || SelectedTrack is not
                 { PlaylistId: { } playlistId, PlaylistItemId: { } itemId, Number: var number })
             return Task.CompletedTask;
         return MoveTrackAsync(playlistId, itemId, number + offset);
@@ -358,11 +427,20 @@ public sealed class LibraryViewModel : TrackListViewModel
 
     public Task MoveTrackAsync(Guid playlistId, Guid itemId, int position)
     {
+        if (!CanChangeOrder || SelectedPlaylist?.Id != playlistId) return Task.CompletedTask;
+        if (IsMirrored || IsSelectionMode)
+        {
+            var original = UnfilteredTracks.Select(row => row.PlaylistItemId!.Value).ToArray();
+            var target = original.ToList();
+            if (position < 1 || position > target.Count || !target.Remove(itemId)) return Task.CompletedTask;
+            target.Insert(position - 1, itemId);
+            return StageOrder(playlistId, original, target);
+        }
         return ExecuteAsync(async ct =>
         {
             _host.Get<PlaylistService>().Move(playlistId, itemId, position);
             await _host.Get<LibraryService>().SaveAsync(ct);
-            Context.RefreshLibrary();
+            RefreshTracks();
             Notify(NotificationLevel.Success, LanguageManager.Keys.LibrarySaved);
         });
     }
@@ -430,13 +508,16 @@ public sealed class LibraryViewModel : TrackListViewModel
                      nameof(HasSelectedPlaylist), nameof(CanEditPlaylistArtwork), nameof(PlaylistArtworkUri),
                      nameof(IsOnlineEditable), nameof(CanEditPlaylistDetails), nameof(CanEditMembership),
                      nameof(SelectedPlaylist), nameof(EmptyTitle), nameof(EmptyDescription), nameof(CanRemoveTracks),
-                     nameof(CanReorderTracks), nameof(ReorderHint), nameof(IsMirrored), nameof(SyncPauseLabel), nameof(SyncDescription),
+                     nameof(CanReorderTracks), nameof(CanMoveTrack),
+                     nameof(ReorderHint), nameof(IsMirrored), nameof(SyncPauseLabel), nameof(SyncDescription),
                      nameof(SyncDetails), nameof(CanMatchPlaylist)
                  }) OnPropertyChanged(name);
     }
 
     public override async ValueTask DisposeAsync()
     {
+        if (ToggleSelectionCommand.ExecutionTask is { IsCompleted: false } saving) await saving;
+        _draft = null;
         Playback.MetadataChanged -= OnPlaybackChanged;
         Playback.QueueChanged -= OnPlaybackChanged;
         await base.DisposeAsync();

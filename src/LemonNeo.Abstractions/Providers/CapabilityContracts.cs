@@ -21,7 +21,7 @@ public sealed record RemotePlaylistSummary(string Id, string Name, int? TrackCou
     public Uri? ArtworkUri { get; init; }
     /// <summary>True only for playlists the signed-in user owns and may change in place.</summary>
     public bool IsEditable { get; init; }
-    /// <summary>The account’s personal likes. Only membership can be changed.</summary>
+    /// <summary>Personal likes allow track edits but never playlist rename or deletion.</summary>
     public bool IsFavorites { get; init; }
 }
 
@@ -38,11 +38,16 @@ public sealed record RemotePlaylist
     public string? Description { get; init; }
     public Uri? ArtworkUri { get; init; }
     public IReadOnlyList<Track> Tracks { get; init; } = [];
+    /// <summary>Opaque, stable playlist entry keys in Tracks order. Omit to use Track.Id.RemoteId.
+    /// Supply these when a recording ID alone cannot identify a playlist entry.</summary>
+    public IReadOnlyList<string>? EntryKeys { get; init; }
+    /// <summary>Native playlist revision from this read, if provided by the service.</summary>
+    public string? OrderRevision { get; init; }
     /// <summary>True only when membership, order and track details were fully retrieved. Required for synchronization.</summary>
     public bool IsComplete { get; init; }
     /// <summary>True when the signed-in owner can change this playlist through IEditablePlaylistProvider.</summary>
     public bool IsEditable { get; init; }
-    /// <summary>The account’s personal likes. Only membership can be changed.</summary>
+    /// <summary>Personal likes allow track edits but never playlist rename or deletion.</summary>
     public bool IsFavorites { get; init; }
 }
 

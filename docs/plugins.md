@@ -20,7 +20,7 @@ authentication together.
 | Paged search | `IPagedSearchProvider` | One-based search pages and per-source continuation |
 | Track lookup | `ITrackLookupProvider` | Exact retrieval by native ID, without approximating through search |
 | Playlist source | `IPlaylistProvider` | Remote playlists and their tracks |
-| Online playlist editing | `IEditablePlaylistProvider` | Creates, renames, deletes and changes membership of owned playlists; read playlists remain source-driven |
+| Online playlist editing | `IEditablePlaylistProvider` | Creates, renames, deletes, changes membership and reorders tracks in owned playlists |
 | Playlist collections | `IPlaylistCollectionProvider` | Named groups of user playlists (owned, followed, purchased, …) |
 | Recommendations | `IDiscoveryProvider` | Signed-in home sections, chart links and radio batches |
 | Listening history | `IListeningHistoryProvider` | Opt-in history for an authenticated account |
@@ -45,10 +45,11 @@ details, or unknown completeness must leave it `false` (the default). One-time i
 with incomplete snapshots. Authenticated providers must expose a stable `AuthenticationState.UserId`
 so source bindings cannot silently follow another account. See [playlist sync](playlist-sync.md).
 Set **IsEditable** only for a signed-in owner's ordinary created playlists. Mark the account's verified
-personal likes with **IsFavorites** and allow only additions and removals. Include both kinds in
+personal likes with **IsFavorites**. Allow track edits including reordering where the service permits it,
+but never rename or delete personal likes. Include both kinds in
 **GetEditablePlaylistsAsync**. Reject changes to followed lists and albums. Recheck the signed-in
-account and playlist ownership on each write, including after credential renewal. The host reads back
-the complete playlist to confirm membership and refresh the local copy.
+account and playlist ownership on each write, including after credential renewal. The host applies
+acknowledged edits locally and refreshes on conflicts, uncertain order writes or missing native identities.
 
 ### How capabilities are combined at runtime
 
@@ -94,6 +95,11 @@ the complete playlist to confirm membership and refresh the local copy.
   for a single catalogue entry. Reject foreign namespaces, conflicting identifiers and unauthorized
   targets. Exact lookup may supply required metadata, but must preserve the selected recording.
   Rebuild providers that used the previous `Track`-based membership interface.
+- **Track order** is required on `IEditablePlaylistProvider`. Implement `ReorderTracksAsync`, which
+  takes a complete baseline and a permutation of playlist entry keys. Supply `RemotePlaylist.EntryKeys`
+  when recording IDs cannot distinguish individual entries, and `OrderRevision` when available.
+  Check the complete source order before writing. If the provider cannot reorder tracks, explicitly
+  fail with `ProviderException`. See the [ordering contract and platform notes](playlist-track-order.md).
 - **Listening history**. Implement `IListeningHistoryProvider` on the account provider whose ID
   matches the recording namespace. Discovery is optional. Set `PlaybackProviderId` to the ID of
   the resolver that supplies audio. The host checks both IDs when playback starts and binds the
@@ -276,7 +282,7 @@ Notes for plugin authors:
   Fetch and parse that recording directly. The host selects the best result and owns caching;
   cache identity is shared by platform ID across plugins. Metadata expansion and cross-source
   fallback are outside this capability. A single provider can support multiple platforms and
-  ID kinds. Lyricify supports eight lyric ID schemes. Plugins
+  ID kinds. Lyricify supports seven lyric ID schemes. Plugins
   implementing the previous Track-based or provider-scoped contract must be rebuilt and adapted.
 - Return one document per request. For Kugou the ID is the audio hash. Lyricify tries
   up to three distinct candidates in server order and keeps download credentials internal.
@@ -302,6 +308,7 @@ Notes for plugin authors:
 | `LemonNeo.Plugin.Netease` | Netease Cloud Music library, recommendations and authorized playback | all |
 | `LemonNeo.Plugin.QqMusic` | QQ Music library and recommendations | all |
 | `LemonNeo.Plugin.Kugou` | Kugou Music library, catalogue, recommendations and authorized playback | all |
+| `LemonNeo.Plugin.AppleMusic` | Apple Music search, native/web sign-in, Hi-Res playback, timed lyrics, playlist editing and favorites | Windows, macOS |
 | `LemonNeo.Plugin.GdStudioNetease` | Alternative Netease playback source | all |
 | `LemonNeo.Plugin.Lyricify` | Lyrics | all |
 | `LemonNeo.Plugin.LyricEffects` | Optional desktop lyric animations | all desktop platforms |
@@ -350,6 +357,73 @@ approximations were removed rather than kept as aliases. The rebuilt scenes foll
 Avalonia/Skia implementation and do not copy or link its source. `Assets/fusion-pixel-10px.fpx`
 (Tune's pixel font) is Fusion Pixel Font 10px under the SIL OFL 1.1; its licence ships next to the
 plugin in `licenses/` and credits are listed in the plugin's `THIRD-PARTY.md`.
+
+### Apple Music
+
+Sign in through the desktop account window. The **Sign in** button uses the Apple Music website;
+**Password sign-in** sends the email and password only to the separate
+`lemonneo-apple-music-bridge` helper, then asks for Apple's six-digit verification code when
+required. The password is not stored. The helper performs Apple's SRP sign-in and device
+provisioning through the pinned `apple-music-rust` crates. Its local session and Apple device
+state live in the plugin's private cache directory. The plugin keeps the catalogue session and
+account facts in the host credential vault and removes the local session on sign-out. The web
+player configuration is loaded on demand, so neither users nor distributors need to supply
+developer tokens. Changes to Apple's website or private API can interrupt sign-in and sync.
+
+Catalog search uses the account storefront when signed in and the system region otherwise.
+The four search tabs, exact song lookup, artist top songs, album tracks and public playlists
+use catalog requests without account cookies. Public playlist IDs carry a `catalog:` prefix
+and stay read-only.
+
+Playback requires password sign-in and the bundled helper. The helper selects Apple's
+`enhancedHls` ALAC rendition (up to 24-bit/192 kHz when the account and song provide it),
+obtains FairPlay keys with the native Store session, decrypts the fMP4 stream and decodes ALAC to
+PCM. It exposes the PCM as a loopback HTTP WAV with byte-range seeking. The plugin returns that
+URL as a direct `HttpPlaybackSource`; the built-in BASS engine decodes it using the existing
+float playback pipeline. Loopback streams bypass configured proxies and use the same playback
+cache as other direct audio; the cached file is the decoded WAV. The actual decoded format is
+reported back, so an unavailable Hi-Res rendition falls back to the best one Apple serves.
+
+The helper is maintained separately at
+[TwilightLemon/lemonneo-apple-music-bridge](https://github.com/TwilightLemon/lemonneo-apple-music-bridge).
+LemonNeo pins helper version 0.1.1 and the matching SHA-256 values in
+[`build/AppleMusicBridge.targets`](../build/AppleMusicBridge.targets). During the normal
+`dotnet build` or `dotnet publish` of the plugin, MSBuild's built-in download and hash tasks
+fetch the Release asset for the target RID and place it in `native/<rid>/`. The target RID comes
+from the host publish RID, or from the .NET SDK runtime identifier for a normal local build.
+This requires no shell script, PowerShell, or Rust toolchain. Pass
+`-p:AppleMusicBridgeSkipDownload=true` to build without native helper support.
+
+The helper and its upstream-derived authentication modules are AGPL-3.0-only; its source lives
+in that repository, and the licence texts ship in the plugin's `licenses/` folder.
+
+Apple Music implements `IArtistDiscographyProvider`. Artist pages request the optional biography
+alongside the profile. Popular songs use the storefront’s top songs, and popular albums retain
+the storefront’s album order. Latest songs and albums use release-date order on the server.
+Each list fetches one page per request, including the artist credits.
+
+Apple Music implements `ILyricsProvider` for `applemusic:catalog-song-id`. It uses the current web
+or native session and storefront to fetch TTML. The plugin parses the response locally with
+Lyricify Lyrics Helper and passes timed lines, syllables, translations and background vocals to
+the host. The separate Lyricify plugin no longer reads `LEMONNEO_APPLE_MUSIC_USER_TOKEN`.
+
+Library playlists preserve order, repeated tracks and library-only uploads. The plugin keeps
+`applemusic/library-song-id` and `applemusic/catalog-song-id` together when both are known.
+Artist and album links use catalog IDs. Separate artist credits come from catalog relationships,
+so punctuation in a band name stays intact. Missing relationships are fetched in batches.
+Library-only uploads retain the available display text. Incomplete playlist reads fail before
+the host imports or updates a playlist. Sync existing mirrors once to refresh their editing permissions.
+
+The plugin rechecks the account and remote editing flags before each change. Owned playlists
+support creation, name and description changes, appending songs, removal and deletion.
+Only the system playlist tagged `favorited` routes membership changes to Apple Music favorites.
+It can serve as a quick-favorite target and cannot be renamed or deleted. Ambiguous removals
+are rejected because the web player removes every occurrence of the specified library ID.
+Writes are never automatically retried. Refresh the mirror before retrying an uncertain change.
+
+Sync uses the Apple Music social profile ID when available. Otherwise it identifies the current
+authorization by a local fingerprint. If a new sign-in changes that identifier, import the playlist
+again to link it to the new session. The previous mirror stays attached to the previous identifier.
 
 ### Kugou Music
 

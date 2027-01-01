@@ -79,7 +79,7 @@ dotnet run --project src/LemonNeo.Desktop
 
 播放栏右侧的「收藏到歌单」列出本地歌单和已关联的在线歌单。✓ 表示已包含这首歌，点击可移出。点击未勾选的歌单可加入。打开「更多歌单…」可勾选多个目标，再点「加入」。首次选择已登录账号的自建歌单或「我喜欢」时，会自动关联到音乐库。
 
-在选择器中点击歌单右侧的 ♥ 可设置快捷收藏目标。播放栏红心只修改该目标。想让红心直接操作酷狗、网易云或 QQ 音乐的「我喜欢」，请将对应账号的「我喜欢」设为快捷收藏目标。平台端的改动通过普通歌单同步拉回，不影响独立的本地歌单。
+在选择器中点击歌单右侧的 ♥ 可设置快捷收藏目标。播放栏红心只修改该目标。可以选择酷狗、网易云或 QQ 音乐的「我喜欢」，也可以选择 Apple Music 的「喜爱歌曲」。平台端的改动通过普通歌单同步拉回，不影响独立的本地歌单。
 
 已关联的自建在线歌单支持改名、修改简介、加歌、移歌和删除。「我喜欢」仅支持加歌和移歌。在线歌单只能在末尾追加，已有歌曲会跳过。跨平台加入时，Lemon Neo 先查找该平台的录音 ID，缺少 ID 时尝试高置信度匹配。某个平台匹配失败不影响其他目标。
 
@@ -143,8 +143,15 @@ dotnet run --project src/LemonNeo.Desktop
 | `LemonNeo.Plugin.Netease` | 网易云音乐用户音乐库、推荐与账号授权播放 | 全部 |
 | `LemonNeo.Plugin.QqMusic` | QQ 音乐用户音乐库与推荐 | 全部 |
 | `LemonNeo.Plugin.Kugou` | 酷狗音乐用户歌单、曲库搜索、推荐与授权播放 | 全部 |
+| `LemonNeo.Plugin.AppleMusic` | Apple Music 曲库搜索、原生/网页登录、Hi-Res 播放、歌单双向编辑与快捷收藏 | Windows、macOS |
 | `LemonNeo.Plugin.GdStudioNetease` | 备用的网易云音乐播放音源 | 全部 |
 | `LemonNeo.Plugin.Lyricify` | 歌词 | 全部 |
+
+无需登录即可搜索 Apple Music 歌曲、专辑、歌手和公开歌单。进入「账号 → Apple Music」，「登录」使用 Apple Music 网页版连接账号，「密码登录」由随附的原生伴生进程直接验证 Apple 账号（支持双重认证）。密码登录提供的会话才能用于 Apple Music 播放。再到「歌单导入 → Apple Music」导入资料库歌单，勾选「自动跟随来源更新」后可编辑有权限的自建歌单。之前已关联的歌单手动同步一次即可刷新权限。公开歌单和收藏的他人歌单只读。
+
+在「加入歌单」中点击 Apple Music「喜爱歌曲」右侧的 ♥，可将它设为播放栏的快捷收藏目标。原生伴生进程把解码后的 PCM 以回环 WAV 交给内置 BASS 引擎。播放沿用现有音频缓存，解码后的 WAV 会进入播放缓存以便后续复用。
+
+原生播放依赖独立项目 [lemonneo-apple-music-bridge](https://github.com/TwilightLemon/lemonneo-apple-music-bridge) 发布的预编译 helper。普通 `dotnet build` 或 `dotnet publish` 构建时会按目标平台 RID 下载 helper，用 [build/AppleMusicBridge.targets](build/AppleMusicBridge.targets) 中固定的 SHA-256 校验，并放进 Apple Music 插件的 `native/<rid>/` 目录。整个过程使用 MSBuild 自带的下载和哈希任务，不需要 PowerShell，也不需要 Rust 工具链。如需在不带 helper 的情况下构建，可传入 `-p:AppleMusicBridgeSkipDownload=true`；网页登录和曲库功能仍可用。
 
 在「账号 → Kugou Music → 扫码登录」中使用酷狗概念版扫码，在手机上确认授权。
 登录后进入「歌单导入」，可以查看喜欢的音乐、自建和收藏的歌单、收藏及购买的专辑。选中后点击播放图标即可播放，也可以一次性导入或跟随来源更新。

@@ -532,7 +532,7 @@ public partial class MainWindow : Window
             {
                 Navigation.Current: LibraryViewModel
                 {
-                    CanEditTrack: true,
+                    CanMoveTrack: true,
                     SelectedTrack: { PlaylistId: { } playlistId, PlaylistItemId: { } itemId } row,
                     SelectedPlaylist: { } playlist
                 } vm
