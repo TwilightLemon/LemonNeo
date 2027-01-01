@@ -205,7 +205,7 @@ public sealed class LyricsSearchTests
         try
         {
             var file = Path.Combine(root.FullName, "original.wav");
-            await File.WriteAllBytesAsync(file, "RIFF____WAVE"u8.ToArray());
+            await File.WriteAllBytesAsync(file, PlaybackResolverTests.CreateWave(bitsPerSample: 8));
             var id = new ExternalMusicId("kugou", "chosen", "audio-hash");
             var track = Song with
             {

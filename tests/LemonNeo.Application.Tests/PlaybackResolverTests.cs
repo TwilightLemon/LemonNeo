@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Text;
 using LemonNeo.Abstractions.Providers;
 using LemonNeo.Application.Playback;
+using LemonNeo.Application.Library;
 using LemonNeo.Application.Providers;
 using LemonNeo.Audio;
 using LemonNeo.Core.Exceptions;
@@ -46,7 +47,7 @@ public sealed class PlaybackResolverTests : IAsyncLifetime
         new() { Uri = new($"http://{_server.LocalEndpoint}/{name}"), Quality = quality,
             Headers = new Dictionary<string, string> { ["X-Source"] = name } };
 
-    private async Task<string> RespondAsync(string failureStatus = "200 OK")
+    private async Task<string> RespondAsync(string failureStatus = "200 OK", bool omitLength = false, bool truncate = false)
     {
         var token = _timeout.Token;
         using var client = await _server.AcceptTcpClientAsync(token);
@@ -60,19 +61,17 @@ public sealed class PlaybackResolverTests : IAsyncLifetime
         var headers = new List<string>();
         while (await reader.ReadLineAsync(token) is { Length: > 0 } header) headers.Add(header);
         Assert.Contains("X-Source: " + path, headers);
+        var length = omitLength ? "" : $"Content-Length: {body.Length}\r\n";
         await connection.WriteAsync(Encoding.ASCII.GetBytes(
-            $"HTTP/1.1 {status}\r\nContent-Length: {body.Length}\r\nContent-Type: {(wave ? "audio/wav" : "audio/flac")}\r\nConnection: close\r\n\r\n"), token);
-        await connection.WriteAsync(body, token);
+            $"HTTP/1.1 {status}\r\n{length}Content-Type: {(wave ? "audio/wav" : "audio/flac")}\r\nConnection: close\r\n\r\n"), token);
+        await connection.WriteAsync(truncate ? body.AsMemory(0, body.Length - 1) : body, token);
         client.Client.Shutdown(SocketShutdown.Send);
         return path;
     }
 
-    private static byte[] CreateWave()
+    internal static byte[] CreateWave(short bitsPerSample = 16, short channels = 1, int sampleRate = 8000,
+        int sampleCount = 8000)
     {
-        const int sampleRate = 8000;
-        const short channels = 1;
-        const short bitsPerSample = 16;
-        const int sampleCount = 8000;
         var dataLength = sampleCount * channels * bitsPerSample / 8;
         var wave = new byte[44 + dataLength];
         using var writer = new BinaryWriter(new MemoryStream(wave));
@@ -90,6 +89,133 @@ public sealed class PlaybackResolverTests : IAsyncLifetime
         writer.Write(Encoding.ASCII.GetBytes("data"));
         writer.Write(dataLength);
         return wave;
+    }
+
+    private TrackExportService Exporter(HttpClient client, ImageCache images, params Provider[] sources)
+    {
+        var registry = new ProviderRegistry(sources);
+        var metadata = new MetadataService(registry, new TrackLookupService(registry));
+        return new(new(registry, metadata, _cache), new(registry, metadata), images, client, _engine);
+    }
+
+    private sealed class Reports(Action<TrackExportProgress> report) : IProgress<TrackExportProgress>
+    {
+        public void Report(TrackExportProgress value) => report(value);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HttpExportReadsOnceAndVerifiesTaggedFlac(bool omitLength)
+    {
+        using var client = new HttpClient();
+        await using var images = new ImageCache(() => _directory.FullName, client, NullLogger<ImageCache>.Instance);
+        var provider = new Provider("a", _ => Source("song.wav"));
+        var stages = new List<TrackExportStage>();
+        var export = Exporter(client, images, provider).ExportAsync(Song, _directory.FullName,
+            AudioQuality.Lossless, false, true, _timeout.Token, progress: new Reports(p => stages.Add(p.Stage)));
+        Assert.Equal("song.wav", await RespondAsync(omitLength: omitLength));
+        var result = await export;
+        Assert.Equal(".flac", Path.GetExtension(result.OutputPath));
+        Assert.False(result.WaveFallback);
+        Assert.False(result.TagsUnsupported);
+        Assert.Contains(TrackExportStage.Encoding, stages);
+        Assert.Contains(TrackExportStage.Verifying, stages);
+        Assert.Equal(TrackExportStage.Publishing, stages.Last());
+        using var tagged = TagLib.File.Create(result.OutputPath);
+        Assert.Equal(Song.Title, tagged.Tag.Title);
+        Assert.Single(provider.Calls);
+        Assert.False(_server.Pending());
+        Assert.Single(_directory.GetFiles());
+    }
+
+    [Fact]
+    public async Task TruncatedWavDoesNotPublishEvenWithoutHttpLength()
+    {
+        using var client = new HttpClient();
+        await using var images = new ImageCache(() => _directory.FullName, client, NullLogger<ImageCache>.Instance);
+        var export = Exporter(client, images, new Provider("a", _ => Source("song.wav")))
+            .ExportAsync(Song, _directory.FullName, AudioQuality.Lossless, false, false, _timeout.Token);
+        await RespondAsync(omitLength: true, truncate: true);
+        await Assert.ThrowsAsync<InvalidDataException>(() => export);
+        Assert.Empty(_directory.GetFiles());
+    }
+
+    [Fact]
+    public async Task AbortedCacheDownloadDoesNotPublishOrLeaveTemporaryFiles()
+    {
+        var id = MusicCacheIdentity.FromTrackId(Song.Id);
+        using var writer = _cache.Start(id, Source("partial.wav"), _engine)!;
+        writer.SetAudioInfo(null);
+        writer.SetExpectedLength(Wave.Length);
+        writer.Write(Wave.AsSpan(0, Wave.Length / 2));
+        writer.Abort();
+        while (Directory.EnumerateFiles(_cache.DirectoryPath, "*.part").Any())
+            await Task.Delay(10, _timeout.Token);
+        Assert.Empty(Directory.EnumerateFiles(_cache.DirectoryPath));
+    }
+
+    [Fact]
+    public async Task CachedFlacWinsOverOnlineSourceAndRemainsUnchanged()
+    {
+        var id = MusicCacheIdentity.FromTrackId(Song.Id);
+        using var writer = _cache.Start(id, Source("cached.flac"), _engine)!;
+        writer.SetExpectedLength(Flac.Length);
+        writer.SetAudioInfo(null);
+        writer.Write(Flac);
+        writer.Complete();
+        using var client = new HttpClient();
+        await using var images = new ImageCache(() => _directory.FullName, client, NullLogger<ImageCache>.Instance);
+        var provider = new Provider("a", _ => Source("online.wav", AudioQuality.HiRes));
+        var stages = new List<TrackExportStage>();
+        var export = await Exporter(client, images, provider).ExportAsync(Song, _directory.FullName,
+            AudioQuality.HiRes, false, false, _timeout.Token, progress: new Reports(p => stages.Add(p.Stage)));
+        Assert.Empty(provider.Calls);
+        Assert.DoesNotContain(TrackExportStage.Encoding, stages);
+        Assert.Equal(Flac, await File.ReadAllBytesAsync(export.OutputPath));
+        Assert.NotNull(await _cache.TryGetAsync(id, AudioQuality.Lossless));
+    }
+
+    [Fact]
+    public async Task Local24BitWavEncodesWithoutChangingTheSourceAndCancellationRemovesPartialOutput()
+    {
+        var source = Path.Combine(_directory.FullName, "测试.audio");
+        var wave = CreateWave(24, 2, 96000, 120001);
+        new Random(123).NextBytes(wave.AsSpan(44));
+        await File.WriteAllBytesAsync(source, wave);
+        var track = Song with { ExternalIds = [new("file", source, "path")] };
+        using var client = new HttpClient();
+        await using var images = new ImageCache(() => _directory.FullName, client, NullLogger<ImageCache>.Instance);
+        var exporter = Exporter(client, images);
+        var result = await exporter.ExportAsync(track, _directory.FullName, AudioQuality.High, false, false);
+        Assert.EndsWith(".flac", result.OutputPath);
+        using var cts = new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => exporter.ExportAsync(track,
+            _directory.FullName, AudioQuality.High, false, false, cts.Token,
+            progress: new Reports(p => { if (p.Stage == TrackExportStage.Encoding) cts.Cancel(); })));
+        Assert.Equal(wave, await File.ReadAllBytesAsync(source));
+        Assert.Equal(2, _directory.GetFiles().Length);
+        Assert.Empty(_directory.GetFiles("*.part"));
+    }
+
+    [Fact]
+    public async Task SplitWavHeaderAndLateLengthCanPublishAfterDisposal()
+    {
+        var id = MusicCacheIdentity.FromTrackId(Song.Id);
+        using (var writer = _cache.Start(id, Source("no-extension"), _engine)!)
+        {
+            writer.Write(Wave.AsSpan(0, 3));
+            for (var i = 3; i < Wave.Length; i += 37)
+                writer.Write(Wave.AsSpan(i, Math.Min(37, Wave.Length - i)));
+            writer.Complete();
+            Assert.Null(await _cache.TryGetAsync(id, AudioQuality.Lossless));
+            writer.SetAudioInfo(null);
+            writer.SetExpectedLength(Wave.Length);
+        }
+        FilePlaybackSource? cached;
+        while ((cached = await _cache.TryGetAsync(id, AudioQuality.Lossless)) == null)
+            await Task.Delay(10, _timeout.Token);
+        Assert.EndsWith(".flac", cached.Path);
     }
 
     [Theory]
@@ -169,7 +295,12 @@ public sealed class PlaybackResolverTests : IAsyncLifetime
         }
 
         Assert.True(prepared.SourceDetails.Source is HttpPlaybackSource { AllowCaching: true });
-        Assert.Equal(".wav", Path.GetExtension(cached.Path));
+        Assert.Equal(".flac", Path.GetExtension(cached.Path));
+        Assert.True(File.ReadAllBytes(cached.Path).AsSpan().StartsWith("fLaC"u8));
+        using var replay = await Resolver(first).PrepareAsync(Song,
+            new(AudioQuality.Lossless) { PreferCachedResources = true }, _timeout.Token);
+        Assert.IsType<FilePlaybackSource>(replay.SourceDetails.Source);
+        Assert.Equal("FLAC", replay.Stream.AudioInfo?.Codec);
         Assert.Equal(AudioQuality.Lossless, cached.Quality);
     }
 

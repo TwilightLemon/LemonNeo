@@ -33,6 +33,7 @@ public sealed partial class AudioEngine(ILogger<AudioEngine> logger, IWebProxy n
     private bool _disposed;
     private readonly Dictionary<int, PlaybackStream> _streams = [];
     private readonly List<Task<PlaybackStream>> _preparations = [];
+    private readonly List<Task> _encodings = [];
     private int _flacPlugin;
     private int _stream;
     private BassOutput? _output;
@@ -85,6 +86,18 @@ public sealed partial class AudioEngine(ILogger<AudioEngine> logger, IWebProxy n
         }
     }
 
+    // An encoder can outlive its playback stream while draining the final download blocks.
+    internal bool TryBeginEncoding(Task lifetime)
+    {
+        lock (_gate)
+        {
+            if (!IsAvailable || _disposed || !BassApi.BASS_SetDevice(_device)) return false;
+            _encodings.RemoveAll(task => task.IsCompleted);
+            _encodings.Add(lifetime);
+            return true;
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         Task[] preparations;
@@ -101,6 +114,8 @@ public sealed partial class AudioEngine(ILogger<AudioEngine> logger, IWebProxy n
         int[] streams;
         lock (_gate) streams = _streams.Keys.ToArray();
         foreach (var stream in streams) ReleaseStream(stream);
+        // Free streams first so aborted downloads wake any waiting encoders.
+        await Task.WhenAll(_encodings);
         lock (_gate)
         {
             if (_flacPlugin != 0)

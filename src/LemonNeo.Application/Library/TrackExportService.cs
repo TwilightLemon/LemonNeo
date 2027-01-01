@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using System.Globalization;
 using LemonNeo.Application.Lyrics;
 using LemonNeo.Application.Playback;
+using LemonNeo.Audio;
 using LemonNeo.Core.Music;
 using LemonNeo.Core.Playback;
 using TagLib;
@@ -11,16 +12,22 @@ using File = System.IO.File;
 
 namespace LemonNeo.Application.Library;
 
-public sealed record TrackExportResult(bool LyricsMissing, bool TagsUnsupported, bool ArtworkMissing);
+public enum TrackExportStage { Resolving, Copying, Encoding, Metadata, Verifying, Publishing }
+
+public sealed record TrackExportProgress(TrackExportStage Stage, double? Fraction = null);
+
+public sealed record TrackExportResult(bool LyricsMissing, bool TagsUnsupported, bool ArtworkMissing,
+    string OutputPath, bool WaveFallback);
 
 public sealed partial class TrackExportService(PlaybackSourceDiscoveryService discovery, LyricsService lyrics,
-    ImageCache images, HttpClient httpClient)
+    ImageCache images, HttpClient httpClient, AudioEngine? engine = null)
 {
     public const string DefaultFileNameFormat = "T - A";
 
     public async Task<TrackExportResult> ExportAsync(Track track, string directory, AudioQuality quality,
         bool writeLyrics, bool writeTags, CancellationToken cancellationToken = default,
-        string fileNameFormat = DefaultFileNameFormat, int? sequenceNumber = null)
+        string fileNameFormat = DefaultFileNameFormat, int? sequenceNumber = null,
+        IProgress<TrackExportProgress>? progress = null)
     {
         Directory.CreateDirectory(directory);
         var temporary = Path.Combine(directory, $".{Guid.NewGuid():N}");
@@ -28,30 +35,71 @@ public sealed partial class TrackExportService(PlaybackSourceDiscoveryService di
         var lrc = temporary + ".lrc.part";
         try
         {
+            progress?.Report(new(TrackExportStage.Resolving));
             var result = await discovery.FindAsync(track,
                 new PlaybackRequest(quality) { PreferCachedResources = true }, cancellationToken);
             var candidate = result.Candidates.FirstOrDefault()
                 ?? throw new IOException("No audio source is available.");
-            var extension = await CopyAudioAsync(candidate.Source, audio, cancellationToken);
-            var lyricsText = writeLyrics
-                ? await GetLrcAsync(result.UpdatedTrack ?? track, candidate.SourceId, cancellationToken)
-                : null;
-            if (lyricsText is not null)
-                await File.WriteAllTextAsync(lrc, lyricsText, Encoding.UTF8, cancellationToken);
-
-            var tagsUnsupported = false;
-            var artworkMissing = false;
-            if (writeTags)
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            if (candidate.Source is HttpPlaybackSource) timeout.CancelAfter(TimeSpan.FromMinutes(5));
+            using var input = await OpenAsync(candidate.Source, timeout.Token);
+            var buffer = new byte[65536];
+            var prefix = await input.Stream.ReadAtLeastAsync(buffer, 64, false, timeout.Token);
+            var format = DetectExtension(buffer.AsSpan(0, prefix), input.Extension.ToLowerInvariant());
+            var retryWave = false;
+            while (true)
             {
-                var artwork = track.ArtworkUri is { } uri ? await images.GetAsync(uri, cancellationToken) : null;
-                tagsUnsupported = !WriteTags(audio, extension, track, artwork);
-                artworkMissing = !tagsUnsupported && track.ArtworkUri is not null && artwork is null;
-            }
+                using var wave = format == ".wav" && !retryWave ? new WaveFileWriter(engine, audio) : null;
+                try
+                {
+                    await TransferAsync(input, buffer, prefix, audio, wave, progress, timeout.Token);
+                    timeout.CancelAfter(Timeout.InfiniteTimeSpan);
+                    var extension = wave?.Encoded == true ? ".flac" : format;
 
-            cancellationToken.ThrowIfCancellationRequested();
-            Publish(audio, extension, lyricsText is not null ? lrc : null, directory,
-                GetFileStem(track, fileNameFormat, sequenceNumber));
-            return new TrackExportResult(writeLyrics && lyricsText is null, tagsUnsupported, artworkMissing);
+                    progress?.Report(new(TrackExportStage.Metadata));
+                    var lyricsText = writeLyrics
+                        ? await GetLrcAsync(result.UpdatedTrack ?? track, candidate.SourceId, cancellationToken)
+                        : null;
+                    if (lyricsText is not null)
+                        await File.WriteAllTextAsync(lrc, lyricsText, Encoding.UTF8, cancellationToken);
+
+                    var tagsUnsupported = false;
+                    var artworkMissing = false;
+                    if (writeTags)
+                    {
+                        var artwork = track.ArtworkUri is { } uri ? await images.GetAsync(uri, cancellationToken) : null;
+                        cancellationToken.ThrowIfCancellationRequested();
+                        tagsUnsupported = !WriteTags(audio, extension, track, artwork);
+                        artworkMissing = !tagsUnsupported && track.ArtworkUri is not null && artwork is null;
+                    }
+
+                    if (wave?.Encoded == true)
+                    {
+                        progress?.Report(new(TrackExportStage.Verifying, 0));
+                        wave.Verify(cancellationToken, fraction => progress?.Report(new(TrackExportStage.Verifying, fraction)));
+                    }
+                    else if (writeTags && !tagsUnsupported)
+                    {
+                        using var check = TagLib.File.Create(audio, "taglib/" + extension[1..], ReadStyle.None);
+                    }
+
+                    progress?.Report(new(TrackExportStage.Publishing));
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var path = Publish(audio, extension, lyricsText is not null ? lrc : null, directory,
+                        GetFileStem(track, fileNameFormat, sequenceNumber));
+                    return new TrackExportResult(writeLyrics && lyricsText is null, tagsUnsupported, artworkMissing,
+                        path, retryWave || wave?.EncoderUnavailable == true);
+                }
+                catch (FlacEncodingException) when (!retryWave && input.Stream.CanSeek &&
+                                                    candidate.Source is FilePlaybackSource)
+                {
+                    // Rewind the same handle. Never concatenate a partial HTTP response or download it twice.
+                    cancellationToken.ThrowIfCancellationRequested();
+                    input.Stream.Position = 0;
+                    prefix = 0;
+                    retryWave = true;
+                }
+            }
         }
         finally
         {
@@ -60,13 +108,23 @@ public sealed partial class TrackExportService(PlaybackSourceDiscoveryService di
         }
     }
 
-    private async Task<string> CopyAudioAsync(PlaybackSource source, string destination, CancellationToken token)
+    private sealed record ExportInput(Stream Stream, string Extension, long? Length, HttpResponseMessage? Response = null)
+        : IDisposable
+    {
+        public void Dispose()
+        {
+            if (Response != null) Response.Dispose();
+            else Stream.Dispose();
+        }
+    }
+
+    private async Task<ExportInput> OpenAsync(PlaybackSource source, CancellationToken token)
     {
         if (source is FilePlaybackSource local)
         {
-            await using var input = new FileStream(local.Path, FileMode.Open, FileAccess.Read,
+            var input = new FileStream(local.Path, FileMode.Open, FileAccess.Read,
                 FileShare.Read | FileShare.Delete, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            return await CopyAudioAsync(input, destination, Path.GetExtension(local.Path), input.Length, token);
+            return new(input, Path.GetExtension(local.Path), input.Length);
         }
 
         if (source is not HttpPlaybackSource { IsDirectAudio: true } http)
@@ -74,30 +132,42 @@ public sealed partial class TrackExportService(PlaybackSourceDiscoveryService di
 
         using var request = new HttpRequestMessage(HttpMethod.Get, http.Uri);
         foreach (var header in http.Headers) request.Headers.TryAddWithoutValidation(header.Key, header.Value);
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromMinutes(5));
-        using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-        response.EnsureSuccessStatusCode();
-        if (response.StatusCode == HttpStatusCode.PartialContent || response.Content.Headers.ContentRange is not null)
-            throw new IOException("The server returned an incomplete audio file.");
-        await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
-        return await CopyAudioAsync(stream, destination, Path.GetExtension(http.Uri.AbsolutePath),
-            response.Content.Headers.ContentLength, timeout.Token);
+        var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        try
+        {
+            response.EnsureSuccessStatusCode();
+            if (response.StatusCode == HttpStatusCode.PartialContent || response.Content.Headers.ContentRange is not null)
+                throw new IOException("The server returned an incomplete audio file.");
+            return new(await response.Content.ReadAsStreamAsync(token), Path.GetExtension(http.Uri.AbsolutePath),
+                response.Content.Headers.ContentLength, response);
+        }
+        catch
+        {
+            response.Dispose();
+            throw;
+        }
     }
 
-    private static async Task<string> CopyAudioAsync(Stream input, string destination, string extension,
-        long? expectedLength, CancellationToken token)
+    private static async Task TransferAsync(ExportInput input, byte[] buffer, int count, string path,
+        WaveFileWriter? wave, IProgress<TrackExportProgress>? progress, CancellationToken token)
     {
-        var buffer = new byte[64];
-        var length = await input.ReadAtLeastAsync(buffer, buffer.Length, false, token);
-        extension = DetectExtension(buffer.AsSpan(0, length), extension.ToLowerInvariant());
-        await using var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-            65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
-        await output.WriteAsync(buffer.AsMemory(0, length), token);
-        await input.CopyToAsync(output, token);
-        if (expectedLength is { } expected && output.Length != expected)
+        await using var output = wave == null ? new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None,
+            buffer.Length, FileOptions.Asynchronous | FileOptions.SequentialScan) : null;
+        long received = 0;
+        do
+        {
+            token.ThrowIfCancellationRequested();
+            received += count;
+            if (wave != null) wave.Write(buffer.AsSpan(0, count));
+            else await output!.WriteAsync(buffer.AsMemory(0, count), token);
+            var total = input.Length ?? wave?.ExpectedLength;
+            progress?.Report(new(wave?.Encoded == true ? TrackExportStage.Encoding : TrackExportStage.Copying,
+                total is > 0 ? Math.Min(1, (double)received / total.Value) : null));
+        } while ((count = await input.Stream.ReadAsync(buffer, token)) > 0);
+
+        if (input.Length is { } expected && received != expected)
             throw new IOException("The downloaded audio length differs from the expected length.");
-        return extension;
+        wave?.Finish();
     }
 
     private static string DetectExtension(ReadOnlySpan<byte> bytes, string extension)
@@ -195,7 +265,7 @@ public sealed partial class TrackExportService(PlaybackSourceDiscoveryService di
             ? "_" + stem : stem;
     }
 
-    private static void Publish(string audio, string extension, string? lyrics, string directory, string stem)
+    private static string Publish(string audio, string extension, string? lyrics, string directory, string stem)
     {
         for (var number = 1; ; number++)
         {
@@ -205,7 +275,7 @@ public sealed partial class TrackExportService(PlaybackSourceDiscoveryService di
             if (File.Exists(lyricsPath) || Directory.Exists(lyricsPath) || Directory.Exists(audioPath)) continue;
             try { File.Move(audio, audioPath); }
             catch (IOException) when (File.Exists(audioPath)) { continue; }
-            if (lyrics is null) return;
+            if (lyrics is null) return audioPath;
             try { File.Move(lyrics, lyricsPath); }
             catch
             {
@@ -213,7 +283,7 @@ public sealed partial class TrackExportService(PlaybackSourceDiscoveryService di
                 throw;
             }
 
-            return;
+            return audioPath;
         }
     }
 }

@@ -49,7 +49,15 @@ public partial class MainWindow : Window
         var title = text[LanguageManager.Keys.ExportTracks];
         _exportingTracks = true;
         using var cancellation = new CancellationTokenSource();
+        TrackExportProgressWindow? progress = null;
         void CancelExport(object? sender, EventArgs args) => cancellation.Cancel();
+        void CloseProgress()
+        {
+            if (progress == null) return;
+            progress.Closed -= CancelExport;
+            if (progress.IsVisible) progress.Close();
+            progress = null;
+        }
         Closed += CancelExport;
         try
         {
@@ -63,20 +71,25 @@ public partial class MainWindow : Window
             var missingLyrics = 0;
             var unsupportedTags = 0;
             var missingArtwork = 0;
-            context.Notifications.Show(text.Format(LanguageManager.Keys.ExportTracksStarted, tracks.Count));
+            var waveFallbacks = 0;
+            progress = new TrackExportProgressWindow();
+            progress.Closed += CancelExport;
+            progress.Show(this);
             for (var index = 0; index < tracks.Count; index++)
             {
                 cancellation.Token.ThrowIfCancellationRequested();
                 var track = tracks[index];
+                progress.BeginTrack(track, index + 1, tracks.Count);
                 int? sequenceNumber = tracks.Count > 1 ? index + 1 : null;
                 try
                 {
                     var result = await Task.Run(() => exporter.ExportAsync(track, directory, quality,
                         options.WriteLyrics, options.WriteTags, cancellation.Token, options.FileNameFormat,
-                        sequenceNumber), cancellation.Token);
+                        sequenceNumber, progress), cancellation.Token);
                     if (result.LyricsMissing) missingLyrics++;
                     if (result.TagsUnsupported) unsupportedTags++;
                     if (result.ArtworkMissing) missingArtwork++;
+                    if (result.WaveFallback) waveFallbacks++;
                 }
                 catch (Exception exception) when (!cancellation.IsCancellationRequested)
                 {
@@ -84,15 +97,18 @@ public partial class MainWindow : Window
                 }
             }
 
+            cancellation.Token.ThrowIfCancellationRequested();
+            CloseProgress();
             var summary = text.Format(LanguageManager.Keys.ExportTracksFinished, tracks.Count - failures.Count,
                 tracks.Count);
-            if (failures.Count == 0 && missingLyrics == 0 && unsupportedTags == 0 && missingArtwork == 0)
+            if (failures.Count == 0 && missingLyrics == 0 && unsupportedTags == 0 && missingArtwork == 0 && waveFallbacks == 0)
             {
                 context.Notifications.Show(summary, NotificationLevel.Success);
                 return;
             }
 
             var details = new List<string> { summary };
+            if (waveFallbacks > 0) details.Add(text.Format(LanguageManager.Keys.ExportWaveFallback, waveFallbacks));
             if (missingLyrics > 0) details.Add(text.Format(LanguageManager.Keys.ExportLyricsMissing, missingLyrics));
             if (unsupportedTags > 0) details.Add(text.Format(LanguageManager.Keys.ExportTagsUnsupported, unsupportedTags));
             if (missingArtwork > 0) details.Add(text.Format(LanguageManager.Keys.ExportArtworkMissing, missingArtwork));
@@ -102,7 +118,7 @@ public partial class MainWindow : Window
                 await new MessageDialog(title, string.Join(Environment.NewLine, details), text[LanguageManager.Keys.OK])
                     .ShowDialog(this);
         }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        catch (Exception) when (cancellation.IsCancellationRequested)
         {
         }
         catch (Exception exception) when (!cancellation.IsCancellationRequested)
@@ -112,6 +128,7 @@ public partial class MainWindow : Window
         finally
         {
             Closed -= CancelExport;
+            CloseProgress();
             _exportingTracks = false;
         }
     }

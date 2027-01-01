@@ -1,6 +1,8 @@
+using System.Buffers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 using LemonNeo.Audio;
 using LemonNeo.Core.Music;
 using LemonNeo.Core.Playback;
@@ -69,7 +71,7 @@ public sealed class PlaybackAudioCache(Func<string> getCacheDirectory, ILogger<P
         }
     }
 
-    public DownloadWriter? Start(ExternalMusicId identifier, HttpPlaybackSource source)
+    public DownloadWriter? Start(ExternalMusicId identifier, HttpPlaybackSource source, AudioEngine? engine = null)
     {
         // Unknown quality must never be cached under the requested quality.
         var quality = source.Quality is { } supplied && supplied != AudioQuality.Automatic && Enum.IsDefined(supplied)
@@ -82,7 +84,7 @@ public sealed class PlaybackAudioCache(Func<string> getCacheDirectory, ILogger<P
             Directory.CreateDirectory(directory);
             return new DownloadWriter(directory, identifier, quality, source.BitrateKbps,
                 actual => GetIndexPath(directory, identifier, actual),
-                AudioExtension(Path.GetExtension(source.Uri.AbsolutePath)), logger);
+                AudioExtension(Path.GetExtension(source.Uri.AbsolutePath)), logger, engine);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -201,9 +203,15 @@ public sealed class PlaybackAudioCache(Func<string> getCacheDirectory, ILogger<P
         private bool _metadataReady;
         private AudioQuality? _quality;
         private long _written;
+        private readonly AudioEngine? _engine;
+        private readonly byte[] _prefix = new byte[12];
+        private Channel<ArraySegment<byte>>? _wave;
+        private bool _publishWave;
+        private volatile bool _aborted;
+        private int _queuedBytes;
 
         internal DownloadWriter(string directory, ExternalMusicId identifier, AudioQuality? quality, int? bitrateKbps,
-            Func<AudioQuality, string> getIndexPath, string extension, ILogger logger)
+            Func<AudioQuality, string> getIndexPath, string extension, ILogger logger, AudioEngine? engine)
         {
             _directory = directory;
             _identifier = identifier;
@@ -212,6 +220,7 @@ public sealed class PlaybackAudioCache(Func<string> getCacheDirectory, ILogger<P
             _getIndexPath = getIndexPath;
             _extension = extension;
             _logger = logger;
+            _engine = engine;
             var temporaryId = Guid.NewGuid().ToString("N");
             _temporaryPath = Path.Combine(directory, temporaryId + ".part");
             _temporaryIndexPath = Path.Combine(directory, temporaryId + ".json.part");
@@ -263,9 +272,26 @@ public sealed class PlaybackAudioCache(Func<string> getCacheDirectory, ILogger<P
                         return;
                     }
 
-                    _file!.Write(chunk);
-                    _hash.AppendData(chunk);
+                    if (_engine != null && _written < _prefix.Length)
+                    {
+                        var take = Math.Min(chunk.Length, _prefix.Length - (int)_written);
+                        chunk[..take].CopyTo(_prefix.AsSpan((int)_written));
+                        _written += take;
+                        chunk = chunk[take..];
+                        if (_written < _prefix.Length) return;
+                        if (_prefix.AsSpan(0, 4).SequenceEqual("RIFF"u8) &&
+                            _prefix.AsSpan(8).SequenceEqual("WAVE"u8))
+                        {
+                            _file!.Dispose();
+                            _file = null;
+                            var queue = _wave = Channel.CreateBounded<ArraySegment<byte>>(new BoundedChannelOptions(2048)
+                                { SingleReader = true });
+                            _ = Task.Run(() => EncodeWaveAsync(queue));
+                        }
+                        WriteBlock(_prefix);
+                    }
                     _written += chunk.Length;
+                    if (!_closed && !chunk.IsEmpty) WriteBlock(chunk);
                 }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
                                                       or ObjectDisposedException)
@@ -273,6 +299,72 @@ public sealed class PlaybackAudioCache(Func<string> getCacheDirectory, ILogger<P
                     Close();
                     _logger.LogWarning(exception, "Could not save downloaded audio. Streaming playback continues.");
                 }
+            }
+        }
+
+        private void WriteBlock(ReadOnlySpan<byte> bytes)
+        {
+            if (_wave == null)
+            {
+                _file!.Write(bytes);
+                _hash.AppendData(bytes);
+                return;
+            }
+
+            // The BASS callback owns the input buffer. Never wait on the encoder in that callback.
+            if (Interlocked.Add(ref _queuedBytes, bytes.Length) > 32 * 1024 * 1024)
+            {
+                Close();
+                return;
+            }
+            var buffer = ArrayPool<byte>.Shared.Rent(bytes.Length);
+            bytes.CopyTo(buffer);
+            if (_wave.Writer.TryWrite(new(buffer, 0, bytes.Length))) return;
+            ArrayPool<byte>.Shared.Return(buffer);
+            Close();
+        }
+
+        private async Task EncodeWaveAsync(Channel<ArraySegment<byte>> queue)
+        {
+            try
+            {
+                using var writer = new WaveFileWriter(_engine, _temporaryPath);
+                await foreach (var bytes in queue.Reader.ReadAllAsync())
+                {
+                    try
+                    {
+                        if (_aborted) return;
+                        writer.Write(bytes.AsSpan());
+                    }
+                    finally
+                    {
+                        ArrayPool<byte>.Shared.Return(bytes.Array!);
+                        Interlocked.Add(ref _queuedBytes, -bytes.Count);
+                    }
+                }
+                if (!_publishWave || _quality is not { } quality) return;
+                writer.Finish();
+                writer.Verify(CancellationToken.None);
+                string digest;
+                long length;
+                using (var file = File.OpenRead(_temporaryPath))
+                {
+                    length = file.Length;
+                    digest = Convert.ToHexStringLower(SHA256.HashData(file));
+                }
+                PublishFile(digest, writer.Encoded ? ".flac" : ".wav", length, quality,
+                    writer.Encoded ? writer.Bitrate(length) : _bitrateKbps);
+            }
+            catch (Exception error)
+            {
+                _logger.LogWarning(error, "Could not cache streamed WAV audio. Playback continues.");
+            }
+            finally
+            {
+                queue.Writer.TryComplete();
+                while (queue.Reader.TryRead(out var unused)) ArrayPool<byte>.Shared.Return(unused.Array!);
+                DeleteTemporary(_temporaryPath);
+                DeleteTemporary(_temporaryIndexPath);
             }
         }
 
@@ -327,19 +419,22 @@ public sealed class PlaybackAudioCache(Func<string> getCacheDirectory, ILogger<P
                 return;
             }
 
+            if (_wave != null)
+            {
+                // Only signal EOF to the worker once length, metadata and download EOF all agree.
+                _publishWave = true;
+                Close();
+                return;
+            }
+
             try
             {
+                if (_engine != null && _written < _prefix.Length) WriteBlock(_prefix.AsSpan(0, (int)_written));
                 var digest = Convert.ToHexStringLower(_hash.GetHashAndReset());
-                var fileName = digest + _extension;
                 _file!.Flush(true);
                 _file.Dispose();
                 _file = null;
-                File.Move(_temporaryPath, Path.Combine(_directory, fileName), true);
-                var entry = JsonSerializer.Serialize(new CacheEntry(FormatVersion, _identifier, quality, _bitrateKbps,
-                    fileName, _written, digest));
-                File.WriteAllText(_temporaryIndexPath, entry);
-                File.Move(_temporaryIndexPath, _getIndexPath(quality), true);
-                _logger.LogInformation("Cached downloaded audio at {Path}.", Path.Combine(_directory, fileName));
+                PublishFile(digest, _extension, _written, quality, _bitrateKbps);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
@@ -349,6 +444,17 @@ public sealed class PlaybackAudioCache(Func<string> getCacheDirectory, ILogger<P
             {
                 Close();
             }
+        }
+
+        private void PublishFile(string digest, string extension, long length, AudioQuality quality, int? bitrate)
+        {
+            var fileName = digest + extension;
+            File.Move(_temporaryPath, Path.Combine(_directory, fileName), true);
+            var entry = JsonSerializer.Serialize(new CacheEntry(FormatVersion, _identifier, quality, bitrate,
+                fileName, length, digest));
+            File.WriteAllText(_temporaryIndexPath, entry);
+            File.Move(_temporaryIndexPath, _getIndexPath(quality), true);
+            _logger.LogInformation("Cached downloaded audio at {Path}.", Path.Combine(_directory, fileName));
         }
 
         private void Close()
@@ -365,6 +471,12 @@ public sealed class PlaybackAudioCache(Func<string> getCacheDirectory, ILogger<P
 
             _file = null;
             _hash.Dispose();
+            if (_wave != null)
+            {
+                _aborted = !_publishWave;
+                _wave.Writer.TryComplete();
+                return; // The worker owns both temporary paths until all handles are closed.
+            }
             DeleteTemporary(_temporaryPath);
             DeleteTemporary(_temporaryIndexPath);
         }
