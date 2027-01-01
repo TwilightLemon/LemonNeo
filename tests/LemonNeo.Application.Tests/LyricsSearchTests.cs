@@ -3,6 +3,7 @@ using LemonNeo.Application.Library;
 using LemonNeo.Application.Lyrics;
 using LemonNeo.Application.Playback;
 using LemonNeo.Core.Playback;
+using LemonNeo.Core.Lyrics;
 using LemonNeo.Application.Providers;
 using LyricsModel = LemonNeo.Core.Lyrics.Lyrics;
 using LemonNeo.Core.Music;
@@ -77,6 +78,30 @@ public sealed class LyricsSearchTests
         Assert.Equal(3, result.Matches.Count);
         Assert.All(result.Matches, match => Assert.True(match.Confidence < .90));
         Assert.Empty(provider.Downloads);
+    }
+
+    [Fact]
+    public async Task CachedSimultaneousVoicesKeepTheirTranslationsAndBackgroundTiming()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var cache = new LyricsCache(() => folder.FullName, NullLogger<LyricsCache>.Instance);
+            var id = new ExternalMusicId("test", "duet", "song-id");
+            var left = new LyricsLine("One", 1000, 2600) { Alignment = LyricsLineAlignment.Left };
+            var right = new LyricsLine("Two", 1000, 3200, BackgroundLine:
+                new LyricsLine("Echo", Words: [new("Echo", 1800, 3100)])) { Alignment = LyricsLineAlignment.Right };
+            var lyrics = new LyricsModel("One\nTwo", Lines: [left, right], TranslationLines:
+                [right with { Text = "乙", BackgroundLine = null }, left with { Text = "甲" }]);
+            await cache.StoreAsync(id, lyrics);
+            var saved = await cache.TryGetAsync(id, default);
+            var rows = LyricsDocument.Create(saved!.Lyrics!);
+            Assert.Equal("甲", Assert.Single(rows[0].Translation).Text);
+            Assert.Equal("乙", Assert.Single(rows[1].Translation).Text);
+            Assert.Equal(LyricsLineAlignment.Right, rows[1].Main.Alignment);
+            Assert.Equal(1800, rows[1].Main.BackgroundLine?.EffectiveStartTimeMs);
+        }
+        finally { folder.Delete(true); }
     }
 
     [Fact]

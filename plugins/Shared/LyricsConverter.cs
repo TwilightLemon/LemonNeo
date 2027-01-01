@@ -71,7 +71,7 @@ internal static partial class LyricsConverter
                                    new LemonLyricsLine(
                                        line.Translations!.GetValueOrDefault("zh") ?? line.Translations!.Values.First(),
                                        line.EffectiveStartTimeMs, line.EffectiveEndTimeMs,
-                                       line.Translations)).ToArray();
+                                       line.Translations) { Alignment = line.Alignment }).ToArray();
         if (qqMusic)
         {
             // Keep the empty row and its timestamp so a missing translation cannot shift later rows.
@@ -143,7 +143,15 @@ internal static partial class LyricsConverter
             line is IFullLineInfo fullInfo ? fullInfo.Pronunciation : null,
             line.SubLine?.Text,
             words,
-            line.SubLine is { } background ? ConvertLine(background) : null);
+            line.SubLine is { } background ? ConvertLine(background) : null)
+        {
+            Alignment = line.LyricsAlignment switch
+            {
+                LyricsAlignment.Left => LyricsLineAlignment.Left,
+                LyricsAlignment.Right => LyricsLineAlignment.Right,
+                _ => LyricsLineAlignment.Unspecified
+            }
+        };
     }
 
     private static bool IsEmptyQqTranslation(string text)

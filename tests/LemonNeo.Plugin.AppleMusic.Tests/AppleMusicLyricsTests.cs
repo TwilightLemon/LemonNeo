@@ -4,6 +4,7 @@ using LemonNeo.Abstractions.Providers;
 using LemonNeo.Application.Lyrics;
 using LemonNeo.Application.Providers;
 using LemonNeo.Core.Exceptions;
+using LemonNeo.Core.Lyrics;
 using LemonNeo.Core.Music;
 using Xunit;
 
@@ -77,6 +78,33 @@ public sealed partial class AppleMusicTests
         Assert.Equal(document.Text, playback.Lyrics?.Text);
         Assert.Equal(MusicCacheIdentity.Normalize(match.Id), playback.ResolvedId);
         Assert.Equal(1, handler.Bootstraps);
+        await plugin.ShutdownAsync(default);
+    }
+
+    [Fact]
+    public async Task TtmlPreservesDuetAlignmentAndIndependentBackingVocals()
+    {
+        var (plugin, handler, _) = await SignedInAsync();
+        handler.Catalog = _ => LyricsJson(syllables: """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+              <head><metadata>
+                <ttm:agent xml:id="v1" type="person"/><ttm:agent xml:id="v2" type="person"/>
+              </metadata></head>
+              <body><div>
+                <p ttm:agent="v1" begin="1.0" end="3.0">First</p>
+                <p ttm:agent="v2"><span begin="2.5" end="4.0">Second</span><span ttm:role="x-bg"><span begin="3.0" end="4.5">Echo</span></span></p>
+                <p ttm:agent="v1" begin="4.0" end="5.0">Last</p>
+              </div></body>
+            </tt>
+            """);
+        var document = await plugin.GetLyricsAsync(LyricsId);
+        Assert.Equal([LyricsLineAlignment.Left, LyricsLineAlignment.Right, LyricsLineAlignment.Left],
+            document!.Lines!.Select(line => line.Alignment));
+        var background = Assert.IsType<LyricsLine>(document.Lines![1].BackgroundLine);
+        Assert.Equal(LyricsLineAlignment.Right, background.Alignment);
+        Assert.Equal("Echo", background.Text);
+        Assert.Equal(3000, background.EffectiveStartTimeMs);
+        Assert.Equal(4500, background.EffectiveEndTimeMs);
         await plugin.ShutdownAsync(default);
     }
 

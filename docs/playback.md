@@ -219,6 +219,12 @@ and parsing stay inside the plugin.
 
 ### Desktop lyric presentation
 
+In the scrolling lyrics view, **Center** keeps all voices centered. **Left** follows
+per-line vocalist alignment when supplied, with unmarked lines on the left. Translations
+and pronunciation follow the lead. Backing vocals use their own timing, smaller text
+and optional translation. Clicking the backing vocal seeks to its own start. Overlapping
+voices can highlight together without changing the lead used for scrolling.
+
 See [Folia lyric animations](folia-lyrics.md) for the scene list, engine and preview harness.
 
 The main Lyrics page opens a separate effects window. The main page and floating desktop

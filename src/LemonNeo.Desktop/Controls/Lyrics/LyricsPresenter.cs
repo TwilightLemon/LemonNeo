@@ -411,16 +411,16 @@ public sealed partial class LyricsPresenter : UserControl
             change.Property == LyricFontFamiliesProperty || change.Property == FontFamilyProperty ||
             change.Property == ReachedBrushProperty || change.Property == UnreachedBrushProperty ||
             change.Property == TextAlignmentProperty || change.Property == ShowRomanizationProperty ||
-            change.Property == ShowTranslationProperty ||
+            change.Property == ShowTranslationProperty || change.Property == SubTextOpacityProperty ||
             change.Property == BoldLyricsProperty || change.Property == ReduceMotionProperty ||
             change.Property == LongWordDurationMultiplierProperty)
         {
             _transition.ReduceMotion = ReduceMotion;
             UpdateAppearance();
-            if (_stage is { IsVisible: true })
+            if (_stage is { IsVisible: true } || _voices.Count > 0)
             {
                 UpdatePosition(LivePosition, false);
-                _stage.InvalidateVisual();
+                _stage?.InvalidateVisual();
             }
             RequestCenter();
             if (ReduceMotion)
@@ -470,6 +470,9 @@ public sealed partial class LyricsPresenter : UserControl
         IsFollowing = true;
         _follow.IsVisible = false;
         var document = Document is { } lyrics ? LyricsDocument.Create(lyrics) : [];
+        // Only multi-voice documents need concurrent highlighting for overlapping leads.
+        _hasAlternatingVoices = document.Any(row => row.Main.Alignment == LyricsLineAlignment.Right ||
+                                                    row.Main.BackgroundLine?.Alignment == LyricsLineAlignment.Right);
         // An empty timestamp can mark the end of a sung line. Keep its time but
         // never use the empty row itself as the desktop preview.
         static bool IsEndCue(LyricDocumentRow row) =>
@@ -500,7 +503,7 @@ public sealed partial class LyricsPresenter : UserControl
                     .Select(w => (w.StartTimeMs, w.EndTimeMs)).ToHashSet()
             };
             var romanization = new LyricText { EnableWordAnimation = false };
-            var translation = new LyricText { Opacity = SubTextOpacity };
+            var translation = new LyricText();
             foreach (var text in new[] { main, romanization, translation })
             {
                 text.TextWrapping = IsCompact ? TextWrapping.NoWrap : TextWrapping.Wrap;
@@ -516,23 +519,14 @@ public sealed partial class LyricsPresenter : UserControl
             panel.Children.Add(Wrap(UsesVerticalLayout ? translation : romanization));
             panel.Children.Add(Wrap(main));
             panel.Children.Add(Wrap(UsesVerticalLayout ? romanization : translation));
+            var background = AddBackground(row.Main, panel, Wrap);
             double? preview = main.LineStartTimeMs;
             if (IsCompact && preview is { } start && _rows.Count > 0 && _rows[^1].Main.LineStartTimeMs is { } previous)
-                preview = LyricLineTransition.PreviewStart(previous, _rows[^1].Main.LineEndTimeMs, start);
-            var controls = new RowControls(row, panel, main, romanization, translation)
+                preview = LyricLineTransition.PreviewStart(previous, _rows[^1].VocalEndTimeMs, start);
+            var controls = new RowControls(row, panel, main, romanization, translation, background)
                 { NextStartTimeMs = nextStart, PreviewStartMs = preview };
-            panel.Tapped += async (_, e) =>
-            {
-                if (!CanSeekToRow(controls, out var position)) return;
-                e.Handled = true;
-                await SeekToLineAsync(position);
-            };
-            panel.KeyDown += async (_, e) =>
-            {
-                if (e.Key is not (Key.Enter or Key.Space) || !CanSeekToRow(controls, out var position)) return;
-                e.Handled = true;
-                await SeekToLineAsync(position);
-            };
+            AttachSeek(panel, main.LineStartTimeMs);
+            if (background is not null) AttachSeek(background.Text, background.Text.LineStartTimeMs);
             AutomationProperties.SetName(panel, row.Main.Text);
             _rows.Add(controls);
             // Physical column order is right-to-left; text shaping keeps its own script direction.
@@ -542,6 +536,7 @@ public sealed partial class LyricsPresenter : UserControl
         }
 
         if (!IsCompact) _lines.Children.Add(_bottomSpace);
+        BuildVocalTimeline();
         _timedRows = _rows.Select((r, i) => (Index: i, Start: r.Source.Main.EffectiveStartTimeMs))
             .Where(r => r.Start is not null).Select(r => (r.Index, r.Start!.Value)).ToArray();
         _empty.IsVisible = _rows.Count == 0;
@@ -570,9 +565,12 @@ public sealed partial class LyricsPresenter : UserControl
             row.Main.FontSize = FontSize;
             row.Romanization.FontSize = FontSize * .72;
             row.Translation.FontSize = FontSize * .78;
+            row.Translation.Opacity = SubTextOpacity;
             row.Main.FontWeight = row.Romanization.FontWeight =
                 row.Translation.FontWeight = BoldLyrics ? FontWeight.Bold : FontWeight.Normal;
-            row.Main.TextAlignment = row.Romanization.TextAlignment = row.Translation.TextAlignment = TextAlignment;
+            row.Main.TextAlignment = row.Romanization.TextAlignment = row.Translation.TextAlignment =
+                VocalAlignment(row.Source.Main.Alignment, TextAlignment);
+            if (row.Background is { } background) StyleBackground(background, row.Main);
             row.Main.Foreground = row.Romanization.Foreground = UnreachedBrush ?? Foreground;
             row.Translation.Foreground = Foreground;
             row.Main.ReachedBrush = row.Romanization.ReachedBrush = ReachedBrush;
@@ -670,11 +668,13 @@ public sealed partial class LyricsPresenter : UserControl
 
         if (IsCompact) UpdateDesktopFade(position);
         else UpdateStageVisibility(index);
+        UpdateVocals(position, index >= 0 && _stage?.IsVisible != true);
         if (index < 0) return;
         var row = _rows[index];
         row.Main.PositionMilliseconds = row.Romanization.PositionMilliseconds = position;
         // Preserve the final highlight while the completed line fades out.
-        row.Main.IsHighlighted = singing && _stage?.IsVisible != true;
+        row.Main.IsHighlighted = singing && _stage?.IsVisible != true &&
+            (row.Background is null && !_hasAlternatingVoices || row.Main.LineEndTimeMs is not { } end || position < end);
         UpdateAuxiliary(row, position);
         UpdateLinePosition(row.Main, row.Source.Main, row, position);
         if (_stage is { IsVisible: true })
@@ -692,7 +692,7 @@ public sealed partial class LyricsPresenter : UserControl
             var row = _rows[CurrentIndex];
             var boundary = row.NextStartTimeMs ?? (DurationMilliseconds > 0
                 ? Timing.ToLyricsMilliseconds(DurationMilliseconds) : double.PositiveInfinity);
-            opacity = LyricLineTransition.Opacity(position, start, row.Main.LineEndTimeMs, boundary, row.PreviewStartMs);
+            opacity = LyricLineTransition.Opacity(position, start, row.VocalEndTimeMs, boundary, row.PreviewStartMs);
         }
 
         // Fade the complete block without changing the desktop window's measured size.
@@ -760,7 +760,8 @@ public sealed partial class LyricsPresenter : UserControl
         viewport.EndTimeMilliseconds = end;
         viewport.Words = source?.Words;
         viewport.PositionMilliseconds = position;
-        viewport.IsActive = !IsStopped && row.Main.IsHighlighted;
+        viewport.IsActive = !IsStopped && (row.Background is { } background &&
+            (text == background.Text || text == background.Translation) ? background.Text.IsHighlighted : row.Main.IsHighlighted);
     }
 
     private void UpdateVisibility(RowControls row)
@@ -857,11 +858,29 @@ public sealed partial class LyricsPresenter : UserControl
         CenterCurrentLine(true);
     }
 
-    private bool CanSeekToRow(RowControls row, out double position)
+    private void AttachSeek(Control target, int? start)
     {
-        position = Math.Max(0, row.Source.Main.EffectiveStartTimeMs ?? 0);
-        return !IsCompact && CanSeek && row.Source.Main.EffectiveStartTimeMs is not null &&
-               SeekCommand?.CanExecute(position) == true;
+        target.Tapped += async (_, e) =>
+        {
+            if (!CanSeekToTime(start, out var position)) return;
+            e.Handled = true;
+            await SeekToLineAsync(position);
+        };
+        target.KeyDown += async (_, e) =>
+        {
+            if (e.Key is not (Key.Enter or Key.Space) || !CanSeekToTime(start, out var position)) return;
+            e.Handled = true;
+            await SeekToLineAsync(position);
+        };
+    }
+
+    private bool CanSeekToRow(RowControls row, out double position) =>
+        CanSeekToTime(row.Source.Main.EffectiveStartTimeMs, out position);
+
+    private bool CanSeekToTime(int? start, out double position)
+    {
+        position = Math.Max(0, start ?? 0);
+        return !IsCompact && CanSeek && start is not null && SeekCommand?.CanExecute(position) == true;
     }
 
     private void UpdateSeekTargets()
@@ -871,6 +890,11 @@ public sealed partial class LyricsPresenter : UserControl
             var enabled = CanSeekToRow(row, out _);
             row.Panel.Cursor = enabled ? _seekCursor : Cursor.Default;
             row.Panel.Focusable = enabled;
+            if (row.Background is { } background)
+            {
+                background.Text.Focusable = CanSeekToTime(background.Text.LineStartTimeMs, out _);
+                background.Text.Cursor = background.Text.Focusable ? _seekCursor : Cursor.Default;
+            }
         }
     }
 
@@ -976,8 +1000,11 @@ public sealed partial class LyricsPresenter : UserControl
         StackPanel Panel,
         LyricText Main,
         LyricText Romanization,
-        TextBlock Translation)
+        TextBlock Translation,
+        BackgroundControls? Background)
     {
+        public int? VocalEndTimeMs => Background?.Text.LineEndTimeMs is { } end &&
+            (Main.LineEndTimeMs is null || end > Main.LineEndTimeMs) ? end : Main.LineEndTimeMs;
         public LyricsLine? CurrentRomanization { get; set; }
         public int? NextStartTimeMs { get; init; }
         public double? PreviewStartMs { get; init; }

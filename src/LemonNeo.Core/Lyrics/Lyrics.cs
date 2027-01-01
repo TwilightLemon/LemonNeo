@@ -8,6 +8,9 @@ namespace LemonNeo.Core.Lyrics;
 /// </summary>
 public sealed record LyricsWord(string Text, int StartTimeMs, int EndTimeMs);
 
+/// <summary>Per-line placement supplied by the lyric source. Unspecified follows the viewer's preference.</summary>
+public enum LyricsLineAlignment { Unspecified, Left, Right }
+
 public sealed record LyricsLine(
     string Text,
     int? StartTimeMs = null,
@@ -18,6 +21,7 @@ public sealed record LyricsLine(
     IReadOnlyList<LyricsWord>? Words = null,
     LyricsLine? BackgroundLine = null)
 {
+    public LyricsLineAlignment Alignment { get; init; }
     public bool IsWordSynchronized => Words is { Count: > 0 };
     public int? EffectiveStartTimeMs => StartTimeMs ?? Words?.MinBy(word => word.StartTimeMs)?.StartTimeMs;
     public int? EffectiveEndTimeMs => EndTimeMs ?? Words?.MaxBy(word => word.EndTimeMs)?.EndTimeMs;
