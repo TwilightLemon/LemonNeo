@@ -56,3 +56,9 @@ public interface ICatalogProvider
     Task<AlbumDetail?> GetAlbumAsync(string albumId, CancellationToken cancellationToken = default);
     Task<Artist?> GetArtistAsync(string artistId, CancellationToken cancellationToken = default);
 }
+
+/// <summary>Optional platform policy for inferred matches. Direct navigation and manual search bypass it.</summary>
+public interface IAutomaticArtistFilter
+{
+    bool AcceptArtist(Artist candidate);
+}

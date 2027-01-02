@@ -2,11 +2,15 @@
     xmlns="https://github.com/avaloniaui"
     xmlns:i18n="using:LemonNeo.Desktop.Services"
     xmlns:mouseWheel="using:MouseWheelScrolling"
+    xmlns:sharedControls="using:LemonNeo.Desktop.Controls.Shared"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Style Selector="Window">
         <Setter Property="Background" Value="{DynamicResource Brush.Canvas}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
         <Setter Property="FontSize" Value="{DynamicResource Font.Body}" />
+    </Style>
+    <Style Selector="sharedControls|SourceIcon">
+        <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
     </Style>
     <Style Selector=":is(ScrollViewer)">
         <Setter Property="mouseWheel:SmoothMouseWheel.IsEnabled" Value="{DynamicResource Motion.SmoothMouseWheel}" />

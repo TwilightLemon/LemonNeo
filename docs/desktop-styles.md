@@ -34,4 +34,4 @@
 - 有固定操作栏时，操作栏使用 `Space.PlaybackFooterInset`，列表同时加 `hasFooter`。操作栏可隐藏时，将 `Classes.hasFooter` 与操作栏的可见性绑定到同一条件。
 - 下拉框、自动补全、文本框、弹窗和队列抽屉内部的滚动区保持自身布局。避免通过页面祖先选择器批量修改后代滚动区，弹层内容也可能沿逻辑树匹配该选择器。
 
-运行 `dotnet test tests/LemonNeo.Desktop.Tests --filter FullyQualifiedName~PageStyleTests` 可用实际主窗口和应用主题验证这些边界。
+在实际主窗口中切换应用主题，检查滚动区底部、固定操作栏和弹层的布局。

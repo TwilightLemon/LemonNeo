@@ -58,7 +58,11 @@
                             SelectedItem="{Binding SelectedSource}">
                             <ComboBox.ItemTemplate>
                                 <DataTemplate x:DataType="searchVm:SearchSourceOption">
-                                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                    <StackPanel Orientation="Horizontal" Spacing="7">
+                                        <sharedControls:SourceIcon Icon="{Binding Icon}"
+                                                                   Width="16" Height="16" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
                                 </DataTemplate>
                             </ComboBox.ItemTemplate>
                         </ComboBox>

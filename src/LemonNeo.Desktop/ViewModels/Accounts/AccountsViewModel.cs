@@ -290,7 +290,7 @@ public sealed partial class AccountsViewModel : PageViewModel
     private void RefreshServices()
     {
         var providers = _host.Get<IProviderRegistry>().Providers.Where(p => p is IAuthenticationProvider).ToArray();
-        var options = providers.Select(p => new ProviderOption(p.Id, p.Descriptor.Name)).ToArray();
+        var options = providers.Select(p => new ProviderOption(p.Id, p.Descriptor.Name, _host.Get<IMusicPlatformRegistry>().GetPlatform(p.Id)?.Icon)).ToArray();
         var selectedId = SelectedService?.Id
                          ?? providers.FirstOrDefault(p => p is IAuthenticationProvider { State.IsAuthenticated: true })
                              ?.Id;

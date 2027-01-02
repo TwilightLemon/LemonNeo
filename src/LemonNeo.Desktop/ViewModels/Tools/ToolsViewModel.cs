@@ -149,10 +149,11 @@ public sealed partial class ToolsViewModel : PageViewModel
             Capability(provider is IAuthenticationProvider, "CapabilityAuthentication");
             Capability(provider is IPlaylistExportProvider, "CapabilityPlaylistExport");
             var details = new List<PluginDetail>();
-            if (provider is ISearchProvider search)
+            var scopes = _host.Get<SearchService>().GetNamespaces(provider);
+            if (provider is ISearchProvider)
                 details.Add(new PluginDetail(_text[LanguageManager.Keys.SearchSources],
-                    string.Join(", ", NormalizeNamespaces(search.SearchNamespaces))));
-            var metadataNamespaces = MetadataService.GetSourceNamespaces(provider);
+                    string.Join(", ", NormalizeNamespaces(scopes))));
+            var metadataNamespaces = _host.Get<MetadataService>().GetSourceNamespaces(provider);
             if (metadataNamespaces.Count > 0)
                 details.Add(new PluginDetail(_text[LanguageManager.Keys.MetadataSources],
                     string.Join(", ", NormalizeNamespaces(metadataNamespaces))));
@@ -176,7 +177,7 @@ public sealed partial class ToolsViewModel : PageViewModel
             };
             groups[category].Add(new PluginInformation(provider.Descriptor.Name, provider.Id,
                 provider.Descriptor.Description,
-                GetPluginSummary(plugin), capabilities, GetSupportedNamespaces(provider),
+                GetPluginSummary(plugin), capabilities, GetSupportedNamespaces(provider, scopes),
                 playable is null ? [] : GetPlayableNamespaces(playable), details));
         }
 
@@ -253,10 +254,9 @@ public sealed partial class ToolsViewModel : PageViewModel
         ];
     }
 
-    private static IReadOnlyList<string> GetSupportedNamespaces(IMusicProvider provider)
+    private static IReadOnlyList<string> GetSupportedNamespaces(IMusicProvider provider, IReadOnlyList<string> scopes)
     {
-        var namespaces = new List<string>();
-        if (provider is ISearchProvider search) namespaces.AddRange(search.SearchNamespaces);
+        var namespaces = new List<string>(scopes);
         if (provider is ILyricsProvider lyrics) namespaces.AddRange(lyrics.AcceptedIdSchemes.Select(s => s.Namespace));
         if (provider is IPlaybackProvider playback)
             namespaces.AddRange(playback.AcceptedIdSchemes.Select(s => s.Namespace));

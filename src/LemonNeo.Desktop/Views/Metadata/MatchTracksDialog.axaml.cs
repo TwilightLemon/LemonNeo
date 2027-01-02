@@ -29,19 +29,23 @@ public partial class MatchTracksDialog : Window
         _context = context;
         _playlistId = playlist.Id;
         var loader = context.Host.Get<ArtworkService>();
-        _rows = items.Select(item => new MatchTrackDraft(item.Id, item.Track, context.Text, loader, Refresh)).ToArray();
+        var providers = context.Host.Get<IProviderRegistry>();
+        string SourceName(string id) => SourceNameResolver.Resolve(id, providers);
+        _rows = items.Select(item =>
+            new MatchTrackDraft(item.Id, item.Track, context.Text, loader, Refresh, SourceName)).ToArray();
         Tracks.ItemsSource = _rows;
         Tracks.SelectedIndex = 0;
         PlaylistLabel.Text = playlist.Name;
         Summary.Text = context.Text.Format("SelectedTrackCount", _rows.Length);
 
-        foreach (var source in MetadataSourceOption.Create(context.Host.Get<IProviderRegistry>(),
+        foreach (var source in context.Host.Get<MetadataService>().GetSources(
                      context.Host.Get<IPlaybackSourceProviderRegistry>()))
         {
             var missing = _rows.Count(row => !MetadataService.HasPlatformId(row.Original, source.Namespace));
             var check = new CheckBox
             {
-                Content = source.Namespace, IsChecked = missing > 0 && source.IsSelected,
+                Content = SourceName(source.Namespace),
+                Tag = source.Namespace, IsChecked = missing > 0 && source.Selected,
                 IsEnabled = missing > 0, HorizontalAlignment = HorizontalAlignment.Stretch
             };
             var count = new TextBlock
@@ -96,7 +100,7 @@ public partial class MatchTracksDialog : Window
 
     private async void OnSearch(object? sender, RoutedEventArgs args)
     {
-        var targets = _sources.Where(c => c.IsChecked == true).Select(c => (string)c.Content!).ToArray();
+        var targets = _sources.Where(c => c.IsChecked == true).Select(c => (string)c.Tag!).ToArray();
         if (targets.Length == 0 || _search is not null || Review.IsVisible) return;
         using var search = new CancellationTokenSource();
         _search = search;

@@ -1,0 +1,206 @@
+<UserControl
+    x:Class="LemonNeo.Desktop.Views.Library.LibraryChartsPanel"
+    x:DataType="vm:LibraryChartsViewModel"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:converters="using:Avalonia.Data.Converters"
+    xmlns:i18n="using:LemonNeo.Desktop.Services"
+    xmlns:vm="using:LemonNeo.Desktop.ViewModels.Library"
+    xmlns:shared="using:LemonNeo.Desktop.Controls.Shared"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <DataTemplate x:Key="RankingArt" x:DataType="vm:HomeRankingRow">
+            <Grid>
+                <shared:Artwork Name="Picture" Classes.portrait="{Binding IsArtist}" Classes.cover="{Binding !IsArtist}"
+                                Loader="{Binding Loader}" SourceUri="{Binding Artwork}" DeferOffscreen="True" />
+                <Border CornerRadius="64" IsVisible="{Binding IsArtist}">
+                    <Panel IsVisible="{Binding #Picture.Source, Converter={x:Static converters:ObjectConverters.IsNull}}">
+                        <Border Background="{DynamicResource Brush.Surface}" CornerRadius="64" />
+                        <Border Background="{DynamicResource Brush.AccentSoft}" CornerRadius="64" />
+                        <TextBlock Text="{Binding Initial}" Classes="initial" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   FontWeight="SemiBold" Foreground="{DynamicResource Brush.AccentText}" />
+                    </Panel>
+                </Border>
+                <Border Classes="playHint" CornerRadius="7" Background="#70000000" IsHitTestVisible="False"
+                        IsVisible="{Binding !IsArtist}">
+                    <Path Data="{StaticResource Icon.Playback.Play}" Fill="White" Stretch="Uniform" Width="15" Height="15"
+                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+            </Grid>
+        </DataTemplate>
+        <DataTemplate x:Key="RankingLeader" x:DataType="vm:HomeRankingRow">
+            <Border Name="RankingBanner" CornerRadius="{DynamicResource Radius.Card}" ClipToBounds="True"
+                    Background="{DynamicResource Brush.AccentSoft}" Height="104" Margin="0,0,0,5">
+                <Grid Background="{DynamicResource Brush.PlaybackRow}">
+                    <Button Classes="ghost ranking" Classes.playRank="{Binding !IsArtist}" Command="{Binding Open}"
+                            CornerRadius="{DynamicResource Radius.Card}" AutomationProperties.Name="{Binding Name}">
+                        <Grid ColumnDefinitions="*,0.65*">
+                            <StackPanel Spacing="3" Margin="18,0,4,0" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Name}" FontWeight="Bold" FontSize="20"
+                                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
+                                <TextBlock Text="{Binding Subtitle}" Classes="muted" IsVisible="{Binding !IsArtist}"
+                                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Subtitle}" />
+                                <TextBlock Text="{Binding Count}" Foreground="{DynamicResource Brush.AccentText}" FontWeight="SemiBold" />
+                            </StackPanel>
+                            <Grid Grid.Column="1" Width="80" Height="80" VerticalAlignment="Center" HorizontalAlignment="Center">
+                                <Grid IsVisible="{Binding IsArtist}" IsHitTestVisible="False">
+                                    <Ellipse Margin="-35" Stroke="{DynamicResource Brush.Accent}" Opacity="0.10" StrokeThickness="15" />
+                                    <Ellipse Margin="-20" Stroke="{DynamicResource Brush.Accent}" Opacity="0.22" StrokeThickness="14" />
+                                    <Ellipse Margin="-3" Fill="{DynamicResource Brush.SurfaceRaised}" />
+                                </Grid>
+                                <Grid IsVisible="{Binding !IsArtist}" Margin="22,2,-18,2" IsHitTestVisible="False">
+                                    <Ellipse Fill="#1C1C23" />
+                                    <Ellipse Margin="4" Stroke="#42424A" />
+                                    <Ellipse Margin="8" Stroke="#373740" StrokeThickness="2" />
+                                    <Ellipse Margin="13" Stroke="#41414B" />
+                                    <Path Fill="#2AFFFFFF" Data="M38 38L72 21A38 38 0 0 1 75 46Z" />
+                                </Grid>
+                                <Border Background="{DynamicResource Brush.SurfaceRaised}" CornerRadius="7"
+                                        IsVisible="{Binding !IsArtist}" BoxShadow="0 3 8 0 #26000000" />
+                                <ContentControl Classes="leaderArt" Content="{Binding}" ContentTemplate="{StaticResource RankingArt}" />
+                            </Grid>
+                        </Grid>
+                    </Button>
+                </Grid>
+            </Border>
+        </DataTemplate>
+        <DataTemplate x:Key="RankingRow" x:DataType="vm:HomeRankingRow">
+            <Button Classes="ghost ranking" Classes.playRank="{Binding !IsArtist}" Command="{Binding Open}"
+                    Margin="0,0,6,0" AutomationProperties.Name="{Binding Name}">
+                <Grid ColumnDefinitions="Auto,38,*,Auto" MinHeight="52">
+                    <TextBlock Text="{Binding Rank}" Classes="muted" MinWidth="36" Padding="5,0" TextAlignment="Center" VerticalAlignment="Center" />
+                    <ContentControl Grid.Column="1" Width="38" Height="38" VerticalAlignment="Center"
+                                    Content="{Binding}" ContentTemplate="{StaticResource RankingArt}" />
+                    <StackPanel Grid.Column="2" Margin="12,0" VerticalAlignment="Center" Spacing="2">
+                        <TextBlock Text="{Binding Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
+                        <TextBlock Text="{Binding Subtitle}" Classes="caption" TextTrimming="CharacterEllipsis"
+                                   IsVisible="{Binding !IsArtist}" ToolTip.Tip="{Binding Subtitle}" />
+                    </StackPanel>
+                    <Border Grid.Column="3" Classes.plays="{Binding !IsArtist}" VerticalAlignment="Center" Padding="9,3" CornerRadius="14">
+                        <TextBlock Text="{Binding Count}" FontWeight="Medium" />
+                    </Border>
+                </Grid>
+            </Button>
+        </DataTemplate>
+        <DataTemplate x:Key="SourceRow" x:DataType="vm:HomeSourceRow">
+            <Grid ColumnDefinitions="36,*,Auto" ColumnSpacing="14" MinHeight="60" Margin="8,0,14,0">
+                <shared:SourceIcon Icon="{Binding Icon}" Width="36" Height="36" VerticalAlignment="Center" />
+                <Grid Grid.Column="1" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8"
+                      RowSpacing="7" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
+                    <TextBlock Grid.Column="1" Classes="muted" Text="{Binding Percentage}" />
+                    <ProgressBar Grid.Row="1" Grid.ColumnSpan="2" Maximum="1" Value="{Binding Fraction, Mode=OneWay}"
+                                 Background="{DynamicResource Brush.AccentSoft}" Foreground="{DynamicResource Brush.Accent}"
+                                 CornerRadius="3" />
+                </Grid>
+                <TextBlock Grid.Column="2" MinWidth="62" TextAlignment="Right" VerticalAlignment="Center"
+                           FontWeight="Medium" Text="{Binding Count}" />
+            </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
+    <UserControl.Styles>
+        <Style Selector="shared|Artwork.portrait">
+            <Setter Property="CornerRadius" Value="64" />
+        </Style>
+        <Style Selector="shared|Artwork.cover">
+            <Setter Property="CornerRadius" Value="7" />
+        </Style>
+        <Style Selector="ContentControl.leaderArt TextBlock.initial">
+            <Setter Property="FontSize" Value="26" />
+        </Style>
+        <Style Selector="Button.ranking">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="0" />
+        </Style>
+        <Style Selector="Button.ranking:pointerover, Button.ranking:focus-visible">
+            <Setter Property="Background" Value="{DynamicResource Brush.NeutralHover}" />
+        </Style>
+        <Style Selector="Border.playHint">
+            <Setter Property="Opacity" Value="0" />
+        </Style>
+        <Style Selector="Button.playRank:pointerover Border.playHint, Button.playRank:focus-visible Border.playHint">
+            <Setter Property="Opacity" Value="1" />
+        </Style>
+        <Style Selector="Border.plays">
+            <Setter Property="Background" Value="{DynamicResource Brush.AccentSoft}" />
+        </Style>
+        <Style Selector="Border.plays TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource Brush.AccentText}" />
+        </Style>
+        <Style Selector="Button.provider">
+            <Setter Property="Padding" Value="8,6" />
+            <Setter Property="Foreground" Value="{DynamicResource Brush.TextSecondary}" />
+        </Style>
+        <Style Selector="Button.provider.active">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource Brush.Text}" />
+        </Style>
+    </UserControl.Styles>
+    <StackPanel Spacing="10">
+        <Grid Name="RankingHeader" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <WrapPanel VerticalAlignment="Center">
+                <TextBlock Classes="section" Text="{Translate {x:Static i18n:LanguageManager+Keys.HomeStatistics}}"
+                           Margin="0,0,12,0" VerticalAlignment="Center" />
+                <Grid>
+                    <Button Classes="ghost provider" Classes.active="{Binding IsTabArtists}"
+                            Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:HomeStatTab.Artists}"
+                            Content="{Translate {x:Static i18n:LanguageManager+Keys.HomeArtists}}" />
+                    <Border IsVisible="{Binding IsTabArtists}" Height="3" Width="22" CornerRadius="2"
+                            Background="{DynamicResource Brush.Accent}" VerticalAlignment="Bottom"
+                            HorizontalAlignment="Center" IsHitTestVisible="False" />
+                </Grid>
+                <Grid>
+                    <Button Classes="ghost provider" Classes.active="{Binding IsTabTopTracks}"
+                            Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:HomeStatTab.TopTracks}"
+                            Content="{Translate {x:Static i18n:LanguageManager+Keys.HomeTopTracks}}" />
+                    <Border IsVisible="{Binding IsTabTopTracks}" Height="3" Width="22" CornerRadius="2"
+                            Background="{DynamicResource Brush.Accent}" VerticalAlignment="Bottom"
+                            HorizontalAlignment="Center" IsHitTestVisible="False" />
+                </Grid>
+                <Grid>
+                    <Button Classes="ghost provider" Classes.active="{Binding IsTabSources}"
+                            Command="{Binding SelectTabCommand}" CommandParameter="{x:Static vm:HomeStatTab.Sources}"
+                            Content="{Translate {x:Static i18n:LanguageManager+Keys.HomeSources}}" />
+                    <Border IsVisible="{Binding IsTabSources}" Height="3" Width="22" CornerRadius="2"
+                            Background="{DynamicResource Brush.Accent}" VerticalAlignment="Bottom"
+                            HorizontalAlignment="Center" IsHitTestVisible="False" />
+                </Grid>
+            </WrapPanel>
+            <Button Grid.Column="1" Classes="ghost compact" Command="{Binding ToggleCommand}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="{Binding ToggleLabel}" />
+                    <Path Classes="icon small expand" Classes.expanded="{Binding IsExpanded}" Data="{StaticResource Icon.Forward}" />
+                </StackPanel>
+            </Button>
+        </Grid>
+        <StackPanel IsVisible="{Binding IsExpanded}">
+            <ContentControl Content="{Binding Leader}" ContentTemplate="{StaticResource RankingLeader}"
+                            IsVisible="{Binding Leader, Converter={x:Static converters:ObjectConverters.IsNotNull}}" />
+            <ItemsControl ItemsSource="{Binding RunnersUp}" ItemTemplate="{StaticResource RankingRow}" />
+            <ItemsControl IsVisible="{Binding IsTabSources}" ItemsSource="{Binding Sources}" ItemTemplate="{StaticResource SourceRow}" />
+            <TextBlock Classes="muted" Text="{Binding EmptyRanking}" IsVisible="{Binding ShowEmptyRanking}"
+                       HorizontalAlignment="Center" Margin="8,32" TextWrapping="Wrap" />
+            <TextBlock Classes="caption" Margin="6,10,6,0" TextWrapping="Wrap" IsVisible="{Binding IsTabSources}"
+                       Text="{Binding SourceSummary}" />
+            <WrapPanel HorizontalAlignment="Center" Margin="0,8,0,0" IsVisible="{Binding ShowPages}">
+                <Button Classes="ghost compact" Command="{Binding FirstPageCommand}" Click="OnPageClick"
+                        IsVisible="{Binding HasPrevious}" IsEnabled="{Binding HasPrevious}">
+                    <Panel>
+                        <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.HomeRankingFirst}}"
+                                   IsVisible="{Binding !HasNewRanking}" />
+                        <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.HomeRankingUpdate}}"
+                                   IsVisible="{Binding HasNewRanking}" Foreground="{DynamicResource Brush.AccentText}" />
+                    </Panel>
+                </Button>
+                <Button Classes="ghost compact" Command="{Binding PreviousPageCommand}" Click="OnPageClick"
+                        IsEnabled="{Binding HasPrevious}" Content="{Translate {x:Static i18n:LanguageManager+Keys.HomeRankingPrevious}}" />
+                <TextBlock Text="{Binding PageLabel}" Classes="muted" VerticalAlignment="Center" Margin="12,0" />
+                <Button Classes="ghost compact" Command="{Binding NextPageCommand}" Click="OnPageClick"
+                        IsEnabled="{Binding HasNext}" Content="{Translate {x:Static i18n:LanguageManager+Keys.HomeRankingNext}}" />
+            </WrapPanel>
+            <TextBlock Classes="muted" Margin="6,6,6,0" TextWrapping="Wrap" IsVisible="{Binding ShowCountError}"
+                       Text="{Translate {x:Static i18n:LanguageManager+Keys.HomeCountError}}" />
+        </StackPanel>
+    </StackPanel>
+</UserControl>

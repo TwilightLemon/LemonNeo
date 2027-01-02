@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using LemonNeo.Core.Music;
 using LemonNeo.Desktop.Controls.Navigation;
 using LemonNeo.Desktop.ViewModels.Accounts;
 using LemonNeo.Desktop.ViewModels.Catalog;
@@ -122,6 +123,11 @@ public sealed partial class DesktopNavigation : ObservableObject, IAsyncDisposab
             Transient(new TrackEditorPageViewModel(_context, this, _playback, row, isNew)));
 
     public Task OpenCatalogItemAsync(CatalogItem item) => OpenCatalogItemAsync(item, null);
+
+    internal Task OpenLibraryArtistAsync(string name, Artist? artist) => artist is not null
+        ? OpenCatalogItemAsync(new(artist))
+        : NavigateAsync(NavigationDirection.New, () =>
+            Transient(new LibraryArtistViewModel(_context, this, _playback, name)));
 
     internal Task OpenCatalogItemAsync(CatalogItem item, DiscoveryAccount? account) => NavigateAsync(NavigationDirection.New, () =>
     {

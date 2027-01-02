@@ -38,7 +38,6 @@ public sealed partial class CatalogDetailViewModel
     [ObservableProperty] private IReadOnlyList<CatalogItem> _otherArtists = [];
     [ObservableProperty] private string? _otherArtistsStatus;
 
-    private IProviderRegistry Providers => _host.Get<IProviderRegistry>();
     public string ArtistPlatform => Providers.Get(_artistSource ?? Item.Id?.ProviderId ?? "")?.Descriptor.Name
         ?? Item.Subtitle ?? "";
     public bool CanFindOtherArtists => _artistSource is not null && OtherSources.Any();
@@ -68,12 +67,12 @@ public sealed partial class CatalogDetailViewModel
         }
     }
 
-    private async Task LoadArtistAsync(MusicItemId id, ICatalogProvider source, CancellationToken ct)
+    private async Task LoadArtistAsync(MusicItemId id, ICatalogProvider source, Artist? artist, CancellationToken ct)
     {
         _artistSource = id.ProviderId;
         OnPropertyChanged(nameof(ArtistPlatform));
         OnPropertyChanged(nameof(CanFindOtherArtists));
-        var artist = await source.GetArtistAsync(id.RemoteId, ct);
+        artist ??= await source.GetArtistAsync(id.RemoteId, ct);
         if (artist is null || artist.Id != id)
             throw new ProviderException(_text[LanguageManager.Keys.CatalogItemUnavailable]);
         Name = artist.Name;
@@ -290,6 +289,17 @@ public sealed partial class CatalogDetailViewModel
         OtherArtistsStatus = failed.Count > 0
             ? _text.Format(LanguageManager.Keys.SearchSourcesFailed, string.Join(", ", failed))
             : OtherArtists.Count == 0 ? _text[LanguageManager.Keys.OnlineSearchNoResults] : null;
+    }
+
+    protected override void RefreshLocalizedProperties()
+    {
+        base.RefreshLocalizedProperties();
+        if (!IsArtist) return;
+        RaiseArtistProperties();
+        if (OtherArtists.Count > 0)
+            OtherArtists = OtherArtists.Select(item => item.Id is { } id
+                ? item with { Subtitle = Providers.Get(id.ProviderId)?.Descriptor.Name }
+                : item).ToArray();
     }
 
     private void RaiseArtistProperties()

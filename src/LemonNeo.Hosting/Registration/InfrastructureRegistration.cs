@@ -6,6 +6,7 @@ using LemonNeo.Abstractions.Storage;
 using LemonNeo.Infrastructure.Credentials;
 using LemonNeo.Infrastructure.Library;
 using LemonNeo.Infrastructure.Networking;
+using LemonNeo.Infrastructure.Playback;
 using LemonNeo.Infrastructure.Plugins;
 using LemonNeo.Infrastructure.Settings;
 using Microsoft.Extensions.DependencyInjection;
@@ -28,10 +29,12 @@ internal static class InfrastructureRegistration
         services.AddSingleton<IPluginDataStoreFactory>(_ =>
             new PluginDataStoreFactory(paths, () => storage.CacheDirectory));
         services.AddSingleton<ProviderRegistry>();
+        services.AddSingleton<IMusicPlatformRegistry>(provider => provider.GetRequiredService<ProviderRegistry>());
         services.AddSingleton<IProviderRegistry>(provider => provider.GetRequiredService<ProviderRegistry>());
         services.AddSingleton<IPlaybackSourceProviderRegistry>(provider =>
             provider.GetRequiredService<ProviderRegistry>());
         services.AddSingleton<ILibraryRepository>(new JsonLibraryRepository(() => storage.LibraryDirectory));
+        services.AddSingleton<IPlayCountRepository>(new JsonPlayCountRepository(paths.DataDirectory));
         services.AddSingleton<PluginLoader>();
         services.AddSingleton<IPluginDiagnostics>(provider => provider.GetRequiredService<PluginLoader>());
     }

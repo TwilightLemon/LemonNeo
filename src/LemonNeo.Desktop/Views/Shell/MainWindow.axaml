@@ -877,12 +877,10 @@
                 <ScrollViewer HorizontalScrollBarVisibility="Disabled" MaxHeight="480" Name="SourceDetailsScroll">
                     <StackPanel Spacing="16">
                         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
-                            <Border Background="{DynamicResource Brush.AccentSoft}" CornerRadius="12" Width="44" Height="44">
-                                <Path
-                                    Data="M2,10 V14 M7,5 V19 M12,2 V22 M17,7 V17 M22,10 V14"
-                                    HorizontalAlignment="Center" VerticalAlignment="Center"
-                                    Stroke="{DynamicResource Brush.AccentText}" StrokeThickness="2.5" StrokeLineCap="Round" />
-                            </Border>
+                            <sharedControls:SourceIcon
+                                Name="PlaybackSourceIcon"
+                                Icon="{Binding Playback.SourceIcon}"
+                                Width="44" Height="44" VerticalAlignment="Center" />
                             <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
                                 <TextBlock FontSize="17" FontWeight="SemiBold" Text="{Binding Playback.SourceHeading}" TextTrimming="CharacterEllipsis" />
                                 <TextBlock Classes="caption" Text="{Binding Playback.SourceType}" IsVisible="{Binding Playback.ShowSourceType}" />

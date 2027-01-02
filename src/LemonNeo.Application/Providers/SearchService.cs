@@ -1,6 +1,7 @@
 using LemonNeo.Abstractions.Providers;
 using LemonNeo.Core.Exceptions;
 using LemonNeo.Core.Music;
+using Microsoft.Extensions.Logging;
 
 namespace LemonNeo.Application.Providers;
 
@@ -17,8 +18,24 @@ public sealed record OnlineSearchResult(
     public IReadOnlyList<PlaylistSearchResult> Playlists { get; init; } = [];
 }
 
-public sealed class SearchService(IProviderRegistry registry, IPlaybackSourceProviderRegistry playbackSources)
+public sealed class SearchService(IProviderRegistry registry, IPlaybackSourceProviderRegistry playbackSources,
+    ILogger<SearchService> logger)
 {
+    public IReadOnlyList<string> GetNamespaces(IMusicProvider provider)
+    {
+        if (provider is not ISearchProvider search) return [];
+        try
+        {
+            return search.SearchNamespaces.Where(ns => !string.IsNullOrWhiteSpace(ns))
+                .Select(ns => ns.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            logger.LogWarning(error, "Could not read search namespaces from {Provider}", provider.Id);
+            return [];
+        }
+    }
+
     public static bool Supports(IMusicProvider provider, SearchKind kind) => kind switch
     {
         SearchKind.Track => provider is ISearchProvider,
@@ -34,14 +51,14 @@ public sealed class SearchService(IProviderRegistry registry, IPlaybackSourcePro
             (previous is null || previous.NextPages.ContainsKey(provider.Id)) &&
             (providerId is null || string.Equals(provider.Id, providerId, StringComparison.OrdinalIgnoreCase)) &&
             Supports(provider, kind) &&
-            (sourceNamespace is null || provider is ISearchProvider search && SupportsNamespace(search, sourceNamespace)));
+            (sourceNamespace is null || SupportsNamespace(provider, sourceNamespace)));
         var batches = await Task.WhenAll(providers.Select(async provider =>
         {
             var page = previous?.NextPages[provider.Id] ?? 1;
-            var request = new SearchRequest(keyword, (provider as IPagedSearchProvider)?.SearchPageSize ?? 50,
-                sourceNamespace) { Page = page };
             try
             {
+                var request = new SearchRequest(keyword, (provider as IPagedSearchProvider)?.SearchPageSize ?? 50,
+                    sourceNamespace) { Page = page };
                 var batch = kind switch
                 {
                     SearchKind.Playlist => new OnlineSearchResult([], [], [], [])
@@ -109,25 +126,14 @@ public sealed class SearchService(IProviderRegistry registry, IPlaybackSourcePro
                 track.ExternalIds.Any(source.PlaybackProvider.PrimaryIdScheme.Accepts));
         }
 
-        var results = new List<SearchResult>();
-        foreach (var search in registry.Providers.OfType<ISearchProvider>())
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var provider = (IMusicProvider)search;
-            var scopes = search.SearchNamespaces.Where(namespaces.Contains).Distinct(StringComparer.OrdinalIgnoreCase)
-                .Order(StringComparer.OrdinalIgnoreCase).ToArray();
-            if (scopes.Length == 0) continue;
-            var found = await Task.WhenAll(scopes.Select(scope =>
-                SearchAsync(keyword, provider.Id, scope, cancellationToken)));
-            var tracks = found.SelectMany(batch => batch).SelectMany(result => result.Tracks)
-                .Where(Supported).DistinctBy(track => track.Id).ToArray();
-            results.Add(new SearchResult(provider.Id, tracks));
-        }
-
-        return results;
+        var results = await SearchProvidersAsync(keyword, registry.Providers, provider =>
+            GetNamespaces(provider).Where(namespaces.Contains).Order(StringComparer.OrdinalIgnoreCase), cancellationToken);
+        return results.GroupBy(result => result.ProviderId, StringComparer.OrdinalIgnoreCase)
+            .Select(group => new SearchResult(group.Key, group.SelectMany(result => result.Tracks)
+                .Where(Supported).DistinctBy(track => track.Id).ToArray())).ToArray();
     }
 
-    public async Task<IReadOnlyList<SearchResult>> SearchAsync(
+    public Task<IReadOnlyList<SearchResult>> SearchAsync(
         string keyword,
         string? providerId,
         string? sourceNamespace,
@@ -141,22 +147,39 @@ public sealed class SearchService(IProviderRegistry registry, IPlaybackSourcePro
             : registry.Get(providerId) is { } selectedProvider
                 ? [selectedProvider]
                 : throw new ProviderException($"Provider '{providerId}' was not found.");
+        return SearchProvidersAsync(keyword, providers,
+            provider => sourceNamespace is null || SupportsNamespace(provider, sourceNamespace) ? [sourceNamespace] : [],
+            cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<SearchResult>> SearchProvidersAsync(string keyword,
+        IEnumerable<IMusicProvider> providers, Func<IMusicProvider, IEnumerable<string?>> scopes, CancellationToken token)
+    {
         var results = new List<SearchResult>();
-
-        foreach (var searchProvider in providers.OfType<ISearchProvider>()
-                     .Where(search => sourceNamespace is null || SupportsNamespace(search, sourceNamespace)))
-            try
+        ProviderException? failure = null;
+        foreach (var provider in providers)
+        {
+            if (provider is not ISearchProvider search) continue;
+            token.ThrowIfCancellationRequested();
+            var batches = await Task.WhenAll(scopes(provider).Select(async scope =>
             {
-                var result = await SearchTracksAsync(searchProvider,
-                    new SearchRequest(keyword, SourceNamespace: sourceNamespace), cancellationToken);
-                results.Add(result);
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException and not ProviderException)
-            {
-                throw new ProviderException($"Search failed for provider '{((IMusicProvider)searchProvider).Id}'.",
-                    exception);
-            }
-
+                try
+                {
+                    var request = new SearchRequest(keyword, SourceNamespace: scope);
+                    return await SearchTracksAsync(search, request, token);
+                }
+                catch (Exception error) when (!token.IsCancellationRequested)
+                {
+                    logger.LogWarning(error, "Search failed for {Provider}/{Namespace}", provider.Id, scope);
+                    return null;
+                }
+            }));
+            results.AddRange(batches.OfType<SearchResult>());
+            if (batches.Length > 0 && batches.All(batch => batch is null))
+                failure ??= new ProviderException($"Search failed for provider '{provider.Id}'.");
+        }
+        token.ThrowIfCancellationRequested();
+        if (results.Count == 0 && failure is not null) throw failure;
         return results;
     }
 
@@ -173,6 +196,6 @@ public sealed class SearchService(IProviderRegistry registry, IPlaybackSourcePro
         };
     }
 
-    private static bool SupportsNamespace(ISearchProvider search, string sourceNamespace) =>
-        search.SearchNamespaces.Contains(sourceNamespace, StringComparer.OrdinalIgnoreCase);
+    private bool SupportsNamespace(IMusicProvider provider, string sourceNamespace) =>
+        GetNamespaces(provider).Contains(sourceNamespace, StringComparer.OrdinalIgnoreCase);
 }

@@ -56,7 +56,8 @@ public sealed class TrackRow(
     public Uri? ArtworkUri => Track.ArtworkUri;
     public ArtworkService? ArtworkLoader { get; set; }
     internal Func<MusicItemId, bool>? CanBrowseCatalog { get; set; }
-    internal Func<Track, IReadOnlyList<MusicItemId>>? FindCatalogTracks { get; set; }
+    internal bool CanSearchArtists { get; set; }
+    internal Func<Track, IReadOnlyList<ExternalMusicId>>? FindCatalogTracks { get; set; }
     public string Title => Track.Title;
     public string Identity => Track.Id.ToString();
 
@@ -78,7 +79,8 @@ public sealed class TrackRow(
     {
         if (string.IsNullOrWhiteSpace(name)) return null;
         if (direct is { } id && CanBrowseCatalog?.Invoke(id) == true) return new CatalogItem(kind, id, name, artwork);
-        return FindCatalogTracks?.Invoke(Track) is { Count: > 0 } tracks
+        var tracks = FindCatalogTracks?.Invoke(Track) ?? [];
+        return tracks.Count > 0 || kind == SearchKind.Artist && direct is null && CanSearchArtists
             ? new CatalogItem(kind, null, name, artwork) { SourceTrackIds = tracks }
             : null;
     }

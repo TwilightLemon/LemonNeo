@@ -21,6 +21,7 @@ internal sealed class PluginContext(
     private readonly List<IMusicProvider> _registeredProviders = [];
     public IReadOnlyList<IMusicProvider> RegisteredProviders => _registeredProviders;
 
+    public IMusicPlatformRegistry MusicPlatforms => registry;
     public ILoggerFactory LoggerFactory { get; } = loggerFactory;
     public IHttpClientFactory HttpClientFactory { get; } = httpClientFactory;
     public IWebProxy NetworkProxy { get; } = networkProxy;

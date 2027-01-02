@@ -49,7 +49,7 @@ internal sealed partial class QqMusicApiClient
         var value = identity.GetValue("song-id");
         if (value is null && identity.GetValue("song-mid") is { } mid)
         {
-            var resolved = await GetTrackAsync(session, mid, ct);
+            var resolved = await GetTrackAsync(session, new ExternalMusicId(ProviderId, mid, "song-mid"), ct);
             value = resolved?.ExternalIdentities.FirstOrDefault(i => i.GetValue("song-mid") == mid)?.GetValue("song-id");
         }
         return long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var songId) && songId > 0

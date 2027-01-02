@@ -18,7 +18,7 @@ authentication together.
 | Music provider | `IMusicProvider` | Identity for a source of tracks |
 | Search | `ISearchProvider` | Keyword search with limits and selectable source namespaces |
 | Paged search | `IPagedSearchProvider` | One-based search pages and per-source continuation |
-| Track lookup | `ITrackLookupProvider` | Exact retrieval by native ID, without approximating through search |
+| Track lookup | `ITrackLookupProvider` | Exact retrieval by namespace, kind and value |
 | Playlist source | `IPlaylistProvider` | Remote playlists and their tracks |
 | Online playlist editing | `IEditablePlaylistProvider` | Creates, renames, deletes, changes membership and reorders tracks in owned playlists |
 | Playlist collections | `IPlaylistCollectionProvider` | Named groups of user playlists (owned, followed, purchased, …) |
@@ -30,6 +30,7 @@ authentication together.
 | Lyrics | `ILyricsProvider` | Timed lyrics, translations, romanization |
 | Desktop lyric effects | `ILyricEffectPlugin` | Optional native renderers in the lyric effects window |
 | Catalog | `ICatalogProvider` | Album and artist search and detail lookup |
+| Automatic artist filtering | `IAutomaticArtistFilter` | Platform-specific checks on inferred artist matches |
 | Artist tracks | `IArtistTrackProvider` | Ordered pages of recordings for a catalog artist |
 | Artist discography | `IArtistDiscographyProvider` | Independently sorted track and album pages |
 | Authentication | `IAuthenticationProvider` | Cookie, browser, QR code, device code, or password sign-in |
@@ -53,6 +54,29 @@ acknowledged edits locally and refreshes on conflicts, uncertain order writes or
 
 ### How capabilities are combined at runtime
 
+- **Music platforms**. Declare a platform once in the manifest's `musicPlatforms` array.
+  Its namespace identifies the service across login, search, playlists, lyrics and playback.
+  Use `context.MusicPlatforms.GetPlatformName(id)` for
+  platform display names. Lookup uses the host's selected UI culture, its parents, then the default name.
+  Keep provider IDs and external IDs unchanged when displaying a localized name.
+  A resolver such as GDStudio can serve NetEase recordings without declaring a new platform.
+  The recording namespace determines the icon. Multiple declarations use the first loaded
+  definition until its plugin is unloaded. This order does not restrict provider capabilities.
+- **Platform icons**. Ship one optional static SVG per platform as a file relative to the plugin
+  directory (up to 256 KiB). The shared build copies `Assets/provider-icon.svg`. For other paths
+  include the file in the plugin output. Use `currentColor` for theme tinting. The desktop disables
+  external resources, logs invalid icons and uses a generic fallback. Local files have a built-in icon.
+- **Track lookup**. Declare `ITrackLookupProvider.AcceptedIdSchemes` in preference order.
+  `GetTrackAsync(ExternalMusicId, CancellationToken)` receives the full identifier. Validate the
+  scheme and preserve the exact requested value in the returned recording's identifiers. The
+  provider's native track key has kind `track-id`. Declare it explicitly to support native lookup.
+  A provider error, empty result or identity mismatch allows the next compatible provider to try.
+  Caller cancellation stops the lookup. Only catalogue links and portraits require `ICatalogProvider`.
+  Metadata completion takes sibling IDs from the matching recording and skips ambiguous groups.
+- **Artist identity**. Automatic resolution checks credits and up to four distinct catalogue IDs.
+  Conflicting IDs within one catalogue prevent a match. When only a name is available, an exact,
+  unique name must also match the artist detail. Implement `IAutomaticArtistFilter` for additional
+  platform-specific checks. This policy does not apply to manual searches or explicit navigation.
 - **Scrolling** is shared by pages implementing `IPagedList`. Scroll the primary `pageScroll` region
   to the bottom to load one more page. The desktop coalesces input, allows one request at a time,
   and ignores layout changes. Failed pages keep their previous data and can be retried by scrolling again.
@@ -133,6 +157,9 @@ acknowledged edits locally and refreshes on conflicts, uncertain order writes or
 
 ## Manifest
 
+`minimumHostVersion` refers to the shared plugin API. The desktop package has a separate
+release version. During preview, build plugins and the host together against API `0.1.0`.
+
 ```json
 {
   "id": "LemonNeo.Plugin.MySource",
@@ -140,6 +167,14 @@ acknowledged edits locally and refreshes on conflicts, uncertain order writes or
   "version": "1.0.0",
   "entryAssembly": "LemonNeo.Plugin.MySource.dll",
   "minimumHostVersion": "0.1.0",
+  "musicPlatforms": [
+    {
+      "namespace": "my-source",
+      "name": "My Music",
+      "localizedNames": { "fr": "Ma musique" },
+      "icon": "Assets/provider-icon.svg"
+    }
+  ],
   "platforms": ["windows", "macos", "linux"],
   "permissions": ["network"],
   "dependencies": [
@@ -160,6 +195,7 @@ acknowledged edits locally and refreshes on conflicts, uncertain order writes or
 | `version` | yes | Must parse as a version |
 | `entryAssembly` | yes | Must resolve to a file inside the plugin's own directory |
 | `minimumHostVersion` | yes | Plugins requiring a newer host are refused with a clear error |
+| `musicPlatforms` | no | Service namespaces with a default name, optional localized names and optional SVG path |
 | `platforms` | no | Any of `windows`, `macos`, `linux`; empty means all |
 | `permissions` | no | Declared capabilities, shown to the user (for example `network`, `file-system`, `audio-device`, `native-code`, `playback.read`, `playback.control`, `system.media`) |
 | `dependencies` | no | Third-party packages, each with name, version, and license; `website` optional |

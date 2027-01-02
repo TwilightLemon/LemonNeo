@@ -1,5 +1,4 @@
 using LemonNeo.Abstractions.Providers;
-using LemonNeo.Core.Exceptions;
 using LemonNeo.Core.Music;
 
 namespace LemonNeo.Application.Providers;
@@ -40,28 +39,28 @@ public sealed partial class MetadataService
         var targets = schemes.Select(s => s.Namespace).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var known = track.ExternalIds;
         var search = new List<string>();
-        // Keep curated lists closed to new platforms. A precise lookup can still fill the
-        // missing half of an existing recording (e.g. QQ song-mid -> song-id).
+        // A precise lookup may complete an existing recording even in a curated list.
         var curated = exactOnly || IsCurated(track);
         foreach (var ns in targets)
         {
             token.ThrowIfCancellationRequested();
             var existing = known.Where(id => id.Namespace.Equals(ns, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (existing.Length == 0)
+            {
+                if (!curated) search.Add(ns);
+                continue;
+            }
             if (existing.Any(id => schemes.Any(s => s.Accepts(id)))) continue;
             if (track.ExternalIdentities.Count(g => g.Namespace.Equals(ns, StringComparison.OrdinalIgnoreCase)) > 1)
                 continue;
-            var song = existing.FirstOrDefault(id => id.Kind?.ToLowerInvariant() is "song-mid" or "song-id");
-            if (song is not null)
+            string? failure = null;
+            var before = added.Count;
+            await foreach (var (detail, source) in trackLookup.LookupAsync(existing, false, token, e => failure = e))
             {
-                if (registry.Get(ns) is not ITrackLookupProvider) continue;
-                try
-                {
-                    var detail = await trackLookup.GetTrackAsync(ns, song.Value, token);
-                    if (detail is not null) Include(ns, detail, song);
-                }
-                catch (ProviderException e) { errors[ns] = e.Message; }
+                Include(ns, detail, source);
+                if (added.Count > before) break;
             }
-            else if (!curated) search.Add(ns);
+            if (added.Count == before && failure is not null) errors[ns] = failure;
         }
 
         if (added.Count == 0 && search.Count > 0)

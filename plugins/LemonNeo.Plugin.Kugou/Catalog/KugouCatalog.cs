@@ -109,11 +109,17 @@ public sealed partial class KugouUserPlugin
         return items.Items().Take(limit).ToArray();
     }
 
-    public async Task<Track?> GetTrackAsync(string trackId, CancellationToken cancellationToken = default)
+    public IReadOnlyList<MusicIdScheme> AcceptedIdSchemes { get; } =
+        [new(ProviderId, "song-id"), new(ProviderId, "audio-hash"), new(ProviderId, "track-id")];
+
+    public async Task<Track?> GetTrackAsync(ExternalMusicId id, CancellationToken cancellationToken = default)
     {
-        if (!KugouTrackMapper.ValidId(trackId) && !KugouTrackMapper.ValidHash(trackId)) return null;
-        var tracks = await GetDetailsAsync([trackId], cancellationToken);
-        return tracks.GetValueOrDefault(trackId);
+        if (!AcceptedIdSchemes.Any(s => s.Accepts(id))) return null;
+        var hash = KugouTrackMapper.ValidHash(id.Value);
+        var kind = id.Kind?.ToLowerInvariant();
+        if (hash ? kind == "song-id" : kind == "audio-hash" || !KugouTrackMapper.ValidId(id.Value)) return null;
+        var tracks = await GetDetailsAsync([id.Value], cancellationToken);
+        return tracks.GetValueOrDefault(id.Value);
     }
 
     private async Task<Dictionary<string, Track>> GetDetailsAsync(IEnumerable<string> identifiers, CancellationToken token)
@@ -147,7 +153,7 @@ public sealed partial class KugouUserPlugin
                 if (KugouTrackMapper.Track(item) is not { } track) continue;
                 var key = group.Key ? KugouTrackMapper.Hash(item) : KugouTrackMapper.SongId(item);
                 if (key is null || !batch.Contains(key, StringComparer.OrdinalIgnoreCase)) continue;
-                result[key] = track with { Id = new MusicItemId(ProviderId, key) };
+                result[key] = track;
             }
         }
         return result;

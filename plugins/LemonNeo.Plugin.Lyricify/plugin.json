@@ -4,6 +4,12 @@
   "version": "1.0.0",
   "entryAssembly": "LemonNeo.Plugin.Lyricify.dll",
   "minimumHostVersion": "0.1.0",
+  "musicPlatforms": [
+    { "namespace": "spotify", "name": "Spotify" },
+    { "namespace": "musixmatch", "name": "Musixmatch" },
+    { "namespace": "lrclib", "name": "LRCLIB" },
+    { "namespace": "sodamusic", "name": "Soda Music", "localizedNames": { "zh": "汽水音乐" } }
+  ],
   "permissions": [
     "network"
   ],

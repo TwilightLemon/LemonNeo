@@ -2,6 +2,16 @@
   "id": "LemonNeo.Plugin.Kugou",
   "name": "Kugou Music User Library",
   "version": "1.0.0",
+  "musicPlatforms": [
+    {
+      "namespace": "kugou",
+      "name": "Kugou Music",
+      "localizedNames": {
+        "zh": "酷狗音乐"
+      },
+      "icon": "Assets/provider-icon.svg"
+    }
+  ],
   "minimumHostVersion": "0.1.0",
   "entryAssembly": "LemonNeo.Plugin.Kugou.dll",
   "dependencies": [

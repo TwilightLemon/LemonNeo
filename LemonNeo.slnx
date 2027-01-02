@@ -1,13 +1,4 @@
 <Solution>
-    <Folder Name="/tests/">
-        <Project Path="tests/LemonNeo.Plugin.AppleMusic.Tests/LemonNeo.Plugin.AppleMusic.Tests.csproj" />
-        <Project Path="tests/LemonNeo.Application.Tests/LemonNeo.Application.Tests.csproj" />
-        <Project Path="tests/LemonNeo.Desktop.Tests/LemonNeo.Desktop.Tests.csproj" />
-        <Project Path="tests/LemonNeo.Audio.Tests/LemonNeo.Audio.Tests.csproj" />
-        <Project Path="tests/LemonNeo.Plugin.QqMusic.Tests/LemonNeo.Plugin.QqMusic.Tests.csproj" />
-        <Project Path="tests/LemonNeo.Plugin.Kugou.Tests/LemonNeo.Plugin.Kugou.Tests.csproj" />
-        <Project Path="tests/LemonNeo.Plugin.Netease.Tests/LemonNeo.Plugin.Netease.Tests.csproj" />
-    </Folder>
     <Folder Name="/external/">
         <Project Path="external/Lyricify-Lyrics-Helper/Lyricify.Lyrics.Helper/Lyricify.Lyrics.Helper.csproj" />
     </Folder>
