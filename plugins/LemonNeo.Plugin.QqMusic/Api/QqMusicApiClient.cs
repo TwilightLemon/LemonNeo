@@ -344,14 +344,11 @@ internal sealed partial class QqMusicApiClient(HttpClient httpClient)
         string trackId,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(trackId) ||
-            trackId.Length > 128 ||
-            !trackId.All(char.IsAsciiLetterOrDigit))
-            return null;
+        if (TrackIdScheme(trackId) is not { } scheme) return null;
 
         var userId = authentication?.UserId ?? "0";
         var gtk = authentication?.Gtk ?? 5381;
-        var idParameter = trackId.All(char.IsAsciiDigit) ? "songid" : "songmid";
+        var idParameter = scheme.Kind == "song-id" ? "songid" : "songmid";
         using var document = await GetJsonAsync(
             $"https://c.y.qq.com/v8/fcg-bin/fcg_play_single_song.fcg?" +
             $"{idParameter}={Uri.EscapeDataString(trackId)}&tpl=yqq_song_detail&format=json&" +
@@ -364,7 +361,8 @@ internal sealed partial class QqMusicApiClient(HttpClient httpClient)
             tracks.GetArrayLength() == 0)
             return null;
 
-        return TryMapTrack(tracks[0]) is { } track
+        return TryMapTrack(tracks[0]) is { } track &&
+               track.ExternalIds.Any(id => scheme.Accepts(id) && id.Value == trackId)
             ? track with { Id = new MusicItemId(ProviderId, trackId) }
             : null;
     }

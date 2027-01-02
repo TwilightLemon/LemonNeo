@@ -27,6 +27,16 @@ public sealed partial class AppleMusicPlugin
     public Task<IReadOnlyList<RemotePlaylistSummary>> SearchPlaylistsAsync(SearchRequest request,
         CancellationToken cancellationToken = default) => CatalogClient.SearchPlaylistsAsync(request, cancellationToken);
 
+    public IReadOnlyList<MusicIdScheme> AcceptedTrackIdSchemes { get; } =
+    [
+        new(MusicIdNamespaces.AppleMusic, "catalog-song-id"),
+        new(MusicIdNamespaces.AppleMusic, "library-song-id")
+    ];
+
+    public string? GetTrackLookupId(ExternalMusicId id) =>
+        AppleMusicClient.NativeSongId(id.Value) is { } native &&
+        new MusicIdScheme(native.Namespace, native.Kind).Accepts(id) ? native.Value : null;
+
     public Task<Track?> GetTrackAsync(string trackId, CancellationToken cancellationToken = default) =>
         CatalogClient.GetTrackAsync(trackId, cancellationToken);
 

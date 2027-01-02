@@ -11,6 +11,12 @@ public sealed partial class QqMusicUserPlugin
 {
     public IReadOnlyCollection<string> SearchNamespaces { get; } = [MusicIdNamespaces.QQMusic];
 
+    public IReadOnlyList<MusicIdScheme> AcceptedTrackIdSchemes { get; } =
+        [new(ProviderId, "song-mid"), new(ProviderId, "song-id")];
+
+    public string? GetTrackLookupId(ExternalMusicId id) =>
+        TrackIdScheme(id.Value)?.Accepts(id) == true ? id.Value : null;
+
     public async Task<Track?> GetTrackAsync(string trackId, CancellationToken cancellationToken = default) =>
         await Required(_api).GetTrackAsync(await EnsureSessionAsync(cancellationToken), trackId, cancellationToken);
 

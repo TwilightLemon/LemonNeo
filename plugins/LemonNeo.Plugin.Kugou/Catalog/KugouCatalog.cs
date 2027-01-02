@@ -109,11 +109,23 @@ public sealed partial class KugouUserPlugin
         return items.Items().Take(limit).ToArray();
     }
 
+    private static readonly MusicIdScheme SongIdScheme = new(ProviderId, "song-id");
+    private static readonly MusicIdScheme AudioHashScheme = new(ProviderId, "audio-hash");
+    public IReadOnlyList<MusicIdScheme> AcceptedTrackIdSchemes { get; } = [SongIdScheme, AudioHashScheme];
+
+    public string? GetTrackLookupId(ExternalMusicId id)
+    {
+        if (SongIdScheme.Accepts(id) && KugouTrackMapper.ValidId(id.Value)) return id.Value;
+        return AudioHashScheme.Accepts(id) && KugouTrackMapper.ValidHash(id.Value) ? id.Value.ToLowerInvariant() : null;
+    }
+
     public async Task<Track?> GetTrackAsync(string trackId, CancellationToken cancellationToken = default)
     {
         if (!KugouTrackMapper.ValidId(trackId) && !KugouTrackMapper.ValidHash(trackId)) return null;
         var tracks = await GetDetailsAsync([trackId], cancellationToken);
-        return tracks.GetValueOrDefault(trackId);
+        // Hash keys are case-insensitive on this platform. Echo the verified native key to the host.
+        if (!tracks.TryGetValue(trackId, out var track)) return null;
+        return track.Id.RemoteId == trackId ? track : track with { Id = new(ProviderId, trackId) };
     }
 
     private async Task<Dictionary<string, Track>> GetDetailsAsync(IEnumerable<string> identifiers, CancellationToken token)

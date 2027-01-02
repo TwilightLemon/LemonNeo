@@ -3,6 +3,7 @@ using System.ComponentModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
 using LemonNeo.Abstractions.Providers;
+using LemonNeo.Application.Providers;
 using LemonNeo.Core.Library;
 using LemonNeo.Core.Music;
 using LemonNeo.Desktop.Services;
@@ -13,6 +14,7 @@ namespace LemonNeo.Desktop.ViewModels.Shared;
 public abstract class TrackListViewModel : PageViewModel
 {
     protected readonly DesktopNavigation Navigation;
+    protected readonly TrackLookupService TrackLookup;
     private readonly DispatcherTimer _filterTimer;
     private readonly TrackCollection<TrackRow> _tracks = [];
     private TrackRow[] _rows = [];
@@ -28,6 +30,7 @@ public abstract class TrackListViewModel : PageViewModel
         string route) : base(context, route)
     {
         Navigation = navigation;
+        TrackLookup = _host.Get<TrackLookupService>();
         Playback = playback;
         _filterTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
         _filterTimer.Tick += OnFilterTick;
@@ -207,27 +210,13 @@ public abstract class TrackListViewModel : PageViewModel
             }
             row.ArtworkLoader = artwork;
             row.CanBrowseCatalog = id => providers.Get(id.ProviderId) is ICatalogProvider;
-            row.FindCatalogTracks = FindCatalogTracks;
+            row.FindCatalogTracks = TrackLookup.FindCatalogTracks;
             row.IsSelectionMode = IsSelectionMode;
             row.PropertyChanged += OnRowChanged;
             return row;
         }).ToArray();
         foreach (var removed in existing.Values) removed.PropertyChanged -= OnRowChanged;
         ApplyFilter();
-    }
-
-    private IReadOnlyList<MusicItemId> FindCatalogTracks(Track track)
-    {
-        var registry = _host.Get<IProviderRegistry>();
-        var candidates = new List<MusicItemId>();
-        if (registry.Get(track.Id.ProviderId) is ICatalogProvider and ITrackLookupProvider) candidates.Add(track.Id);
-        foreach (var id in track.ExternalIds.OrderBy(id => id.Kind == "song-mid" ? 0 : 1))
-        {
-            if (id.Kind is not ("song-mid" or "song-id")) continue;
-            var provider = registry.Get(id.Namespace);
-            if (provider is ICatalogProvider and ITrackLookupProvider) candidates.Add(new MusicItemId(provider.Id, id.Value));
-        }
-        return candidates.Distinct().ToArray();
     }
 
     private void OnFilterTick(object? sender, EventArgs args)

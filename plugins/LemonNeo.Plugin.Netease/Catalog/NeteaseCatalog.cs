@@ -184,11 +184,19 @@ public sealed partial class NeteaseUserPlugin
             ? GetItems(result, resultKey).Select(map).OfType<T>().ToArray() : [];
     }
 
+    private static readonly MusicIdScheme SongIdScheme = new(ProviderId, "song-id");
+    public IReadOnlyList<MusicIdScheme> AcceptedTrackIdSchemes { get; } = [SongIdScheme];
+
+    public string? GetTrackLookupId(ExternalMusicId id) =>
+        SongIdScheme.Accepts(id) && IsSongId(id.Value) ? id.Value : null;
+
+    private static bool IsSongId(string value) => !string.IsNullOrEmpty(value) && value.All(char.IsAsciiDigit);
+
     public async Task<Track?> GetTrackAsync(
         string trackId,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(trackId) || !trackId.All(char.IsAsciiDigit)) return null;
+        if (!IsSongId(trackId)) return null;
 
         var requestValue = Uri.EscapeDataString($"[{{\"id\":{trackId}}}]");
         using var document = await Api.RequestJsonAsync(

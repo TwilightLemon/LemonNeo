@@ -64,6 +64,19 @@ acknowledged edits locally and refreshes on conflicts, uncertain order writes or
   renders it with theme tinting and falls back to a generic mark when an icon is missing or invalid.
   Do not reference Avalonia from the plugin and do not add platform-ID branches
   to the host. Local-file and unknown-source marks remain host-owned.
+- **Track lookup**. Declare `ITrackLookupProvider.AcceptedTrackIdSchemes` in preference order.
+  `GetTrackLookupId` converts one external ID without I/O and returns null for an invalid value.
+  The default conversion uses the declared value unchanged. Providers without declarations still
+  support direct native IDs. Validate the returned recording before echoing the requested native key.
+  `TrackLookupService` checks the provider and exact key and selects up to four distinct tracks
+  per catalogue link or portrait, even when several tracks contribute credits. `ArtistResolver`
+  checks linked credits for conflicting artist IDs within each catalogue before opening an
+  artist link or choosing a fallback portrait. Only catalogue navigation and portraits require
+  `ICatalogProvider`.
+  Metadata completion uses one lookup per unambiguous namespace and checks
+  the original identifier in the returned recording before accepting sibling IDs. If a provider
+  fails to declare its schemes, the host skips its external IDs. If a single conversion fails,
+  the host skips that candidate and continues with the remaining IDs and providers.
 - **Scrolling** is shared by pages implementing `IPagedList`. Scroll the primary `pageScroll` region
   to the bottom to load one more page. The desktop coalesces input, allows one request at a time,
   and ignores layout changes. Failed pages keep their previous data and can be retried by scrolling again.
@@ -145,7 +158,8 @@ acknowledged edits locally and refreshes on conflicts, uncertain order writes or
 ## Manifest
 
 `minimumHostVersion` refers to the shared plugin API. The desktop package has a separate
-release version. Plugins using `ProviderIcon` require API `0.1.1`. Older hosts reject their manifests before loading
+release version. Plugins using `ProviderIcon` or the external ID members of
+`ITrackLookupProvider` require API `0.1.1`. Older hosts reject their manifests before loading
 the assembly. Plugins using only API `0.1.0` remain supported.
 
 ```json
