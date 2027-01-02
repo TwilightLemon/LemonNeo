@@ -1,3 +1,4 @@
+using LemonNeo.Application.Library;
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using LemonNeo.Abstractions.Providers;
@@ -37,7 +38,7 @@ public sealed class LibraryOverviewViewModel(
             new(text[LanguageManager.Keys.LibraryPlaylistTotal], totals.PlaylistCount.ToString("N0", text.Culture)),
             new(text[LanguageManager.Keys.LibraryUniqueTracks], totals.Unique.Count.ToString("N0", text.Culture)),
             new(text[LanguageManager.Keys.LibraryTrackEntries], totals.EntryCount.ToString("N0", text.Culture)),
-            new(text[LanguageManager.Keys.LibraryKnownDuration], totals.DurationText)
+            new(text[LanguageManager.Keys.LibraryKnownDuration], totals.KnownDuration is { } duration ? TrackRow.FormatTime(duration) : "—")
         ];
         if (!Statistics.SequenceEqual(statistics)) Statistics = statistics;
 

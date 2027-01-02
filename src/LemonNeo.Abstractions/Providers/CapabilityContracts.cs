@@ -87,24 +87,13 @@ public interface ISearchProvider
         CancellationToken cancellationToken = default);
 }
 
-/// <summary>
-///     Retrieves a track by the provider's native identifier without approximating
-///     the operation through text search.
-/// </summary>
+/// <summary>Looks up one recording by a declared identifier, without text search.</summary>
 public interface ITrackLookupProvider
 {
-    /// <summary>External identifiers in preference order. An empty list supports native IDs only.</summary>
-    IReadOnlyList<MusicIdScheme> AcceptedTrackIdSchemes => [];
-
-    /// <summary>
-    ///     Converts one declared external identifier to a native lookup key without I/O.
-    ///     Return null for invalid values. The host never combines fields from different recordings.
-    /// </summary>
-    string? GetTrackLookupId(ExternalMusicId id) =>
-        AcceptedTrackIdSchemes.Any(scheme => scheme.Accepts(id)) ? id.Value : null;
+    IReadOnlyList<MusicIdScheme> AcceptedIdSchemes { get; }
 
     Task<Track?> GetTrackAsync(
-        string trackId,
+        ExternalMusicId id,
         CancellationToken cancellationToken = default);
 }
 

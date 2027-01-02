@@ -1,47 +1,32 @@
-using System.Diagnostics;
-using System.Reflection;
-using System.Text;
+using System.Globalization;
 
 namespace LemonNeo.Abstractions.Providers;
 
-/// <summary>
-///     A provider-owned brand image. Plugins return self-contained SVG markup without referencing
-///     Avalonia; the host validates and renders the supported subset and provides a fallback.
-/// </summary>
-public sealed record ProviderIcon(string Svg)
-{
-    /// <summary>Optional artwork must not prevent a provider from registering.</summary>
-    public static ProviderIcon? TryFromResource(Assembly assembly, string resourceName)
-    {
-        try
-        {
-            var icon = FromResource(assembly, resourceName);
-            if (!string.IsNullOrWhiteSpace(icon.Svg)) return icon;
-            Trace.TraceWarning("Empty provider icon '{0}' in '{1}'.", resourceName, assembly.FullName);
-        }
-        catch (Exception error) when (error is InvalidOperationException or IOException or UnauthorizedAccessException
-                                      or ArgumentException or NotSupportedException or BadImageFormatException)
-        {
-            Trace.TraceWarning("Cannot read provider icon '{0}' in '{1}': {2}",
-                resourceName, assembly.FullName, error.Message);
-        }
-        return null;
-    }
+public sealed record ProviderDescriptor(string Name, string Description);
 
-    public static ProviderIcon FromResource(Assembly assembly, string resourceName)
+/// <summary>Platform identity is independent of the plugin that supplies a particular capability.</summary>
+public sealed record MusicPlatform(string Namespace, string Name)
+{
+    public IReadOnlyDictionary<string, string> LocalizedNames { get; init; } = new Dictionary<string, string>();
+    public string? Icon { get; init; }
+
+    public string GetName(CultureInfo culture)
     {
-        using var stream = assembly.GetManifestResourceStream(resourceName)
-                           ?? throw new InvalidOperationException(
-                               $"Provider icon resource '{resourceName}' was not found.");
-        using var reader = new StreamReader(stream, Encoding.UTF8);
-        return new ProviderIcon(reader.ReadToEnd());
+        for (; culture.Name.Length != 0; culture = culture.Parent)
+            if (LocalizedNames.TryGetValue(culture.Name, out var name) && !string.IsNullOrWhiteSpace(name))
+                return name;
+        return Name;
     }
 }
 
-public sealed record ProviderDescriptor(string Name, string Description)
+public interface IMusicPlatformRegistry
 {
-    /// <summary>Optional provider-owned artwork. The host falls back to a generic icon when absent or invalid.</summary>
-    public ProviderIcon? Icon { get; init; }
+    IReadOnlyCollection<MusicPlatform> Platforms { get; }
+    MusicPlatform? GetPlatform(string sourceNamespace);
+
+    /// <summary>The host's selected language, independent of the calling thread.</summary>
+    CultureInfo UICulture { get; }
+    string? GetPlatformName(string sourceNamespace) => GetPlatform(sourceNamespace)?.GetName(UICulture);
 }
 
 public interface IMusicProvider
@@ -50,7 +35,7 @@ public interface IMusicProvider
     ProviderDescriptor Descriptor { get; }
 }
 
-public interface IProviderRegistry
+public interface IProviderRegistry : IMusicPlatformRegistry
 {
     IReadOnlyCollection<IMusicProvider> Providers { get; }
     IMusicProvider? Get(string providerId);

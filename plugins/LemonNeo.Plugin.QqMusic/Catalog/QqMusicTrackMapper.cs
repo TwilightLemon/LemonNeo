@@ -6,11 +6,6 @@ namespace LemonNeo.Plugin.QqMusic;
 
 internal static class QqMusicTrackMapper
 {
-    internal static MusicIdScheme? TrackIdScheme(string value) =>
-        value is { Length: > 0 and <= 128 } && value.All(char.IsAsciiLetterOrDigit)
-            ? new(MusicIdNamespaces.QQMusic, value.All(char.IsAsciiDigit) ? "song-id" : "song-mid")
-            : null;
-
     internal static bool IsCompleteTrackArray(JsonElement parent, string property, int mappedCount) =>
         TryGetArray(parent, out var values, property) && values.GetArrayLength() == mappedCount &&
         (ReadTrackCount(parent) ?? ReadInt32(parent, "total")) is { } total && total == mappedCount;

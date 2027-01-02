@@ -110,28 +110,33 @@ public sealed partial class SearchViewModel : TrackListViewModel, IPagedList
             {
                 _resultsVersion++;
                 IsSelectionMode = false;
-                CatalogResults.Clear();
                 Filter = "";
             }
             _searchTracks = results.Tracks;
-            var artwork = _host.Get<ArtworkService>();
-            var registry = _host.Get<IProviderRegistry>();
-            var items = results.Albums.Select(album => new CatalogItem(SearchKind.Album, album.Id, album.Title,
-                    album.ArtworkUri, string.Join(" · ", album.Artists.Select(a => a.Name)
-                        .Append(registry.Get(album.Id.ProviderId)?.Descriptor.Name).OfType<string>()), artwork))
-                .Concat(results.Artists.Select(artist => new CatalogItem(SearchKind.Artist, artist.Id, artist.Name,
-                    artist.ArtworkUri, registry.Get(artist.Id.ProviderId)?.Descriptor.Name, artwork)))
-                .Concat(results.Playlists.Select(result => new CatalogItem(SearchKind.Playlist,
-                    new MusicItemId(result.ProviderId, result.Playlist.Id), result.Playlist.Name, result.Playlist.ArtworkUri,
-                    string.Join(" · ", new[] { registry.Get(result.ProviderId)?.Descriptor.Name,
-                        result.Playlist.TrackCount is { } count ? _text.Format(LanguageManager.Keys.RemoteTrackCount, count) : null }
-                        .OfType<string>()), artwork)));
-            foreach (var item in items.Skip(CatalogResults.Count)) CatalogResults.Add(item);
+            UpdateCatalogResults(results, append);
             RefreshTracks();
             if (results.FailedSources.Count > 0)
                 Notify(results.AllSourcesFailed ? NotificationLevel.Error : NotificationLevel.Warning,
                     LanguageManager.Keys.SearchSourcesFailed, string.Join(", ", results.FailedSources));
         }, busyDelay: append ? TimeSpan.FromMilliseconds(300) : TimeSpan.Zero);
+    }
+
+    private void UpdateCatalogResults(OnlineSearchResult results, bool append)
+    {
+        if (!append) CatalogResults.Clear();
+        var artwork = _host.Get<ArtworkService>();
+        var registry = _host.Get<IProviderRegistry>();
+        var items = results.Albums.Select(album => new CatalogItem(SearchKind.Album, album.Id, album.Title,
+                album.ArtworkUri, string.Join(" · ", album.Artists.Select(a => a.Name)
+                    .Append(registry.Get(album.Id.ProviderId)?.Descriptor.Name).OfType<string>()), artwork))
+            .Concat(results.Artists.Select(artist => new CatalogItem(SearchKind.Artist, artist.Id, artist.Name,
+                artist.ArtworkUri, registry.Get(artist.Id.ProviderId)?.Descriptor.Name, artwork)))
+            .Concat(results.Playlists.Select(result => new CatalogItem(SearchKind.Playlist,
+                new MusicItemId(result.ProviderId, result.Playlist.Id), result.Playlist.Name, result.Playlist.ArtworkUri,
+                string.Join(" · ", new[] { registry.Get(result.ProviderId)?.Descriptor.Name,
+                    result.Playlist.TrackCount is { } count ? _text.Format(LanguageManager.Keys.RemoteTrackCount, count) : null }
+                    .OfType<string>()), artwork)));
+        foreach (var item in items.Skip(CatalogResults.Count)) CatalogResults.Add(item);
     }
 
     private void RefreshOptions()
@@ -145,17 +150,18 @@ public sealed partial class SearchViewModel : TrackListViewModel, IPagedList
             SearchKind.Playlist => preferences.Playlists,
             _ => preferences.Tracks
         } ?? new SearchScope();
-        var providers = _host.Get<IProviderRegistry>().Providers;
+        var registry = _host.Get<IProviderRegistry>();
+        var providers = registry.Providers;
         var sources = new List<SearchSourceOption> { new(new SearchScope(), _text[LanguageManager.Keys.AllSearchSources]) };
         foreach (var provider in providers.Where(provider => SearchService.Supports(provider, kind))
                  .OrderBy(provider => provider.Descriptor.Name, StringComparer.CurrentCultureIgnoreCase))
         {
             sources.Add(new SearchSourceOption(new SearchScope(provider.Id), provider.Descriptor.Name,
-                provider.Descriptor.Icon));
-            if (provider is ISearchProvider { SearchNamespaces.Count: > 1 } scoped)
-                sources.AddRange(scoped.SearchNamespaces.Order(StringComparer.OrdinalIgnoreCase)
+                registry.GetPlatform(provider.Id)?.Icon));
+            if (_host.Get<SearchService>().GetNamespaces(provider) is { Count: > 1 } scopes)
+                sources.AddRange(scopes.Order(StringComparer.OrdinalIgnoreCase)
                     .Select(ns => new SearchSourceOption(new SearchScope(provider.Id, ns),
-                        $"{provider.Descriptor.Name} / {ns}", provider.Descriptor.Icon)));
+                        $"{provider.Descriptor.Name} / {SourceNameResolver.Resolve(ns, registry)}", registry.GetPlatform(ns)?.Icon)));
         }
         _restoring = true;
         try
@@ -201,8 +207,9 @@ public sealed partial class SearchViewModel : TrackListViewModel, IPagedList
     {
         base.RefreshLocalizedProperties();
         RefreshOptions();
+        if (_results is not null) UpdateCatalogResults(_results, append: false);
     }
 }
 
 public sealed record SearchKindOption(SearchKind Kind, string Name);
-public sealed record SearchSourceOption(SearchScope Scope, string Name, ProviderIcon? Icon = null);
+public sealed record SearchSourceOption(SearchScope Scope, string Name, string? Icon = null);

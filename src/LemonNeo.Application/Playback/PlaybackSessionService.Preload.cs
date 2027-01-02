@@ -206,9 +206,9 @@ public sealed partial class PlaybackSessionService
             CancelPreloadLocked();
             return;
         }
-        if (_snapshot.State != PlaybackState.Playing || !previous.Stream.TryAdvanceTo(next.Stream)) return;
+        if (_snapshot.State != PlaybackState.Playing || !previous.Stream.TryAdvanceTo(next.Stream, out var final)) return;
 
-        _listening.TryEnd(ListeningEnd.Gapless, _snapshot.Timeline.Duration);
+        EndPlaybackLocked(final);
         _preload = null;
         plan.Cancellation.Dispose();
         _active = next;

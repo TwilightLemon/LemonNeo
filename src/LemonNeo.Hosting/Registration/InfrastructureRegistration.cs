@@ -29,6 +29,7 @@ internal static class InfrastructureRegistration
         services.AddSingleton<IPluginDataStoreFactory>(_ =>
             new PluginDataStoreFactory(paths, () => storage.CacheDirectory));
         services.AddSingleton<ProviderRegistry>();
+        services.AddSingleton<IMusicPlatformRegistry>(provider => provider.GetRequiredService<ProviderRegistry>());
         services.AddSingleton<IProviderRegistry>(provider => provider.GetRequiredService<ProviderRegistry>());
         services.AddSingleton<IPlaybackSourceProviderRegistry>(provider =>
             provider.GetRequiredService<ProviderRegistry>());

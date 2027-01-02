@@ -11,5 +11,5 @@ public sealed record CatalogItem(SearchKind Kind, MusicItemId? Id, string Name, 
         ResolvedArtist = artist;
 
     internal Artist? ResolvedArtist { get; }
-    public IReadOnlyList<MusicItemId> SourceTrackIds { get; init; } = [];
+    public IReadOnlyList<ExternalMusicId> SourceTrackIds { get; init; } = [];
 }

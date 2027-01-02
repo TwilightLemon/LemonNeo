@@ -1,3 +1,4 @@
+using LemonNeo.Application.Library;
 using LemonNeo.Application.Playback;
 using LemonNeo.Desktop.Services;
 using LemonNeo.Desktop.ViewModels.Playback;

@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Net;
 using LemonNeo.Abstractions.Plugins;
 using LemonNeo.Abstractions.Providers;
@@ -34,9 +33,6 @@ public sealed partial class KugouUserPlugin :
     private ISettingsScope? _settings;
     private volatile KugouSessionState? _session;
 
-    internal static readonly ProviderIcon? BrandIcon = ProviderIcon.TryFromResource(
-        typeof(KugouUserPlugin).Assembly, "LemonNeo.Plugin.Kugou.provider-icon.svg");
-
     public KugouUserPlugin()
     {
     }
@@ -50,12 +46,10 @@ public sealed partial class KugouUserPlugin :
     public string Id => ProviderId;
     public PluginDescriptor Descriptor { get; } = new("LemonNeo.Plugin.Kugou", "Kugou Music User Library", "1.0.0");
 
-    ProviderDescriptor IMusicProvider.Descriptor => new(
-        CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? "酷狗音乐" : "Kugou Music",
-        "Searches Kugou Music and imports playlists, saved albums and purchases.")
-    {
-        Icon = BrandIcon
-    };
+    private IMusicPlatformRegistry? _platforms;
+    internal string PlatformName => _platforms?.GetPlatformName(Id) ?? Id;
+    ProviderDescriptor IMusicProvider.Descriptor => new(PlatformName,
+        "Searches Kugou Music and imports playlists, saved albums and purchases.");
 
     private KugouApiClient Api => _api ?? throw new InvalidOperationException("Kugou Music is not initialized.");
 
@@ -76,6 +70,7 @@ public sealed partial class KugouUserPlugin :
         var saved = await ReadSessionAsync(cancellationToken);
         _api = new KugouApiClient(_http, saved?.Mid ?? Guid.NewGuid().ToString("N"));
         if (saved is not null) await RestoreSessionAsync(saved, cancellationToken);
+        _platforms = context.MusicPlatforms;
         context.RegisterProvider(this);
         context.RegisterProvider(new KugouPlaybackProvider(_http, Api, this));
     }

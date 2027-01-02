@@ -76,7 +76,8 @@ public sealed partial class PlaybackSessionService
                     if (current is not null && (request.Quality == AudioQuality.Automatic || request.Quality > current)
                         && actual < current) return false;
 
-                    var position = previous.Stream.Timeline.Position;
+                    var before = previous.Stream.Timeline;
+                    var position = before.Position;
                     replacement.ApplyResolvedProfile(EffectiveProfile(_queue.CurrentItem?.PlaylistEntry));
                     if (position == TimeSpan.Zero || replacement.Stream.TrySetStartPosition(position))
                     {
@@ -91,8 +92,8 @@ public sealed partial class PlaybackSessionService
                             previous.Stream.Activate(_snapshot.Volume, false, paused);
                             throw;
                         }
-                        _listening.Switch(previous.SourceDetails, replacement.SourceDetails, _snapshot.Timeline.Duration,
-                            position, replacement.Stream.Timeline.Position, !paused);
+                        _clock?.Switch(before, replacement.Stream.Timeline, !paused,
+                            replacement.AppliedProfile?.Profile.Speed ?? 1);
                         _active = replacement;
                         replacement = null;
                         _completionHandled = false;

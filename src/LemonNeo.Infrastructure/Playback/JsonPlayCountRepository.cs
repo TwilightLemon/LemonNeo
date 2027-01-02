@@ -6,6 +6,8 @@ namespace LemonNeo.Infrastructure.Playback;
 
 internal sealed class JsonPlayCountRepository(string dataDirectory) : IPlayCountRepository
 {
+    private sealed record PlayCountEntry(string ProviderId, string RemoteId, int Count);
+
     private readonly string _path = Path.Combine(dataDirectory, "play-counts.json");
 
     public async Task<Dictionary<MusicItemId, int>> LoadAsync(CancellationToken cancellationToken = default)
@@ -13,20 +15,27 @@ internal sealed class JsonPlayCountRepository(string dataDirectory) : IPlayCount
         try
         {
             await using var stream = File.OpenRead(_path);
-            var raw = await JsonSerializer.DeserializeAsync<Dictionary<string, int>>(stream,
-                cancellationToken: cancellationToken) ?? throw new JsonException("Empty play count data.");
-            var counts = new Dictionary<MusicItemId, int>(raw.Count);
-            foreach (var (key, count) in raw)
+            var entries = await JsonSerializer.DeserializeAsync<PlayCountEntry[]>(stream,
+                JsonSerializerOptions.Web, cancellationToken) ?? throw new JsonException("Empty play count data.");
+            var counts = new Dictionary<MusicItemId, int>(entries.Length);
+            foreach (var entry in entries)
             {
-                var separator = key.IndexOf(':');
-                if (separator < 1 || separator == key.Length - 1 || count < 0)
-                    throw new JsonException("Invalid play count entry.");
-                if (count > 0) counts[new(key[..separator], key[(separator + 1)..])] = count;
+                if (entry is null || string.IsNullOrWhiteSpace(entry.ProviderId) ||
+                    string.IsNullOrWhiteSpace(entry.RemoteId) || entry.Count < 1 ||
+                    !counts.TryAdd(new(entry.ProviderId, entry.RemoteId), entry.Count))
+                    throw new JsonException("Invalid or duplicate play count entry.");
             }
             return counts;
         }
         catch (FileNotFoundException) { return []; }
         catch (DirectoryNotFoundException) { return []; }
+        catch (JsonException)
+        {
+            // Preview builds discard incompatible counts. I/O failures still reach the caller.
+            var empty = new Dictionary<MusicItemId, int>();
+            await SaveAsync(empty, cancellationToken);
+            return empty;
+        }
     }
 
     public async Task SaveAsync(IReadOnlyDictionary<MusicItemId, int> counts,
@@ -38,8 +47,9 @@ internal sealed class JsonPlayCountRepository(string dataDirectory) : IPlayCount
         try
         {
             await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, true))
-                await JsonSerializer.SerializeAsync(stream, counts.ToDictionary(x => x.Key.ToString(), x => x.Value),
-                    cancellationToken: cancellationToken);
+                await JsonSerializer.SerializeAsync(stream, counts.Select(pair =>
+                    new PlayCountEntry(pair.Key.ProviderId, pair.Key.RemoteId, pair.Value)),
+                    JsonSerializerOptions.Web, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             File.Move(temporary, _path, overwrite: true);
         }

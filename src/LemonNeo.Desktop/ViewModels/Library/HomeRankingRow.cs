@@ -1,5 +1,4 @@
 using System.Globalization;
-using LemonNeo.Abstractions.Providers;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LemonNeo.Core.Music;
@@ -33,4 +32,4 @@ public sealed class HomeRankingRow(int rank, string name, string? subtitle, stri
 }
 
 public sealed record HomeSourceRow(string Provider, string Name, string Count, double Fraction, string Percentage,
-    ProviderIcon? Icon = null);
+    string? Icon = null);

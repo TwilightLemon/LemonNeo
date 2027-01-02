@@ -1,5 +1,4 @@
 using LemonNeo.Abstractions.Providers;
-using LemonNeo.Core.Exceptions;
 using LemonNeo.Core.Music;
 
 namespace LemonNeo.Application.Providers;
@@ -54,14 +53,14 @@ public sealed partial class MetadataService
             if (existing.Any(id => schemes.Any(s => s.Accepts(id)))) continue;
             if (track.ExternalIdentities.Count(g => g.Namespace.Equals(ns, StringComparison.OrdinalIgnoreCase)) > 1)
                 continue;
-            var (song, source) = trackLookup.FindLookupIds(existing, requireCatalog: false).FirstOrDefault();
-            if (source is null) continue;
-            try
+            string? failure = null;
+            var before = added.Count;
+            await foreach (var (detail, source) in trackLookup.LookupAsync(existing, false, token, e => failure = e))
             {
-                var detail = await trackLookup.GetTrackAsync(song.ProviderId, song.RemoteId, token);
-                if (detail is not null) Include(ns, detail, source);
+                Include(ns, detail, source);
+                if (added.Count > before) break;
             }
-            catch (ProviderException e) { errors[ns] = e.Message; }
+            if (added.Count == before && failure is not null) errors[ns] = failure;
         }
 
         if (added.Count == 0 && search.Count > 0)

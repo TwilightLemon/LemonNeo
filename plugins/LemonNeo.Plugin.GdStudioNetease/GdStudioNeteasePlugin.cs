@@ -23,9 +23,6 @@ public sealed class GdStudioNeteasePlugin :
         "Chrome/57.0.2987.110 Safari/537.36";
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
-    private static readonly ProviderIcon? BrandIcon = ProviderIcon.TryFromResource(
-        typeof(GdStudioNeteasePlugin).Assembly, "LemonNeo.Plugin.GdStudioNetease.provider-icon.svg");
-
     private HttpClient? _httpClient;
     private ILogger<GdStudioNeteasePlugin>? _logger;
 
@@ -56,11 +53,8 @@ public sealed class GdStudioNeteasePlugin :
     public string Id => ProviderId;
 
     ProviderDescriptor IMusicProvider.Descriptor { get; } = new(
-        "GDStudio Netease Playback Source",
-        "Resolves Netease song IDs to direct HTTP audio sources through GDStudio.")
-    {
-        Icon = BrandIcon
-    };
+        "GDStudio",
+        "Resolves Netease song IDs to direct HTTP audio sources through GDStudio.");
 
     public MusicIdScheme PrimaryIdScheme { get; } = new(MusicIdNamespaces.NeteaseMusic, "song-id");
 

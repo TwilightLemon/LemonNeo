@@ -1,4 +1,3 @@
-using System.Globalization;
 using LemonNeo.Abstractions.Plugins;
 using LemonNeo.Abstractions.Providers;
 using LemonNeo.Abstractions.Settings;
@@ -28,9 +27,6 @@ public sealed partial class NeteaseUserPlugin :
     private NeteaseApiClient? _api;
     private NeteaseApiClient Api => Required(_api);
 
-    internal static readonly ProviderIcon? BrandIcon = ProviderIcon.TryFromResource(
-        typeof(NeteaseUserPlugin).Assembly, "LemonNeo.Plugin.Netease.provider-icon.svg");
-
     public NeteaseUserPlugin()
     {
     }
@@ -56,6 +52,7 @@ public sealed partial class NeteaseUserPlugin :
         };
         _api = new NeteaseApiClient(client);
         await RestoreSessionAsync(cookie, _settings.Get<AccountSettings>(), cancellationToken);
+        _platforms = context.MusicPlatforms;
         context.RegisterProvider(this);
         context.RegisterProvider(new NeteasePlaybackProvider(this));
     }
@@ -75,12 +72,10 @@ public sealed partial class NeteaseUserPlugin :
 
     public string Id => ProviderId;
 
-    ProviderDescriptor IMusicProvider.Descriptor => new(
-        CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? "网易云音乐" : "Netease Music",
-        "Netease Music library, playlists and recommendations.")
-    {
-        Icon = BrandIcon
-    };
+    private IMusicPlatformRegistry? _platforms;
+    internal string PlatformName => _platforms?.GetPlatformName(Id) ?? Id;
+    ProviderDescriptor IMusicProvider.Descriptor => new(PlatformName,
+        "Netease Music library, playlists and recommendations.");
 
     private static T Required<T>(T? value) where T : class
     {

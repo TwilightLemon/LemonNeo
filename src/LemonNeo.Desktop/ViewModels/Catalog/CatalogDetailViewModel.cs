@@ -80,7 +80,11 @@ public sealed partial class CatalogDetailViewModel : TrackListViewModel, IPagedL
 
     private Task LoadAsync() => ExecuteAsync(async ct =>
     {
-        var id = Item.Id ?? await ResolveItemIdAsync(ct);
+        var artist = Item.ResolvedArtist;
+        if (Item.Id is null && IsArtist)
+            artist = await _artistResolver.ResolveLinkedArtistAsync(Item.Name, Item.SourceTrackIds, ct);
+        var id = Item.Id ?? (IsArtist ? artist?.Id : await TrackLookup.ResolveAlbumAsync(Item.Name, Item.SourceTrackIds, ct))
+            ?? throw new ProviderException(_text[LanguageManager.Keys.CatalogItemUnavailable]);
         var source = Providers.Get(id.ProviderId);
         if (Item.Kind == SearchKind.Playlist && source is IPlaylistProvider playlists)
         {
@@ -100,40 +104,11 @@ public sealed partial class CatalogDetailViewModel : TrackListViewModel, IPagedL
             Name = album.Album.Title;
         }
         else if (IsArtist && source is ICatalogProvider artists)
-            await LoadArtistAsync(id, artists, ct);
+            await LoadArtistAsync(id, artists, artist, ct);
         else throw new ProviderException(_text[LanguageManager.Keys.CatalogItemUnavailable]);
         _loaded = true;
         RefreshTracks();
     });
-
-    private async Task<MusicItemId> ResolveItemIdAsync(CancellationToken ct)
-    {
-        if (IsArtist)
-            return await _artistResolver.ResolveArtistIdAsync(Item.Name, Item.SourceTrackIds, ct)
-                   ?? throw new ProviderException(_text[LanguageManager.Keys.CatalogItemUnavailable]);
-
-        ProviderException? lookupError = null;
-        foreach (var candidate in Item.SourceTrackIds)
-        {
-            Track? track;
-            try
-            {
-                track = await TrackLookup.GetTrackAsync(candidate.ProviderId, candidate.RemoteId, ct);
-            }
-            catch (ProviderException exception)
-            {
-                lookupError ??= exception;
-                continue;
-            }
-
-            if (Item.Kind == SearchKind.Album && track?.Album is { Id: { } id } album && MatchesName(album.Title) &&
-                Providers.Get(id.ProviderId) is ICatalogProvider) return id;
-        }
-
-        throw new ProviderException(_text[LanguageManager.Keys.CatalogItemUnavailable], lookupError);
-    }
-
-    private bool MatchesName(string name) => name.Trim().Equals(Item.Name.Trim(), StringComparison.OrdinalIgnoreCase);
 
     private Task ImportAsync() => ExecuteAsync(async ct =>
     {

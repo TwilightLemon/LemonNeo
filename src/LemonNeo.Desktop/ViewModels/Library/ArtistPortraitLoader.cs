@@ -1,9 +1,10 @@
 using LemonNeo.Application.Providers;
+using Microsoft.Extensions.Logging;
 
 namespace LemonNeo.Desktop.ViewModels.Library;
 
 /// <summary>One visible batch per chart. Superseded requests share the same concurrency limit until they exit.</summary>
-internal sealed class ArtistPortraitLoader(ArtistResolver artists) : IAsyncDisposable
+internal sealed class ArtistPortraitLoader(ArtistResolver artists, ILogger logger) : IAsyncDisposable
 {
     private readonly SemaphoreSlim _slots = new(3, 3);
     private readonly List<Task> _pending = [];
@@ -61,7 +62,7 @@ internal sealed class ArtistPortraitLoader(ArtistResolver artists) : IAsyncDispo
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception error)
         {
-            System.Diagnostics.Trace.WriteLine($"Artist portrait: {error.GetType().Name}");
+            logger.LogWarning(error, "Could not load artist portrait");
         }
     }
 

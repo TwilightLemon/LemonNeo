@@ -2,10 +2,12 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LemonNeo.Abstractions.Providers;
+using LemonNeo.Application.Library;
 using LemonNeo.Application.Playback;
 using LemonNeo.Application.Providers;
 using LemonNeo.Core.Music;
 using LemonNeo.Desktop.Services;
+using Microsoft.Extensions.Logging;
 
 namespace LemonNeo.Desktop.ViewModels.Library;
 
@@ -13,10 +15,10 @@ public enum HomeStatTab { Artists, TopTracks, Sources }
 
 public sealed partial class LibraryChartsViewModel(
     PlayCountService counts, IProviderRegistry providers, ArtistResolver artists,
-    ArtworkService artwork, LocalizationService text,
+    ArtworkService artwork, LocalizationService text, ILogger<LibraryChartsViewModel> logger,
     Func<string, Artist?, Task> openArtist, Func<IReadOnlyList<Track>, int, Task> playTracks) : ObservableObject, IAsyncDisposable
 {
-    private readonly ArtistPortraitLoader _portraits = new(artists);
+    private readonly ArtistPortraitLoader _portraits = new(artists, logger);
     private LibraryStatistics? _totals;
     private HomeRanking? _artists;
     private CancellationTokenSource? _artistSelection;
@@ -112,9 +114,9 @@ public sealed partial class LibraryChartsViewModel(
         {
             var id = source.Provider;
             var name = SourceNameResolver.Resolve(id, providers);
-            var fraction = (double)source.Count / totals.Unique.Count;
+            var fraction = source.Fraction;
             return new HomeSourceRow(id, name, TrackCountLabel(source.Count), fraction,
-                fraction.ToString("P1", text.Culture), SourceIconResolver.ForProviderId(id, providers));
+                fraction.ToString("P1", text.Culture), SourceNameResolver.Icon(id, providers));
         }).ToArray();
         _plays = null;
         _rankedCounts = null;

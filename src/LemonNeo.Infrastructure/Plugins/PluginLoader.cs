@@ -50,6 +50,7 @@ internal sealed class LoadedPlugin : IAsyncDisposable
         finally
         {
             _registry.Remove(Providers);
+            _registry.RemovePlatforms(Manifest.Id);
             try
             {
                 await _settings.ReleasePackageAsync(Manifest.Id);
@@ -86,7 +87,7 @@ internal sealed class PluginLoader(
     IPlaybackInteraction? playback = null) : IAsyncDisposable, IPluginDiagnostics
 {
     // The shared plugin API evolves independently of the desktop package version.
-    private static readonly Version HostApiVersion = new(0, 1, 1);
+    private static readonly Version HostApiVersion = new(0, 1, 0);
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -141,7 +142,7 @@ internal sealed class PluginLoader(
                 var plugin = await LoadOneAsync(manifestPath, cancellationToken);
                 if (plugin is not null) _loaded.Add(plugin);
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
             {
                 logger.LogError(exception, "Failed to load plugin manifest {ManifestPath}", manifestPath);
                 failures.Add(new PluginLoadFailure(manifestPath, exception.Message));
@@ -208,11 +209,13 @@ internal sealed class PluginLoader(
                 playback);
             try
             {
+                registry.RegisterPlatforms(manifest, directory, logger);
                 await instance.InitializeAsync(context, cancellationToken);
             }
             catch
             {
                 registry.Remove(context.RegisteredProviders);
+                registry.RemovePlatforms(manifest.Id);
                 try
                 {
                     await instance.ShutdownAsync(CancellationToken.None);

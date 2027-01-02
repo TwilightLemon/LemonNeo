@@ -1,94 +1,107 @@
+using System.Runtime.CompilerServices;
 using LemonNeo.Abstractions.Providers;
-using LemonNeo.Core.Exceptions;
 using LemonNeo.Core.Music;
+using Microsoft.Extensions.Logging;
 
 namespace LemonNeo.Application.Providers;
 
-public sealed class TrackLookupService(IProviderRegistry registry)
+/// <summary>Routes exact IDs to providers in declaration order, preferring the platform owner.</summary>
+public sealed class TrackLookupService(IProviderRegistry registry, ILogger<TrackLookupService> logger)
 {
-    private const int MaxCatalogTrackLookups = 4;
+    private const int MaxCatalogTracks = 4;
 
-    public IReadOnlyList<MusicItemId> FindCatalogTracks(Track track) =>
-        SelectCatalogTracks(CatalogCandidates(track)).ToArray();
+    public IReadOnlyList<ExternalMusicId> FindCatalogTracks(Track track) =>
+        CatalogCandidates(track).Take(MaxCatalogTracks).ToArray();
 
-    internal static IEnumerable<MusicItemId> SelectCatalogTracks(IEnumerable<MusicItemId> candidates) =>
-        candidates.Distinct().Take(MaxCatalogTrackLookups);
-
-    internal IEnumerable<MusicItemId> CatalogCandidates(Track track)
+    internal IEnumerable<ExternalMusicId> CatalogCandidates(Track track)
     {
-        var primary = registry.Get(track.Id.ProviderId);
-        if (primary is ICatalogProvider and ITrackLookupProvider && !string.IsNullOrWhiteSpace(track.Id.RemoteId))
-            yield return new MusicItemId(primary.Id, track.Id.RemoteId);
-        foreach (var candidate in FindLookupIds(track.ExternalIds, requireCatalog: true))
-            yield return candidate.Id;
+        var native = MusicCacheIdentity.FromTrackId(track.Id);
+        return Candidates([.. track.ExternalIds, native], true)
+            .Select(c => c.Id).DistinctBy(MusicCacheIdentity.Normalize);
     }
 
-    internal IEnumerable<(MusicItemId Id, ExternalMusicId Source)> FindLookupIds(
-        IReadOnlyList<ExternalMusicId> ids, bool requireCatalog)
+    private IEnumerable<(IMusicProvider Provider, ITrackLookupProvider Lookup, ExternalMusicId Id)> Candidates(
+        IReadOnlyList<ExternalMusicId> ids, bool catalog)
     {
         if (ids.Count == 0) yield break;
-        foreach (var provider in registry.Providers)
+        foreach (var provider in registry.Providers
+                     .OrderByDescending(p => ids.Any(id => p.Id.Equals(id.Namespace, StringComparison.OrdinalIgnoreCase)))
+                     .ThenBy(p => p.Id, StringComparer.OrdinalIgnoreCase))
         {
-            if (provider is not ITrackLookupProvider lookup || (requireCatalog && provider is not ICatalogProvider))
-                continue;
+            if (provider is not ITrackLookupProvider lookup || catalog && provider is not ICatalogProvider) continue;
             MusicIdScheme[] schemes;
-            try
-            {
-                // Materialize plugin-owned collections here so a failed enumerator stays isolated.
-                schemes = lookup.AcceptedTrackIdSchemes.ToArray();
-            }
+            try { schemes = lookup.AcceptedIdSchemes.ToArray(); }
             catch (Exception error)
             {
-                System.Diagnostics.Trace.TraceWarning("Track lookup schemes for {0} failed: {1}",
-                    provider.Id, error.GetType().Name);
+                logger.LogWarning(error, "Could not read lookup schemes from {Provider}", provider.Id);
                 continue;
             }
-            foreach (var scheme in schemes)
+
+            foreach (var scheme in schemes.Distinct())
             foreach (var id in ids)
             {
                 if (scheme is null || !scheme.Accepts(id) || string.IsNullOrWhiteSpace(id.Value)) continue;
-                string? native;
-                try { native = lookup.GetTrackLookupId(id); }
-                catch (Exception error)
-                {
-                    System.Diagnostics.Trace.TraceWarning("Track ID conversion for {0} failed: {1}",
-                        provider.Id, error.GetType().Name);
-                    continue;
-                }
-                if (!string.IsNullOrWhiteSpace(native)) yield return (new MusicItemId(provider.Id, native), id);
+                yield return (provider, lookup, id);
             }
         }
     }
 
-    public async Task<Track?> GetTrackAsync(
-        string providerId,
-        string trackId,
-        CancellationToken cancellationToken = default)
+    private static bool Matches(Track track, ExternalMusicId id)
     {
-        var provider = registry.Get(providerId)
-                       ?? throw new ProviderException($"Provider '{providerId}' was not found.");
-        if (provider is not ITrackLookupProvider lookupProvider)
-            throw new ProviderException($"Provider '{providerId}' does not support track lookup by ID.");
+        var expected = MusicCacheIdentity.Normalize(id);
+        return MusicCacheIdentity.Normalize(MusicCacheIdentity.FromTrackId(track.Id)) == expected ||
+               track.ExternalIds.Any(other => MusicCacheIdentity.Normalize(other) == expected);
+    }
 
-        Track? track;
-        try
+    internal async IAsyncEnumerable<(Track Track, ExternalMusicId Id)> LookupAsync(
+        IReadOnlyList<ExternalMusicId> ids, bool catalog,
+        [EnumeratorCancellation] CancellationToken token, Action<string>? failed = null)
+    {
+        token.ThrowIfCancellationRequested();
+        // Skip redundant native lookups only for the provider that already supplied the recording.
+        var resolved = new HashSet<(string Provider, ExternalMusicId Id)>();
+        foreach (var (provider, lookup, id) in Candidates(ids, catalog))
         {
-            track = await lookupProvider.GetTrackAsync(trackId, cancellationToken);
+            token.ThrowIfCancellationRequested();
+            if (catalog && resolved.Contains((provider.Id, MusicCacheIdentity.Normalize(id)))) continue;
+            Track? track;
+            try
+            {
+                track = await lookup.GetTrackAsync(id, token).WaitAsync(token);
+                token.ThrowIfCancellationRequested();
+                if (track is null) continue;
+                if (!provider.Id.Equals(track.Id.ProviderId, StringComparison.OrdinalIgnoreCase) ||
+                    !Matches(track, id))
+                    throw new InvalidDataException("The returned track does not contain the requested identifier.");
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                token.ThrowIfCancellationRequested();
+                logger.LogWarning(error, "Track lookup failed for {Provider} using {Namespace}/{Kind}",
+                    provider.Id, id.Namespace, id.Kind);
+                failed?.Invoke(error.Message);
+                continue;
+            }
+            if (catalog)
+                resolved.Add((provider.Id, MusicCacheIdentity.Normalize(MusicCacheIdentity.FromTrackId(track.Id))));
+            yield return (track, id);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException and not ProviderException)
-        {
-            throw new ProviderException(
-                $"Could not retrieve track '{trackId}' from provider '{providerId}'.",
-                exception);
-        }
+    }
 
-        cancellationToken.ThrowIfCancellationRequested();
-        if (track is not null &&
-            (!string.Equals(track.Id.ProviderId, provider.Id, StringComparison.OrdinalIgnoreCase) ||
-             track.Id.RemoteId != trackId))
-            throw new ProviderException(
-                $"Provider '{providerId}' returned '{track.Id}' for requested track '{trackId}'.");
+    internal async IAsyncEnumerable<Track> CatalogTracksAsync(IEnumerable<ExternalMusicId> ids,
+        [EnumeratorCancellation] CancellationToken token)
+    {
+        var sample = ids.DistinctBy(MusicCacheIdentity.Normalize).Take(MaxCatalogTracks).ToArray();
+        await foreach (var (track, _) in LookupAsync(sample, true, token))
+            yield return track;
+    }
 
-        return track;
+    public async Task<MusicItemId?> ResolveAlbumAsync(string title, IEnumerable<ExternalMusicId> ids,
+        CancellationToken token)
+    {
+        await foreach (var track in CatalogTracksAsync(ids, token))
+            if (track.Album is { Id: { } id } album && registry.Get(id.ProviderId) is ICatalogProvider &&
+                title.Trim().Equals(album.Title.Trim(), StringComparison.OrdinalIgnoreCase)) return id;
+        return null;
     }
 }

@@ -1,3 +1,4 @@
+using System.Globalization;
 using LemonNeo.Abstractions.Plugins;
 using LemonNeo.Abstractions.Settings;
 using LemonNeo.Abstractions.Storage;
@@ -37,6 +38,12 @@ public class AppHost : IAsyncDisposable
         _services = services.BuildServiceProvider();
         // Install before anything can create a client so host and plugin requests all use it.
         HttpClient.DefaultProxy = _services.GetRequiredService<NetworkProxy>();
+    }
+
+    public CultureInfo UICulture
+    {
+        get => Get<ProviderRegistry>().UICulture;
+        set => Get<ProviderRegistry>().UICulture = value;
     }
 
     public IPluginDiagnostics Plugins => Get<IPluginDiagnostics>();
@@ -87,6 +94,8 @@ public class AppHost : IAsyncDisposable
             }
 
             await Settings.LoadAsync(cancellationToken);
+            _ = Get<ListeningHistory>();
+            await Get<PlayCountService>().LoadAsync(cancellationToken);
             var playbackTask = Get<PlaybackSessionService>().InitializeAsync(cancellationToken);
             var libraryTask = InitializeLibraryAsync(cancellationToken);
             try
@@ -191,6 +200,8 @@ public class AppHost : IAsyncDisposable
 
         await Finish(Settings.StopAsync);
         await Finish(Get<PlaybackSessionService>().PrepareForShutdownAsync);
+        await Finish(Get<ListeningHistory>().DrainAsync);
+        await Finish(Get<PlayCountService>().DrainAsync);
         await Finish(() => Get<PlaybackLyricsService>().DisposeAsync().AsTask());
         await Finish(Get<PluginLoader>().ShutdownAsync);
         if (_libraryLoaded) await Finish(() => Get<LibraryService>().SaveAsync());

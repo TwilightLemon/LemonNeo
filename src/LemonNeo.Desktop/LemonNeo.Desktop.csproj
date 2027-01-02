@@ -12,6 +12,7 @@
         <AvaloniaResource Include="Resources/Icons/App.ico" />
         <AvaloniaResource Include="Resources/Icons/Source.*.svg" />
         <PackageReference Include="Avalonia.Controls.WebView" Version="12.1.2" />
+        <PackageReference Include="Svg.Controls.Avalonia" Version="12.2.0.2" />
         <PackageReference Include="Avalonia.Desktop" Version="$(AvaloniaVersion)" />
         <PackageReference Include="Avalonia.Skia" Version="$(AvaloniaVersion)" />
         <PackageReference Include="Avalonia.Themes.Fluent" Version="$(AvaloniaVersion)" />

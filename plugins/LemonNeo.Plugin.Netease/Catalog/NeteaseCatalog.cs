@@ -9,8 +9,11 @@ using static LemonNeo.Plugin.Netease.NeteaseTrackMapper;
 
 namespace LemonNeo.Plugin.Netease;
 
-public sealed partial class NeteaseUserPlugin
+public sealed partial class NeteaseUserPlugin : IAutomaticArtistFilter
 {
+    // Unverified namesakes on NetEase often have no portrait. This is only a matching heuristic.
+    bool IAutomaticArtistFilter.AcceptArtist(Artist candidate) => candidate.ArtworkUri is not null;
+
     public IReadOnlyCollection<string> SearchNamespaces { get; } = [MusicIdNamespaces.NeteaseMusic];
 
     public async Task<SearchResult> SearchAsync(SearchRequest request, CancellationToken cancellationToken = default)
@@ -127,7 +130,7 @@ public sealed partial class NeteaseUserPlugin
         if (sort == ArtistSort.Latest) return loaded;
         var scores = popularTracks.Select(t => t.Album?.Id).OfType<MusicItemId>().CountBy(id => id).ToDictionary();
         var ranked = loaded.Albums.Any(album => scores.ContainsKey(album.Id));
-        var chinese = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
+        var chinese = _platforms?.UICulture.TwoLetterISOLanguageName == "zh";
         return loaded with
         {
             Albums = loaded.Albums.OrderByDescending(album => scores.GetValueOrDefault(album.Id)).ToArray(),
@@ -184,19 +187,14 @@ public sealed partial class NeteaseUserPlugin
             ? GetItems(result, resultKey).Select(map).OfType<T>().ToArray() : [];
     }
 
-    private static readonly MusicIdScheme SongIdScheme = new(ProviderId, "song-id");
-    public IReadOnlyList<MusicIdScheme> AcceptedTrackIdSchemes { get; } = [SongIdScheme];
+    public IReadOnlyList<MusicIdScheme> AcceptedIdSchemes { get; } =
+        [new(ProviderId, "song-id"), new(ProviderId, "track-id")];
 
-    public string? GetTrackLookupId(ExternalMusicId id) =>
-        SongIdScheme.Accepts(id) && IsSongId(id.Value) ? id.Value : null;
-
-    private static bool IsSongId(string value) => !string.IsNullOrEmpty(value) && value.All(char.IsAsciiDigit);
-
-    public async Task<Track?> GetTrackAsync(
-        string trackId,
-        CancellationToken cancellationToken = default)
+    public async Task<Track?> GetTrackAsync(ExternalMusicId id, CancellationToken cancellationToken = default)
     {
-        if (!IsSongId(trackId)) return null;
+        var trackId = id.Value;
+        if (!AcceptedIdSchemes.Any(s => s.Accepts(id)) || string.IsNullOrEmpty(trackId) ||
+            !trackId.All(char.IsAsciiDigit)) return null;
 
         var requestValue = Uri.EscapeDataString($"[{{\"id\":{trackId}}}]");
         using var document = await Api.RequestJsonAsync(
@@ -209,6 +207,6 @@ public sealed partial class NeteaseUserPlugin
             songs.GetArrayLength() == 0)
             return null;
 
-        return TryMapTrack(songs[0]);
+        return TryMapTrack(songs[0]) is { } track && track.Id.RemoteId == trackId ? track : null;
     }
 }

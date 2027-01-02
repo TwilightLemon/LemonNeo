@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.Input;
 using LemonNeo.Abstractions.Providers;
+using LemonNeo.Application.Library;
 using LemonNeo.Application.Playback;
 using LemonNeo.Application.Providers;
 using LemonNeo.Core.Library;
@@ -7,6 +8,7 @@ using LemonNeo.Core.Playback;
 using LemonNeo.Desktop.Services;
 using LemonNeo.Desktop.ViewModels.Playback;
 using LemonNeo.Desktop.ViewModels.Shared;
+using Microsoft.Extensions.Logging;
 
 namespace LemonNeo.Desktop.ViewModels.Library;
 
@@ -34,7 +36,7 @@ public sealed class LibraryHomeViewModel : PageViewModel
         _session = _host.Get<PlaybackSessionService>();
         _artwork = _host.Get<ArtworkService>();
         Charts = new(_host.Get<PlayCountService>(), _host.Get<IProviderRegistry>(), _host.Get<ArtistResolver>(),
-            _artwork, _text,
+            _artwork, _text, _host.Get<ILogger<LibraryChartsViewModel>>(),
             navigation.OpenLibraryArtistAsync, (tracks, index) => playback.ExecutePlaybackAsync(ct =>
                 _session.PlayPlaylistAsync(tracks, index, cancellationToken: ct)));
         _openPlaylist = new AsyncRelayCommand<Guid>(id => Find(id) is null ? Task.CompletedTask :
@@ -134,7 +136,7 @@ public sealed class LibraryHomeViewModel : PageViewModel
         HasTracks = totals.Unique.Count > 0;
         PlaylistCount = Count(totals.PlaylistCount);
         TrackCount = Count(totals.Unique.Count);
-        Duration = totals.DurationText;
+        Duration = totals.KnownDuration is { } duration ? TrackRow.FormatTime(duration) : "—";
         Charts.Refresh(totals);
         RefreshPlaylists();
     }

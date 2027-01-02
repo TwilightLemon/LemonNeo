@@ -1,15 +1,12 @@
 using LemonNeo.Core.Library;
 using LemonNeo.Core.Music;
-using LemonNeo.Desktop.ViewModels.Shared;
 
-namespace LemonNeo.Desktop.ViewModels.Library;
+namespace LemonNeo.Application.Library;
 
 /// <summary>Shared counting rules for the welcome page and the library tools.</summary>
-internal sealed record LibraryStatistics(int PlaylistCount, int EntryCount, IReadOnlyCollection<Track> Unique,
+public sealed record LibraryStatistics(int PlaylistCount, int EntryCount, IReadOnlyCollection<Track> Unique,
     TimeSpan? KnownDuration)
 {
-    public string DurationText => KnownDuration is { } duration ? TrackRow.FormatTime(duration) : "—";
-
     public IEnumerable<(string Name, int Count, Track[] Tracks)> Artists() => Unique
         .SelectMany(track => track.Artists, (track, artist) => (Track: track, Artist: artist))
         .Where(x => !string.IsNullOrWhiteSpace(x.Artist.Name))
@@ -25,9 +22,9 @@ internal sealed record LibraryStatistics(int PlaylistCount, int EntryCount, IRea
     public IEnumerable<Track> ByArtist(string name) => Unique.Where(track => track.Artists.Any(artist =>
         string.Equals(artist.Name.Trim(), name, StringComparison.OrdinalIgnoreCase)));
 
-    public IEnumerable<(string Provider, int Count)> Sources() => Unique
+    public IEnumerable<(string Provider, int Count, double Fraction)> Sources() => Unique
         .GroupBy(t => t.Id.ProviderId)
-        .Select(g => (Provider: g.Key, Count: g.Count()))
+        .Select(g => (Provider: g.Key, Count: g.Count(), Fraction: (double)g.Count() / Unique.Count))
         .OrderByDescending(g => g.Count).ThenBy(g => g.Provider, StringComparer.Ordinal);
 
     public bool HasPlayChanges(IReadOnlyDictionary<MusicItemId, int> previous,

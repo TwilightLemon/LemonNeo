@@ -181,7 +181,7 @@
                                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                                         <sharedControls:SourceIcon Icon="{Binding Icon}"
                                                                                    Width="16" Height="16" VerticalAlignment="Center" />
-                                                        <TextBlock Text="{Binding Namespace}" VerticalAlignment="Center" />
+                                                        <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
                                                     </StackPanel>
                                                 </CheckBox>
                                             </DataTemplate>

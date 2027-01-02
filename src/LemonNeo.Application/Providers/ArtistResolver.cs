@@ -1,105 +1,84 @@
 using LemonNeo.Abstractions.Providers;
-using LemonNeo.Core.Exceptions;
 using LemonNeo.Core.Music;
+using Microsoft.Extensions.Logging;
 
 namespace LemonNeo.Application.Providers;
 
-/// <summary>Resolves one catalogue artist from track credits without merging identities across providers.</summary>
-public sealed class ArtistResolver(IProviderRegistry registry, TrackLookupService trackLookup)
+/// <summary>Resolve credits before attempting a name search. Never merge identities across catalogues.</summary>
+public sealed class ArtistResolver(IProviderRegistry registry, TrackLookupService lookup, ILogger<ArtistResolver> logger)
 {
-    public async Task<MusicItemId?> ResolveArtistIdAsync(string name, IReadOnlyList<MusicItemId> trackIds,
-        CancellationToken cancellationToken = default)
+    public Task<Artist?> ResolveLinkedArtistAsync(string name, IReadOnlyList<ExternalMusicId> ids,
+        CancellationToken token = default) => ResolveAsync(name, [], ids, token);
+
+    public Task<Artist?> ResolveArtistAsync(string name, IReadOnlyList<Track> tracks,
+        CancellationToken token = default) =>
+        ResolveAsync(name, tracks, tracks.Where(t => !Credits(t, name).Any(id =>
+            registry.Get(id.ProviderId) is ICatalogProvider)).SelectMany(lookup.CatalogCandidates), token);
+
+    private static bool Matches(string left, string right) =>
+        string.Equals(left.Trim(), right.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    private static IEnumerable<MusicItemId> Credits(Track track, string name) =>
+        track.Artists.Where(a => Matches(a.Name, name)).Select(a => a.Id).OfType<MusicItemId>();
+
+    private async Task<Artist?> ResolveAsync(string name, IReadOnlyList<Track> tracks,
+        IEnumerable<ExternalMusicId> songs, CancellationToken token)
     {
-        var ids = await FindLinkedArtistIdsAsync(name, trackIds, new(StringComparer.OrdinalIgnoreCase),
-            cancellationToken);
-        return ids is [var first, ..] ? first : null;
-    }
+        token.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        var ids = tracks.SelectMany(t => Credits(t, name)).ToHashSet();
+        await foreach (var song in lookup.CatalogTracksAsync(songs, token))
+            foreach (var id in Credits(song, name))
+                if (Matches(id.ProviderId, song.Id.ProviderId)) ids.Add(id);
 
-    private static IEnumerable<MusicItemId> ArtistIds(Track track, string name) =>
-        track.Artists.Where(a => string.Equals(a.Name.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase))
-            .Select(a => a.Id).OfType<MusicItemId>();
-
-    public async Task<Artist?> ResolveArtistAsync(string name, IReadOnlyList<Track> tracks,
-        CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        // The chart groups by name, but each catalogue must agree on one artist ID.
-        var known = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var direct = new List<MusicItemId>();
-        foreach (var id in tracks.SelectMany(t => ArtistIds(t, name)))
-            if (!TryCollect(id, known, direct)) return null;
-
-        var artist = await FindArtistAsync(name, direct, cancellationToken);
-        if (artist?.ArtworkUri is not null) return artist;
-
-        var songs = tracks.SelectMany(trackLookup.CatalogCandidates);
-        var fallback = await FindLinkedArtistIdsAsync(name, songs, known, cancellationToken);
-        if (fallback is null) return null;
-        var alternative = await FindArtistAsync(name, fallback, cancellationToken);
-        return alternative?.ArtworkUri is not null ? alternative : artist ?? alternative;
-    }
-
-    // A second track or a duet may expose a namesake. Check the full sample before
-    // choosing an ID for either catalogue navigation or a portrait.
-    private async Task<List<MusicItemId>?> FindLinkedArtistIdsAsync(string name, IEnumerable<MusicItemId> songs,
-        Dictionary<string, string> known, CancellationToken cancellationToken)
-    {
-        var ids = new List<MusicItemId>();
-        foreach (var song in TrackLookupService.SelectCatalogTracks(songs))
+        var groups = ids.GroupBy(id => id.ProviderId, StringComparer.OrdinalIgnoreCase).ToArray();
+        if (groups.Any(g => g.Select(id => id.RemoteId).Distinct().Skip(1).Any())) return null;
+        foreach (var group in groups)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (registry.Get(song.ProviderId) is not ICatalogProvider) continue;
-            Track? match;
-            try { match = await trackLookup.GetTrackAsync(song.ProviderId, song.RemoteId, cancellationToken); }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { continue; }
-            catch (ProviderException error)
-            {
-                System.Diagnostics.Trace.WriteLine($"Artist credits {song.ProviderId}: {error.GetType().Name}");
-                continue;
-            }
-            cancellationToken.ThrowIfCancellationRequested();
-            if (match is null) continue;
-            foreach (var id in ArtistIds(match, name))
-            {
-                if (!string.Equals(id.ProviderId, song.ProviderId, StringComparison.OrdinalIgnoreCase)) continue;
-                if (!TryCollect(new MusicItemId(song.ProviderId, id.RemoteId), known, ids)) return null;
-            }
-        }
-        cancellationToken.ThrowIfCancellationRequested();
-        return ids;
-    }
-
-    private static bool TryCollect(MusicItemId id, Dictionary<string, string> known, List<MusicItemId> candidates)
-    {
-        if (known.TryGetValue(id.ProviderId, out var previous)) return previous == id.RemoteId;
-        known.Add(id.ProviderId, id.RemoteId);
-        candidates.Add(id);
-        return true;
-    }
-
-    private async Task<Artist?> FindArtistAsync(string name, IReadOnlyList<MusicItemId> candidates,
-        CancellationToken cancellationToken)
-    {
-        Artist? withoutArtwork = null;
-        foreach (var id in candidates)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var provider = registry.Get(id.ProviderId);
+            var provider = registry.Get(group.Key);
             if (provider is not ICatalogProvider catalog) continue;
-            Artist? artist;
-            try { artist = await catalog.GetArtistAsync(id.RemoteId, cancellationToken); }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-            catch (Exception error)
+            var id = group.First();
+            try
             {
-                System.Diagnostics.Trace.WriteLine($"Artist lookup {id.ProviderId}: {error.GetType().Name}");
-                continue;
+                var artist = await catalog.GetArtistAsync(id.RemoteId, token);
+                token.ThrowIfCancellationRequested();
+                if (artist?.Id == new MusicItemId(provider.Id, id.RemoteId) && Matches(artist.Name, name) &&
+                    Accept(provider, artist)) return artist;
             }
-            cancellationToken.ThrowIfCancellationRequested();
-            if (artist?.Id != new MusicItemId(provider.Id, id.RemoteId) ||
-                !string.Equals(artist.Name.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
-            if (artist.ArtworkUri is not null) return artist;
-            withoutArtwork ??= artist;
+            catch (Exception error) when (!token.IsCancellationRequested)
+            {
+                logger.LogWarning(error, "Artist lookup failed for {Provider}", provider.Id);
+            }
         }
-        return withoutArtwork;
+
+        // An explicit credit must never be replaced by an unrelated name search.
+        if (ids.Count != 0) return null;
+        foreach (var provider in registry.Providers)
+        {
+            if (provider is not ICatalogProvider catalog) continue;
+            try
+            {
+                var results = await catalog.SearchArtistsAsync(new SearchRequest(name, Limit: 5), token);
+                token.ThrowIfCancellationRequested();
+                var candidates = results.Where(artist => artist.Id.ProviderId == provider.Id &&
+                    Matches(artist.Name, name) && Accept(provider, artist)).DistinctBy(a => a.Id).ToArray();
+                if (candidates.Length == 1)
+                {
+                    var detail = await catalog.GetArtistAsync(candidates[0].Id.RemoteId, token);
+                    token.ThrowIfCancellationRequested();
+                    if (detail?.Id == candidates[0].Id && Matches(detail.Name, name) && Accept(provider, detail))
+                        return detail;
+                }
+            }
+            catch (Exception error) when (!token.IsCancellationRequested)
+            {
+                logger.LogWarning(error, "Artist search failed for {Provider}", provider.Id);
+            }
+        }
+        token.ThrowIfCancellationRequested();
+        return null;
     }
+
+    private static bool Accept(IMusicProvider provider, Artist artist) =>
+        provider is not IAutomaticArtistFilter policy || policy.AcceptArtist(artist);
 }

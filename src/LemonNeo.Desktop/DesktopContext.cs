@@ -60,7 +60,7 @@ public sealed class DesktopContext(DesktopHost host, LocalizationService text, A
     {
         var user = provider.State.UserId;
         var enabled = user != null && Settings.Get<FeedbackPreferences>().For(provider.Id, user).Listening;
-        Host.Get<PlaybackSessionService>().History.Configure(provider, enabled ? user : null);
+        Host.Get<ListeningHistory>().Configure(provider, enabled ? user : null);
     }
 
     public void RefreshLibrary()

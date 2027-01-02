@@ -81,7 +81,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
             mode => ExecutePlaybackAsync(ct => _session.SetModeAsync(Enum.Parse<PlaybackMode>(mode!), ct), false),
             commandOptions);
         _session.MetadataChanged += OnMetadataChanged;
-        _session.History.ReportFailed += OnReportFailed;
+        _host.Get<ListeningHistory>().ReportFailed += OnReportFailed;
         DismissRadioCommand = new AsyncRelayCommand(DismissRadioAsync, () => CanDismissRadio);
         _session.StateChanged += OnStateChanged;
         _session.TimelineChanged += OnTimelineChanged;
@@ -249,7 +249,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
     public string SourceHeading => Snapshot.SourceDetails is not { } details ||
                                    details.SourceId.Namespace.Equals(MusicIdNamespaces.File, StringComparison.OrdinalIgnoreCase)
         ? SourceType
-        : SourceNameResolver.Resolve(details.SourceId.Namespace, _providers, details.ProviderId);
+        : SourceNameResolver.Resolve(details.SourceId.Namespace, _providers);
 
     public bool ShowSourceType => SourceHeading != SourceType;
 
@@ -307,9 +307,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
 
     public string SourceProvider => Snapshot.SourceDetails?.ProviderId ?? _text[LanguageManager.Keys.PlaybackSourceUnknown];
     public string SourceNamespace => Snapshot.SourceDetails?.SourceId.Namespace ?? _text[LanguageManager.Keys.PlaybackSourceUnknown];
-    public ProviderIcon? SourceIcon => Snapshot.SourceDetails is { ProviderId: { } providerId }
-        ? SourceIconResolver.ForProviderId(providerId, _providers)
-        : SourceIconResolver.ForPlaybackNamespace(SourceNamespace, _providers);
+    public string? SourceIcon => SourceNameResolver.Icon(Snapshot.SourceDetails?.SourceId.Namespace, _providers);
     public string SourceKind => Snapshot.SourceDetails?.SourceId.Kind ?? "—";
     public string SourceId => Snapshot.SourceDetails?.SourceId.Value ?? _text[LanguageManager.Keys.PlaybackSourceUnknown];
 
@@ -679,7 +677,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
     {
         _closing = true;
         _session.MetadataChanged -= OnMetadataChanged;
-        _session.History.ReportFailed -= OnReportFailed;
+        _host.Get<ListeningHistory>().ReportFailed -= OnReportFailed;
         _session.StateChanged -= OnStateChanged;
         _session.TimelineChanged -= OnTimelineChanged;
         _session.QueueChanged -= OnQueueChanged;

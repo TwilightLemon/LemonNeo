@@ -13,7 +13,7 @@ namespace LemonNeo.Desktop.Views.Lyrics;
 internal sealed record LyricsChoice(LyricsLookupResult? Selection);
 
 public sealed record LyricsSearchRow(LyricsMatch Match, bool IsCurrent, bool IsPreferred, bool IsSearch,
-    string SourceName, ProviderIcon? Icon = null)
+    string SourceName, string? Icon = null)
 {
     public string Title => IsSearch ? Match.Track.Title : SourceName;
     public string Score => Match.Confidence.ToString("P0");
@@ -127,7 +127,7 @@ public partial class LyricsSearchDialog : Window
         _rows = candidates.Select(m => new LyricsSearchRow(m, Is(currentId, m),
             Is(_track.PreferredLyricsId, m), search,
             SourceNameResolver.Resolve(m.Id.Namespace, _providers),
-            SourceIconResolver.ForNamespace(m.Id.Namespace, _providers))).ToArray();
+            SourceNameResolver.Icon(m.Id.Namespace, _providers))).ToArray();
         PartialLabel.IsVisible = failed && _rows.Length > 0;
         SearchMessage.Text = _rows.Length > 0 ? "" : GetCurrentValue(!search ? Keys.LyricsNoMatched :
             failed ? Keys.LyricsSearchFailed : Keys.LyricsNoResults);

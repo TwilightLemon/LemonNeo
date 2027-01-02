@@ -201,6 +201,7 @@ public abstract class TrackListViewModel : PageViewModel
         var existing = _rows.ToDictionary(RowKey);
         var artwork = _host.Get<ArtworkService>();
         var providers = _host.Get<IProviderRegistry>();
+        var canSearchArtists = providers.Providers.Any(p => p is ICatalogProvider);
         _rows = GetTracks().Select(row =>
         {
             if (existing.Remove(RowKey(row), out var previous))
@@ -210,6 +211,7 @@ public abstract class TrackListViewModel : PageViewModel
             }
             row.ArtworkLoader = artwork;
             row.CanBrowseCatalog = id => providers.Get(id.ProviderId) is ICatalogProvider;
+            row.CanSearchArtists = canSearchArtists;
             row.FindCatalogTracks = TrackLookup.FindCatalogTracks;
             row.IsSelectionMode = IsSelectionMode;
             row.PropertyChanged += OnRowChanged;

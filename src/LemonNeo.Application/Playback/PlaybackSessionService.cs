@@ -11,7 +11,8 @@ using Microsoft.Extensions.Logging;
 
 namespace LemonNeo.Application.Playback;
 
-public sealed record PlaybackTimelineInfo(TimeSpan Position, TimeSpan? Duration)
+public sealed record PlaybackTimelineInfo(TimeSpan Position, TimeSpan? Duration,
+    TimeSpan Played = default, bool HasSkippedAudio = false)
 {
     public double? Progress => Duration is { Ticks: > 0 }
         ? Math.Clamp(Position.TotalMilliseconds / Duration.Value.TotalMilliseconds, 0, 1) : null;
@@ -49,6 +50,12 @@ public sealed class PlaybackSessionChangedEventArgs(PlaybackSessionSnapshot snap
     public PlaybackSessionSnapshot Snapshot { get; } = snapshot;
 }
 
+public sealed class PlaybackEndedEventArgs(PlaybackSessionSnapshot snapshot, bool completed) : EventArgs
+{
+    public PlaybackSessionSnapshot Snapshot { get; } = snapshot;
+    public bool Completed { get; } = completed;
+}
+
 /// <summary>One authority for selection, request replacement, player activation and notifications.</summary>
 public sealed partial class PlaybackSessionService : IAsyncDisposable
 {
@@ -61,13 +68,13 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
     private readonly ISettingsScope _settings;
     private ProfileDraft _preview = ProfileDraft.Empty;
     private readonly ILogger<PlaybackSessionService> _logger;
-    private readonly ListeningSession _listening;
-    private readonly PlayCountService _playCounts;
+    private PlaybackClock? _clock;
     private readonly object _gate = new();
     private readonly CancellationTokenSource _lifetime = new();
-    public ListeningHistory History => _listening.History;
-    private readonly Channel<(PlaybackSessionSnapshot Previous, PlaybackSessionSnapshot Current)> _notifications =
-        Channel.CreateUnbounded<(PlaybackSessionSnapshot, PlaybackSessionSnapshot)>(
+    private readonly record struct Notification(PlaybackSessionSnapshot Previous, PlaybackSessionSnapshot Current,
+        bool? Completed = null);
+    private readonly Channel<Notification> _notifications =
+        Channel.CreateUnbounded<Notification>(
             new UnboundedChannelOptions { SingleReader = true, AllowSynchronousContinuations = false });
     private readonly List<PlayOperation> _operations = [];
     private readonly List<Task> _cleanups = [];
@@ -88,7 +95,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
 
     public PlaybackSessionService(LibraryService library, PlaylistService playlists, PlaybackResolver resolver,
         IPlaybackQueue queue, AudioEngine engine, IAppSettingsService settings,
-        ILogger<PlaybackSessionService> logger, PlayCountService playCounts)
+        ILogger<PlaybackSessionService> logger)
     {
         _library = library;
         _playlists = playlists;
@@ -98,8 +105,6 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
         _settingsService = settings;
         _settings = settings.ForPackage(PackageNames.Application);
         _logger = logger;
-        _playCounts = playCounts;
-        _listening = new(TimeProvider.System, playCounts.Record);
         _notificationTask = Task.Run(NotifyAsync);
     }
 
@@ -240,6 +245,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
             return _active?.Stream.TryGetFftData(destination) ?? false;
     }
 
+    public event EventHandler<PlaybackEndedEventArgs>? PlaybackEnded;
     public event EventHandler<PlaybackSessionChangedEventArgs>? MetadataChanged;
     public event EventHandler<PlaybackSessionChangedEventArgs>? ProfileChanged;
     public event EventHandler<PlaybackSessionChangedEventArgs>? TimelineChanged;
@@ -262,7 +268,8 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
             return snapshot with
             {
                 State = ToSessionState(stream.State),
-                Timeline = new PlaybackTimelineInfo(timeline.Position, timeline.Duration ?? snapshot.Timeline.Duration),
+                Timeline = _clock?.Peek(timeline with { Duration = timeline.Duration ?? snapshot.Timeline.Duration })
+                    ?? snapshot.Timeline,
                 AudioInfo = info,
                 Quality = AudioQualities.Resolve(info, active.SourceDetails.Source.Quality)
             };
@@ -271,7 +278,6 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
-        await _playCounts.LoadAsync(cancellationToken);
         await _settings.RegisterAsync("AudioOutput", new AudioOutputConfiguration(),
             AudioOutputConfiguration.Normalize, cancellationToken);
         _engine.Initialize(_settings.Get<AudioOutputConfiguration>());
@@ -437,7 +443,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
     private Task<Track?> BeginLocked(IReadOnlyList<PlaybackQueueItem> candidates, PlayOrigin origin,
         CancellationToken token, Track? preview = null)
     {
-        EndListeningLocked();
+        EndPlaybackLocked();
         var preload = TakePreloadLocked(candidates[0], origin);
         var previous = _active;
         _active = null;
@@ -519,6 +525,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
                 lock (_gate)
                     if (ReferenceEquals(_operation, operation))
                     {
+                        EndPlaybackLocked();
                         _active = null;
                         PublishLocked(_snapshot with { State = PlaybackState.Stopped, Error = null });
                     }
@@ -529,6 +536,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
                 lock (_gate)
                 {
                     if (!Owns(operation)) return null;
+                    EndPlaybackLocked();
                     _active = null;
                 }
                 if ((operation.Automatic || operation.Radio is not null) &&
@@ -577,7 +585,8 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
         ResetRestoredState();
         var playlistsChanged = CommitDiscoveredIdsLocked(original, prepared.Track);
         var timeline = prepared.Stream.Timeline;
-        _listening.Start(original.Id, prepared.SourceDetails, timeline.Position, timeline.Duration ?? original.Duration,
+        _clock = new PlaybackClock(TimeProvider.System);
+        var start = _clock.Start(timeline with { Duration = timeline.Duration ?? original.Duration },
             restored, prepared.AppliedProfile?.Profile.Speed ?? 1);
         PublishLocked(WithQueue(_snapshot with
         {
@@ -585,8 +594,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
             SourceDetails = prepared.SourceDetails,
             Quality = prepared.SourceDetails.Source.Quality,
             AudioInfo = prepared.Stream.AudioInfo,
-            Timeline = new PlaybackTimelineInfo(timeline.Position,
-                timeline.Duration ?? original.Duration)
+            Timeline = start
         }));
         UpdateSettingsLocked();
         PrefetchRadioLocked();
@@ -679,7 +687,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
     private Task StopLocked(bool clearQueue, CancellationToken token, bool manual = true)
     {
         token.ThrowIfCancellationRequested();
-        EndListeningLocked();
+        EndPlaybackLocked();
         EndRadioLocked();
         CancelPreloadLocked(keepCurrent: false);
         _operation?.Cancel();
@@ -715,7 +723,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
                 {
                     if (!ReferenceEquals(active, _active)) return;
                     RetainPreloadLocked(position);
-                    if (_listening.IsTracking) _listening.BeginSeek(active.Stream.Timeline.Position);
+                    _clock?.BeginSeek(active.Stream.Timeline);
                     seek = active.Stream.SeekAsync(position, token);
                 }
                 await seek;
@@ -723,8 +731,8 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
             finally
             {
                 lock (_gate)
-                    if (ReferenceEquals(active, _active) && _listening.IsTracking)
-                        _listening.EndSeek(active.Stream.Timeline.Position, active.Stream.State == PlayerState.Playing);
+                    if (ReferenceEquals(active, _active))
+                        _clock?.EndSeek(active.Stream.Timeline, active.Stream.State == PlayerState.Playing);
             }
         }, cancellationToken);
     }
@@ -861,9 +869,10 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
                         TryAdvancePreloadLocked();
                         var timeline = _active?.Stream.Timeline;
                         if (_snapshot.State == PlaybackState.Playing && !_completionHandled &&
-                            _listening.TryEnd(ListeningEnd.Poll, _snapshot.Timeline.Duration, timeline))
+                            timeline is { HasEnded: true })
                         {
                             _completionHandled = true;
+                            EndPlaybackLocked(timeline);
                             if (_preload is { } plan && !IsCurrentLocked(plan)) CancelPreloadLocked(keepCurrent: false);
                             var candidates = _preload?.Remaining ?? NextCandidatesLocked();
                             if (candidates.Count > 0) _ = BeginLocked(candidates, PlayOrigin.AutoAdvance, _lifetime.Token);
@@ -890,13 +899,14 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
         var timeline = sampled ?? stream.Timeline;
         var info = stream.AudioInfo;
         var state = stream.State;
-        _listening.Sample(timeline.Position, state == PlayerState.Playing,
-            _active.AppliedProfile?.Profile.Speed ?? 1, timeline.Duration);
+        timeline = timeline with { Duration = timeline.Duration ?? _snapshot.CurrentTrack?.Duration };
+        var progress = _clock?.Sample(timeline, state == PlayerState.Playing,
+            _active.AppliedProfile?.Profile.Speed ?? 1);
         return _snapshot with
         {
             State = ToSessionState(state), AudioInfo = info,
             Quality = AudioQualities.Resolve(info, _active.SourceDetails.Source.Quality),
-            Timeline = new PlaybackTimelineInfo(timeline.Position, timeline.Duration ?? _snapshot.CurrentTrack?.Duration)
+            Timeline = progress ?? _snapshot.Timeline
         };
     }
 
@@ -931,13 +941,18 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
             snapshot = snapshot with { QueueItems = previous.QueueItems };
         if (snapshot == previous) return;
         _snapshot = snapshot with { Revision = previous.Revision + 1 };
-        _notifications.Writer.TryWrite((previous, _snapshot));
+        _notifications.Writer.TryWrite(new(previous, _snapshot));
     }
 
     private async Task NotifyAsync()
     {
-        await foreach (var (previous, current) in _notifications.Reader.ReadAllAsync())
+        await foreach (var (previous, current, completed) in _notifications.Reader.ReadAllAsync())
         {
+            if (completed.HasValue)
+            {
+                Raise(PlaybackEnded, new PlaybackEndedEventArgs(current, completed.Value));
+                continue;
+            }
             var args = new PlaybackSessionChangedEventArgs(current);
             if (previous.RequestId != current.RequestId || previous.CurrentTrack != current.CurrentTrack ||
                 previous.CurrentQueueItemId != current.CurrentQueueItemId || previous.SourceDetails != current.SourceDetails ||
@@ -954,10 +969,10 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
         }
     }
 
-    private void Raise(EventHandler<PlaybackSessionChangedEventArgs>? handlers, PlaybackSessionChangedEventArgs args)
+    private void Raise<T>(EventHandler<T>? handlers, T args) where T : EventArgs
     {
         if (handlers is null) return;
-        foreach (EventHandler<PlaybackSessionChangedEventArgs> handler in handlers.GetInvocationList())
+        foreach (EventHandler<T> handler in handlers.GetInvocationList())
             try { handler(this, args); }
             catch (Exception exception) { _logger.LogWarning(exception, "A playback subscriber failed."); }
     }
@@ -1026,10 +1041,16 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
         finally { DisposePlayback(playback); }
     }
 
-    private void EndListeningLocked()
+    // Always publish the final interval before replacing the stream or selecting another item.
+    private void EndPlaybackLocked(PlayerTimeline? final = null)
     {
-        if (_active is not null && _listening.IsTracking)
-            _listening.TryEnd(ListeningEnd.Interrupt, _snapshot.Timeline.Duration, _active.Stream.Timeline);
+        if (_clock is null || _active is null) return;
+        final ??= _active.Stream.Timeline;
+        var timeline = _clock.Sample(final with { Duration = final.Duration ?? _snapshot.Timeline.Duration },
+            false, _snapshot.PlaybackSpeed);
+        _clock = null;
+        PublishLocked(_snapshot with { Timeline = timeline });
+        _notifications.Writer.TryWrite(new(_snapshot, _snapshot, final.HasEnded));
     }
 
     public Task PrepareForShutdownAsync()
@@ -1044,7 +1065,7 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
         lock (_gate)
         {
             _stopping = true;
-            EndListeningLocked();
+            EndPlaybackLocked();
             EndRadioLocked();
             _library.PlaylistsSaved -= OnPlaylistsSaved;
             CancelPreloadLocked(keepCurrent: false);
@@ -1063,8 +1084,6 @@ public sealed partial class PlaybackSessionService : IAsyncDisposable
         foreach (var operation in _operations) operation.Dispose();
         _notifications.Writer.TryComplete();
         await _notificationTask;
-        await History.DrainAsync();
-        await _playCounts.DrainAsync();
     }
 
     public async ValueTask DisposeAsync() { await PrepareForShutdownAsync(); _lifetime.Dispose(); }
