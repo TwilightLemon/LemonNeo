@@ -1,10 +1,11 @@
+using LemonNeo.Abstractions.Providers;
 using LemonNeo.Application.Playback;
 using LemonNeo.Core.Playback;
 using LemonNeo.Desktop.Services;
 
 namespace LemonNeo.Desktop.ViewModels.Metadata;
 
-public sealed record PlaybackSourceRow(PlaybackSourceCandidate Candidate, LocalizationService Text)
+public sealed record PlaybackSourceRow(PlaybackSourceCandidate Candidate, LocalizationService Text, ProviderIcon? Icon = null)
 {
     public string Provider => Candidate.ProviderId;
     public string Identity => string.Join(" · ", Candidate.Identity.Ids.Select(id =>

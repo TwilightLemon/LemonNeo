@@ -16,7 +16,10 @@ internal sealed class NeteasePlaybackProvider(NeteaseUserPlugin accounts) : IMus
     public string Id => ProviderId;
     public ProviderDescriptor Descriptor { get; } = new(
         "Netease Music Playback Source",
-        "Resolves Netease song IDs using the signed-in account.");
+        "Resolves Netease song IDs using the signed-in account.")
+    {
+        Icon = NeteaseUserPlugin.BrandIcon
+    };
 
     public MusicIdScheme PrimaryIdScheme { get; } = new(MusicIdNamespaces.NeteaseMusic, "song-id");
 

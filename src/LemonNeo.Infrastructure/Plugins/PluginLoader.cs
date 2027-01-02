@@ -85,6 +85,9 @@ internal sealed class PluginLoader(
     ILogger<PluginLoader> logger,
     IPlaybackInteraction? playback = null) : IAsyncDisposable, IPluginDiagnostics
 {
+    // The shared plugin API evolves independently of the desktop package version.
+    private static readonly Version HostApiVersion = new(0, 1, 1);
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         PropertyNameCaseInsensitive = true
@@ -285,10 +288,11 @@ internal sealed class PluginLoader(
                     $"Plugin '{manifest.Id}' dependency '{dependency.Name}' has an invalid website URL.");
         }
 
-        if (!Version.TryParse(manifest.MinimumHostVersion, out var minimumHostVersion) ||
-            minimumHostVersion > new Version(0, 1, 0))
+        if (!Version.TryParse(manifest.MinimumHostVersion, out var minimumHostVersion))
+            throw new PluginLoadException($"Plugin '{manifest.Id}' has an invalid minimum host version.");
+        if (minimumHostVersion > HostApiVersion)
             throw new PluginLoadException(
-                $"Plugin '{manifest.Id}' requires unsupported host version '{manifest.MinimumHostVersion}'.");
+                $"Plugin '{manifest.Id}' requires host API {minimumHostVersion}. This host supports {HostApiVersion}.");
     }
 
     private static bool IsCurrentPlatform(string platform)

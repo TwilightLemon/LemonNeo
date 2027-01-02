@@ -7,6 +7,8 @@
         <ProjectReference Include="../../src/LemonNeo.Abstractions/LemonNeo.Abstractions.csproj"/>
     </ItemGroup>
     <ItemGroup>
+        <EmbeddedResource Include="Assets/provider-icon.svg"
+                          LogicalName="LemonNeo.Plugin.QqMusic.provider-icon.svg" />
         <None Include="plugin.json" CopyToOutputDirectory="PreserveNewest"/>
     </ItemGroup>
 </Project>

@@ -176,9 +176,14 @@
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="metadataVm:MetadataSourceOption">
                                                 <CheckBox
-                                                    Content="{Binding Namespace}"
                                                     IsChecked="{Binding IsSelected, Mode=TwoWay}"
-                                                    Margin="0,0,20,8" />
+                                                    Margin="0,0,20,8">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <sharedControls:SourceIcon Icon="{Binding Icon}"
+                                                                                   Width="16" Height="16" VerticalAlignment="Center" />
+                                                        <TextBlock Text="{Binding Namespace}" VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                </CheckBox>
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>

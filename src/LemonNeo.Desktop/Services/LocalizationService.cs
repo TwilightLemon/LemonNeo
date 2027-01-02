@@ -24,8 +24,10 @@ public sealed class LocalizationService : IDisposable
     public string this[LinguaKey key] => LanguageManager.GetCurrentValue(key);
 
     /// <summary>Resolves a key selected at runtime. Use the LinguaKey overload for known resource keys.</summary>
-    public string this[string key] =>
-        (LanguageManager.Instance.GetObservable(key) as LinguaObservableString)?.CurrentValue ?? key;
+    public string this[string key] => FindValue(key) ?? key;
+
+    internal static string? FindValue(string key) =>
+        (LanguageManager.Instance.GetObservable(key) as LinguaObservableString)?.CurrentValue;
 
     public void Dispose()
     {

@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
         <OutputType>WinExe</OutputType>
         <ApplicationIcon>Resources/Icons/App.ico</ApplicationIcon>
@@ -10,6 +10,7 @@
     </PropertyGroup>
     <ItemGroup>
         <AvaloniaResource Include="Resources/Icons/App.ico" />
+        <AvaloniaResource Include="Resources/Icons/Source.*.svg" />
         <PackageReference Include="Avalonia.Controls.WebView" Version="12.1.2" />
         <PackageReference Include="Avalonia.Desktop" Version="$(AvaloniaVersion)" />
         <PackageReference Include="Avalonia.Skia" Version="$(AvaloniaVersion)" />

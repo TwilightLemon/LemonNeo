@@ -21,6 +21,7 @@ namespace LemonNeo.Desktop.ViewModels.Metadata;
 public sealed partial class TrackEditorPageViewModel : PageViewModel
 {
     private readonly DesktopNavigation Navigation;
+    private readonly IProviderRegistry _providers;
     private LyricsLookupResult? _inspectedLyrics;
     [ObservableProperty] private string _inspectionMessages = "";
     [ObservableProperty] private string _lyricsDetails = "";
@@ -33,6 +34,7 @@ public sealed partial class TrackEditorPageViewModel : PageViewModel
         TrackRow? row, bool isNew = false) : base(context, DesktopRoutes.Editor)
     {
         Navigation = navigation;
+        _providers = _host.Get<IProviderRegistry>();
         Editor = row is null
             ? null
             : new TrackEditorViewModel(row.Track, _text, row.PlaylistId, row.PlaylistItemId, isNew);
@@ -53,7 +55,7 @@ public sealed partial class TrackEditorPageViewModel : PageViewModel
             var added = Editor!.AddExternalIdentities(row!.Match.Track.ExternalIdentities);
             Notify(NotificationLevel.Success, LanguageManager.Keys.MetadataIdsAdded, added);
         }, row => CanUseMetadataMatch(row) && row!.Match.Track.ExternalIdentities.Count > 0);
-        MetadataSources = MetadataSourceOption.Create(_host.Get<IProviderRegistry>(),
+        MetadataSources = MetadataSourceOption.Create(_providers,
             _host.Get<IPlaybackSourceProviderRegistry>());
         foreach (var source in MetadataSources) source.PropertyChanged += OnMetadataSourceChanged;
         UseTrackSearchQuery();
@@ -227,7 +229,9 @@ public sealed partial class TrackEditorPageViewModel : PageViewModel
             var request = _host.Get<PlaybackSessionService>().GetDefaultRequest();
             var result = await Task.Run(
                 () => _host.Get<PlaybackSourceDiscoveryService>().InspectAsync(track, request, ct), ct);
-            foreach (var candidate in result.Candidates) DiscoveredSources.Add(new PlaybackSourceRow(candidate, _text));
+            foreach (var candidate in result.Candidates)
+                DiscoveredSources.Add(new PlaybackSourceRow(candidate, _text,
+                    SourceIconResolver.ForProviderId(candidate.ProviderId, _providers)));
             _sourceTrack = track;
             SelectedSource = DiscoveredSources.FirstOrDefault();
             InspectionMessages = FormatErrors(result.ProviderErrors);
@@ -297,7 +301,8 @@ public sealed partial class TrackEditorPageViewModel : PageViewModel
                 : _text[LanguageManager.Keys.NoLyrics];
         foreach (var row in MetadataMatches) row.RefreshLocalizedProperties();
         for (var i = 0; i < DiscoveredSources.Count; i++)
-            DiscoveredSources[i] = new PlaybackSourceRow(DiscoveredSources[i].Candidate, _text);
+            DiscoveredSources[i] = new PlaybackSourceRow(DiscoveredSources[i].Candidate, _text,
+                DiscoveredSources[i].Icon);
     }
 
     public override async ValueTask DisposeAsync()

@@ -2,7 +2,7 @@
   "id": "LemonNeo.Plugin.AppleMusic",
   "name": "Apple Music",
   "version": "1.1.0",
-  "minimumHostVersion": "0.1.0",
+  "minimumHostVersion": "0.1.1",
   "entryAssembly": "LemonNeo.Plugin.AppleMusic.dll",
   "dependencies": [
     {

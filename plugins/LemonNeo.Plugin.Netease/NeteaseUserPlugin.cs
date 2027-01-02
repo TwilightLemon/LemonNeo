@@ -28,6 +28,9 @@ public sealed partial class NeteaseUserPlugin :
     private NeteaseApiClient? _api;
     private NeteaseApiClient Api => Required(_api);
 
+    internal static readonly ProviderIcon? BrandIcon = ProviderIcon.TryFromResource(
+        typeof(NeteaseUserPlugin).Assembly, "LemonNeo.Plugin.Netease.provider-icon.svg");
+
     public NeteaseUserPlugin()
     {
     }
@@ -74,7 +77,10 @@ public sealed partial class NeteaseUserPlugin :
 
     ProviderDescriptor IMusicProvider.Descriptor => new(
         CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? "网易云音乐" : "Netease Music",
-        "Netease Music library, playlists and recommendations.");
+        "Netease Music library, playlists and recommendations.")
+    {
+        Icon = BrandIcon
+    };
 
     private static T Required<T>(T? value) where T : class
     {

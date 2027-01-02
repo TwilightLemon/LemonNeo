@@ -28,6 +28,9 @@ public sealed partial class QqMusicUserPlugin :
     private HttpClient? _http;
     private HttpClient? _playbackClient;
 
+    internal static readonly ProviderIcon? BrandIcon = ProviderIcon.TryFromResource(
+        typeof(QqMusicUserPlugin).Assembly, "LemonNeo.Plugin.QqMusic.provider-icon.svg");
+
     public PluginDescriptor Descriptor { get; } = new(
         "LemonNeo.Plugin.QqMusic",
         "QQ Music User Library",
@@ -70,7 +73,10 @@ public sealed partial class QqMusicUserPlugin :
 
     ProviderDescriptor IMusicProvider.Descriptor => new(
         CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? "QQ 音乐" : "QQ Music",
-        "Imports the authenticated user's created and followed playlists, followed albums, and purchased QQ Music albums.");
+        "Imports the authenticated user's created and followed playlists, followed albums, and purchased QQ Music albums.")
+    {
+        Icon = BrandIcon
+    };
 
     private static T Required<T>(T? value) where T : class
     {

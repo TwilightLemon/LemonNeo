@@ -53,6 +53,17 @@ acknowledged edits locally and refreshes on conflicts, uncertain order writes or
 
 ### How capabilities are combined at runtime
 
+- **Provider names**. Supply the localized display name in `ProviderDescriptor.Name`. Desktop
+  keeps local files, manual entries and unknown sources localized. If a plugin is missing, historical
+  entries use a localized label when available, then the original identifier. Lyrics filtering uses
+  the source namespace even when two providers have the same display name.
+- **Provider icons**. Embed `Assets/provider-icon.svg` as `$(AssemblyName).provider-icon.svg`.
+  Use `ProviderIcon.TryFromResource` for optional artwork and reuse the same instance on playback
+  providers. An unreadable or empty resource emits a trace warning and returns null. The build checks
+  the embedded name, viewBox and path data. The host validates the supported path/fill subset,
+  renders it with theme tinting and falls back to a generic mark when an icon is missing or invalid.
+  Do not reference Avalonia from the plugin and do not add platform-ID branches
+  to the host. Local-file and unknown-source marks remain host-owned.
 - **Scrolling** is shared by pages implementing `IPagedList`. Scroll the primary `pageScroll` region
   to the bottom to load one more page. The desktop coalesces input, allows one request at a time,
   and ignores layout changes. Failed pages keep their previous data and can be retried by scrolling again.
@@ -133,13 +144,17 @@ acknowledged edits locally and refreshes on conflicts, uncertain order writes or
 
 ## Manifest
 
+`minimumHostVersion` refers to the shared plugin API. The desktop package has a separate
+release version. Plugins using `ProviderIcon` require API `0.1.1`. Older hosts reject their manifests before loading
+the assembly. Plugins using only API `0.1.0` remain supported.
+
 ```json
 {
   "id": "LemonNeo.Plugin.MySource",
   "name": "My Music Source",
   "version": "1.0.0",
   "entryAssembly": "LemonNeo.Plugin.MySource.dll",
-  "minimumHostVersion": "0.1.0",
+  "minimumHostVersion": "0.1.1",
   "platforms": ["windows", "macos", "linux"],
   "permissions": ["network"],
   "dependencies": [

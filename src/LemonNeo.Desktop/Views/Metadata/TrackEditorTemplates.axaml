@@ -137,10 +137,11 @@
     <DataTemplate x:DataType="metadataVm:PlaybackSourceRow" x:Key="PlaybackSourceTemplate">
         <StackPanel Spacing="6">
             <WrapPanel>
-                <TextBlock
-                    FontWeight="SemiBold"
-                    Margin="0,0,16,0"
-                    Text="{Binding Provider}" />
+                <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,0,16,0">
+                    <sharedControls:SourceIcon Icon="{Binding Icon}"
+                                               Width="16" Height="16" VerticalAlignment="Center" />
+                    <TextBlock FontWeight="SemiBold" Text="{Binding Provider}" VerticalAlignment="Center" />
+                </StackPanel>
                 <TextBlock
                     Classes="muted"
                     Margin="0,0,16,0"

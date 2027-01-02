@@ -150,10 +150,12 @@ public sealed partial class SearchViewModel : TrackListViewModel, IPagedList
         foreach (var provider in providers.Where(provider => SearchService.Supports(provider, kind))
                  .OrderBy(provider => provider.Descriptor.Name, StringComparer.CurrentCultureIgnoreCase))
         {
-            sources.Add(new SearchSourceOption(new SearchScope(provider.Id), provider.Descriptor.Name));
+            sources.Add(new SearchSourceOption(new SearchScope(provider.Id), provider.Descriptor.Name,
+                provider.Descriptor.Icon));
             if (provider is ISearchProvider { SearchNamespaces.Count: > 1 } scoped)
                 sources.AddRange(scoped.SearchNamespaces.Order(StringComparer.OrdinalIgnoreCase)
-                    .Select(ns => new SearchSourceOption(new SearchScope(provider.Id, ns), $"{provider.Descriptor.Name} / {ns}")));
+                    .Select(ns => new SearchSourceOption(new SearchScope(provider.Id, ns),
+                        $"{provider.Descriptor.Name} / {ns}", provider.Descriptor.Icon)));
         }
         _restoring = true;
         try
@@ -203,4 +205,4 @@ public sealed partial class SearchViewModel : TrackListViewModel, IPagedList
 }
 
 public sealed record SearchKindOption(SearchKind Kind, string Name);
-public sealed record SearchSourceOption(SearchScope Scope, string Name);
+public sealed record SearchSourceOption(SearchScope Scope, string Name, ProviderIcon? Icon = null);

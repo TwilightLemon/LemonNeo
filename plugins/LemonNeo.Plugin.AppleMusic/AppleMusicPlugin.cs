@@ -20,9 +20,16 @@ public sealed partial class AppleMusicPlugin : ILemonPlugin, IWebAuthenticationP
     private volatile bool _nativeSignedIn;
     private volatile Session? _session;
 
+    internal static readonly ProviderIcon? BrandIcon = ProviderIcon.TryFromResource(
+        typeof(AppleMusicPlugin).Assembly, "LemonNeo.Plugin.AppleMusic.provider-icon.svg");
+
     public PluginDescriptor Descriptor { get; } = new("LemonNeo.Plugin.AppleMusic", "Apple Music", "1.1.0");
     public string Id => MusicIdNamespaces.AppleMusic;
-    ProviderDescriptor IMusicProvider.Descriptor => new("Apple Music", "Search Apple Music, fetch timed lyrics and manage library playlists and favorites.");
+    ProviderDescriptor IMusicProvider.Descriptor => new(
+        "Apple Music", "Search Apple Music, fetch timed lyrics and manage library playlists and favorites.")
+    {
+        Icon = BrandIcon
+    };
     public AuthenticationState State => _session?.State ?? new AuthenticationState(false);
 
     public ValueTask InitializeAsync(IPluginContext context, CancellationToken cancellationToken) =>

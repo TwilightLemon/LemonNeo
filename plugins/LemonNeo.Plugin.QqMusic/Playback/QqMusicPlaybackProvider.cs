@@ -35,7 +35,10 @@ internal sealed class QqMusicPlaybackProvider(
 
     public ProviderDescriptor Descriptor { get; } = new(
         "QQ Music Playback Source",
-        "Resolves QQ Music song MIDs to authenticated vkey audio URLs.");
+        "Resolves QQ Music song MIDs to authenticated vkey audio URLs.")
+    {
+        Icon = QqMusicUserPlugin.BrandIcon
+    };
 
     public MusicIdScheme PrimaryIdScheme { get; } = new(MusicIdNamespaces.QQMusic, "song-mid");
 

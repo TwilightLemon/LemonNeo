@@ -16,7 +16,10 @@ internal sealed class KugouPlaybackProvider(HttpClient http, KugouApiClient api,
 
     public string Id => ProviderId;
     public ProviderDescriptor Descriptor { get; } =
-        new("Kugou Music Playback Source", "Resolves authorized audio for a Kugou Music recording.");
+        new("Kugou Music Playback Source", "Resolves authorized audio for a Kugou Music recording.")
+        {
+            Icon = KugouUserPlugin.BrandIcon
+        };
 
     public MusicIdScheme PrimaryIdScheme { get; } = new(MusicIdNamespaces.KugouMusic, "audio-hash");
     public IReadOnlyCollection<MusicIdScheme> AdditionalIdSchemes { get; } = [new(MusicIdNamespaces.KugouMusic, "song-id")];

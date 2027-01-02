@@ -1,5 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:i18n="using:LemonNeo.Desktop.Services" xmlns:lyrics="using:LemonNeo.Desktop.Views.Lyrics"
+        xmlns:sharedControls="using:LemonNeo.Desktop.Controls.Shared"
         x:Class="LemonNeo.Desktop.Views.Lyrics.LyricsSearchDialog"
         Classes="acrylicDialog" Width="840" Height="610" MinWidth="680" MinHeight="440"
         Title="{Translate {x:Static i18n:LanguageManager+Keys.SearchLyrics}}" WindowStartupLocation="CenterOwner">
@@ -70,8 +71,12 @@
                                            ToolTip.Tip="{Translate {x:Static i18n:LanguageManager+Keys.MatchLevel}}" />
                                 <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Classes="muted" Text="{Binding Description}"
                                            TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Description}" />
-                                <TextBlock Grid.Row="2" Classes="caption" Text="{Binding Source}" TextTrimming="CharacterEllipsis"
-                                           ToolTip.Tip="{Binding Source}" />
+                                <Grid Grid.Row="2" ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                                    <sharedControls:SourceIcon Icon="{Binding Icon}"
+                                                               Width="14" Height="14" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Source}"
+                                               TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Source}" />
+                                </Grid>
                                 <TextBlock Grid.Row="2" Grid.Column="1" Classes="caption" IsVisible="{Binding IsSearch}" Text="{Binding Duration}" />
                             </Grid>
                         </DataTemplate>

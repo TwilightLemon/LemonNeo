@@ -14,7 +14,10 @@ internal sealed class AppleMusicPlaybackProvider(
     public string Id => ProviderId;
     public ProviderDescriptor Descriptor { get; } = new(
         "Apple Music Playback Source",
-        "Resolves Apple Music catalog songs through the signed-in native helper.");
+        "Resolves Apple Music catalog songs through the signed-in native helper.")
+    {
+        Icon = AppleMusicPlugin.BrandIcon
+    };
 
     public MusicIdScheme PrimaryIdScheme { get; } = new(MusicIdNamespaces.AppleMusic, "catalog-song-id");
 

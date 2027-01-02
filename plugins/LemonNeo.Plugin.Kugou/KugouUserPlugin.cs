@@ -34,6 +34,9 @@ public sealed partial class KugouUserPlugin :
     private ISettingsScope? _settings;
     private volatile KugouSessionState? _session;
 
+    internal static readonly ProviderIcon? BrandIcon = ProviderIcon.TryFromResource(
+        typeof(KugouUserPlugin).Assembly, "LemonNeo.Plugin.Kugou.provider-icon.svg");
+
     public KugouUserPlugin()
     {
     }
@@ -49,7 +52,10 @@ public sealed partial class KugouUserPlugin :
 
     ProviderDescriptor IMusicProvider.Descriptor => new(
         CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? "酷狗音乐" : "Kugou Music",
-        "Searches Kugou Music and imports playlists, saved albums and purchases.");
+        "Searches Kugou Music and imports playlists, saved albums and purchases.")
+    {
+        Icon = BrandIcon
+    };
 
     private KugouApiClient Api => _api ?? throw new InvalidOperationException("Kugou Music is not initialized.");
 
