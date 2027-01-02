@@ -6,6 +6,14 @@
     xmlns:i18n="using:LemonNeo.Desktop.Services"
     xmlns:sharedControls="using:LemonNeo.Desktop.Controls.Shared"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Styles>
+        <Style Selector="Button.loginMethod">
+            <Setter Property="Padding" Value="14,8" />
+        </Style>
+        <Style Selector="Button.loginMethod TextBlock">
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+    </UserControl.Styles>
     <Grid RowDefinitions="Auto,*">
         <sharedControls:PageHeader Title="{Binding PageTitle}">
             <sharedControls:PageHeader.Actions>
@@ -29,145 +37,136 @@
                     <ScrollViewer
                         x:DataType="accountsVm:AccountsViewModel"
                         DataContext="{Binding $parent[TabControl].((accountsVm:AccountsViewModel)DataContext)}"
-                        Classes="pageScroll"
-                        Margin="0,16,0,0">
-                        <StackPanel IsEnabled="{Binding CanInteract}" Spacing="20">
+                        Classes="pageScroll">
+                        <StackPanel Classes="pageSections">
                             <TextBlock
                                 Classes="caption"
                                 IsVisible="{Binding HasPluginAttribution}"
                                 Name="AuthenticationPluginAttribution"
                                 Text="{Binding PluginAttribution}"
                                 TextWrapping="Wrap" />
-                            <Grid
-                                ColumnDefinitions="Auto,*,Auto"
-                                IsVisible="{Binding IsAuthenticated}"
-                                Name="SignedInAccount">
-                                <Border
-                                    Background="{DynamicResource Brush.SurfaceRaised}"
-                                    ClipToBounds="True"
-                                    CornerRadius="28"
-                                    Height="56"
-                                    Margin="0,0,16,0"
-                                    Name="AccountAvatar"
-                                    VerticalAlignment="Center"
-                                    Width="56">
-                                    <Grid>
-                                        <Path
-                                            Classes="icon extraLarge"
-                                            Data="{StaticResource Icon.Account}"
-                                            IsVisible="{Binding !HasAccountAvatar}"
-                                            Name="AccountAvatarPlaceholder" />
-                                        <Image
-                                            Name="AccountAvatarImage"
-                                            Source="{Binding AccountAvatar}"
-                                            Stretch="UniformToFill" />
+                            <Border Classes="card" Padding="20,16">
+                                <StackPanel Spacing="16">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" Name="AccountSummary">
+                                        <Border
+                                            Background="{DynamicResource Brush.SurfaceRaised}"
+                                            ClipToBounds="True"
+                                            CornerRadius="28"
+                                            Height="56"
+                                            Margin="0,0,16,0"
+                                            Name="AccountAvatar"
+                                            VerticalAlignment="Center"
+                                            Width="56">
+                                            <Grid>
+                                                <Path
+                                                    Classes="icon extraLarge"
+                                                    Data="{StaticResource Icon.Account}"
+                                                    IsVisible="{Binding !HasAccountAvatar}"
+                                                    Name="AccountAvatarPlaceholder" />
+                                                <Image
+                                                    Name="AccountAvatarImage"
+                                                    Source="{Binding AccountAvatar}"
+                                                    Stretch="UniformToFill" />
+                                            </Grid>
+                                        </Border>
+                                        <StackPanel Grid.Column="1" Margin="0,0,12,0" Spacing="4" VerticalAlignment="Center">
+                                            <TextBlock
+                                                FontSize="20"
+                                                FontWeight="SemiBold"
+                                                IsVisible="{Binding IsAuthenticated}"
+                                                Name="SignedInAccount"
+                                                Text="{Binding AccountName}"
+                                                TextTrimming="CharacterEllipsis"
+                                                ToolTip.Tip="{Binding AccountName}" />
+                                            <TextBlock
+                                                FontSize="18"
+                                                FontWeight="SemiBold"
+                                                IsVisible="{Binding !IsAuthenticated}"
+                                                Text="{Binding SelectedService.Name}"
+                                                TextTrimming="CharacterEllipsis" />
+                                            <Grid ColumnDefinitions="Auto,Auto,Auto,*">
+                                                <Ellipse Fill="{DynamicResource Brush.AccentText}" Height="7"
+                                                    IsVisible="{Binding IsAuthenticated}" Margin="0,0,6,0" Width="7" />
+                                                <TextBlock Classes="caption" Grid.Column="1" Text="{Binding AuthenticationStatus}" />
+                                                <Border Classes="actionDivider" Grid.Column="2" IsVisible="{Binding IsAuthenticated}" />
+                                                <TextBlock Classes="caption" Grid.Column="3" Text="{Binding AccountId}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                            </Grid>
+                                        </StackPanel>
+                                        <Button
+                                            AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.Logout}}"
+                                            BorderThickness="0"
+                                            Classes="danger"
+                                            Command="{Binding LogoutCommand}"
+                                            Grid.Column="2"
+                                            IsEnabled="{Binding CanLogout}"
+                                            IsVisible="{Binding IsAuthenticated}"
+                                            Name="SignOutButton"
+                                            Padding="14,8"
+                                            VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <Path Classes="icon" Data="{StaticResource Icon.SignOut}" />
+                                                <TextBlock Foreground="{DynamicResource Brush.Danger}"
+                                                    Text="{Translate {x:Static i18n:LanguageManager+Keys.Logout}}"
+                                                    VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
                                     </Grid>
-                                </Border>
-                                <StackPanel
-                                    Grid.Column="1"
-                                    Margin="0,0,12,0"
-                                    Spacing="4"
-                                    VerticalAlignment="Center">
-                                    <TextBlock
-                                        FontSize="20"
-                                        FontWeight="SemiBold"
-                                        Text="{Binding AccountName}"
-                                        TextTrimming="CharacterEllipsis"
-                                        ToolTip.Tip="{Binding AccountName}" />
-                                    <TextBlock
-                                        Classes="caption"
-                                        Text="{Binding AccountId}"
-                                        TextTrimming="CharacterEllipsis" />
+                                    <Border BorderBrush="{DynamicResource Brush.Border}" BorderThickness="0,1,0,0"
+                                        IsVisible="{Binding SupportsListening}" Padding="0,14,0,0">
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                                            <StackPanel Spacing="4" VerticalAlignment="Center">
+                                                <TextBlock FontWeight="SemiBold" TextWrapping="Wrap"
+                                                    Text="{Translate {x:Static i18n:LanguageManager+Keys.ReportListening}}" />
+                                                <TextBlock Classes="caption" TextWrapping="Wrap"
+                                                    Text="{Translate {x:Static i18n:LanguageManager+Keys.ReportListeningHint}}" />
+                                            </StackPanel>
+                                            <ToggleSwitch
+                                                AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.ReportListening}}"
+                                                Grid.Column="1"
+                                                IsChecked="{Binding Listening, Mode=TwoWay}" />
+                                        </Grid>
+                                    </Border>
                                 </StackPanel>
-                                <StackPanel
-                                    Grid.Column="2"
-                                    Orientation="Horizontal"
-                                    Spacing="8"
-                                    VerticalAlignment="Center">
-                                    <TextBlock
-                                        Classes="caption"
-                                        Foreground="{DynamicResource Brush.AccentText}"
-                                        Margin="0,0,8,0"
-                                        Text="{Binding AuthenticationStatus}"
-                                        VerticalAlignment="Center" />
+                            </Border>
+                            <StackPanel IsVisible="{Binding HasLoginMethods}" Spacing="8">
+                                <TextBlock Classes="section" Margin="0,0,0,4"
+                                    Text="{Translate {x:Static i18n:LanguageManager+Keys.LoginMethods}}" />
+                                <WrapPanel ItemSpacing="10" LineSpacing="10">
                                     <Button
-                                        Classes="ghost"
+                                        AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.QrLogin}}"
+                                        Classes="loginMethod"
+                                        Command="{Binding QrLoginCommand}"
+                                        IsVisible="{Binding CanUseQrLogin}"
+                                        Name="QrLoginButton">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Path Classes="icon accent" Data="{StaticResource Icon.QrCode}" />
+                                            <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.QrLogin}}" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button
+                                        AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.WebLogin}}"
+                                        Classes="loginMethod"
                                         Command="{Binding WebLoginCommand}"
-                                        Content="{Translate {x:Static i18n:LanguageManager+Keys.UpdateSignIn}}"
                                         IsVisible="{Binding CanUseWebLogin}"
-                                        MinHeight="32"
-                                        Name="CookieLoginToggle"
-                                        Padding="10,6" />
+                                        Name="WebLoginButton">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Path Classes="icon accent" Data="{StaticResource Icon.Globe}" />
+                                            <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.WebLogin}}" />
+                                        </StackPanel>
+                                    </Button>
                                     <Button
-                                        Classes="ghost"
-                                        Command="{Binding LogoutCommand}"
-                                        Content="{Translate {x:Static i18n:LanguageManager+Keys.Logout}}"
-                                        IsEnabled="{Binding CanLogout}"
-                                        MinHeight="32"
-                                        Name="SignOutButton"
-                                        Padding="10,6" />
-                                </StackPanel>
-                            </Grid>
-                            <StackPanel IsVisible="{Binding SupportsListening}" Spacing="4">
-                                <ToggleSwitch IsChecked="{Binding Listening, Mode=TwoWay}"
-                                    Content="{Translate {x:Static i18n:LanguageManager+Keys.ReportListening}}" />
-                                <TextBlock Classes="caption" TextWrapping="Wrap"
-                                    Text="{Translate {x:Static i18n:LanguageManager+Keys.ReportListeningHint}}" />
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Button
-                                    Classes="primary"
-                                    Command="{Binding QrLoginCommand}"
-                                    Content="{Translate {x:Static i18n:LanguageManager+Keys.QrLogin}}"
-                                    IsVisible="{Binding CanUseQrLogin}"
-                                    Name="QrLoginButton" />
-                                <Button
-                                    Classes="primary"
-                                    Command="{Binding WebLoginCommand}"
-                                    Content="{Translate {x:Static i18n:LanguageManager+Keys.WebLogin}}"
-                                    IsVisible="{Binding ShowWebLogin}" />
-                                <Button
-                                    Classes="primary"
-                                    Command="{Binding PasswordLoginCommand}"
-                                    Content="{Translate {x:Static i18n:LanguageManager+Keys.PasswordLogin}}"
-                                    IsVisible="{Binding ShowPasswordLogin}"
-                                    Name="PasswordLoginButton" />
-                                <Button
-                                    Classes="ghost"
-                                    Command="{Binding ToggleCookieEditorCommand}"
-                                    Content="{Translate {x:Static i18n:LanguageManager+Keys.CookieLogin}}"
-                                    IsVisible="{Binding CanUseCookie}" />
-                            </StackPanel>
-                            <StackPanel
-                                HorizontalAlignment="Left"
-                                IsVisible="{Binding IsCookieEditorOpen}"
-                                MaxWidth="560"
-                                Name="CookieLoginForm"
-                                Spacing="12">
-                                <TextBlock
-                                    FontSize="18"
-                                    FontWeight="SemiBold"
-                                    Text="{Translate {x:Static i18n:LanguageManager+Keys.CookieLogin}}" />
-                                <TextBlock
-                                    Classes="caption"
-                                    Text="{Translate {x:Static i18n:LanguageManager+Keys.CookieHint}}"
-                                    TextWrapping="Wrap" />
-                                <Grid ColumnDefinitions="*,Auto">
-                                    <TextBox
-                                        AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.Cookie}}"
-                                        Margin="0,0,10,0"
-                                        MinWidth="280"
-                                        Name="CookieInput"
-                                        PlaceholderText="{Translate {x:Static i18n:LanguageManager+Keys.Cookie}}"
-                                        Text="{Binding Cookie}" />
-                                    <Button
-                                        Classes="primary"
-                                        Command="{Binding LoginCommand}"
-                                        Content="{Translate {x:Static i18n:LanguageManager+Keys.Login}}"
-                                        Grid.Column="1"
-                                        IsEnabled="{Binding CanLogin}"
-                                        Name="SignInButton" />
-                                </Grid>
+                                        AutomationProperties.Name="{Translate {x:Static i18n:LanguageManager+Keys.PasswordLogin}}"
+                                        Classes="loginMethod"
+                                        Command="{Binding PasswordLoginCommand}"
+                                        IsVisible="{Binding CanUsePasswordLogin}"
+                                        Name="PasswordLoginButton">
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Path Classes="icon accent" Data="{StaticResource Icon.Lock}" />
+                                            <TextBlock Text="{Translate {x:Static i18n:LanguageManager+Keys.PasswordLogin}}" />
+                                        </StackPanel>
+                                    </Button>
+                                </WrapPanel>
                             </StackPanel>
                         </StackPanel>
                     </ScrollViewer>

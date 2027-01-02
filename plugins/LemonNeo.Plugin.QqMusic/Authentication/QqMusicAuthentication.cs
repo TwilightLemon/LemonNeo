@@ -17,11 +17,6 @@ public sealed partial class QqMusicUserPlugin
         return Task.FromResult<IReadOnlyList<AuthMethod>>([AuthMethod.Browser]);
     }
 
-    public Task<AuthenticationState> AuthenticateAsync(
-        AuthenticationRequest request,
-        CancellationToken cancellationToken = default) =>
-        throw new ProviderException("Unsupported QQ Music authentication method.");
-
     public async Task SignOutAsync(CancellationToken cancellationToken = default)
     {
         await _sessionGate.WaitAsync(cancellationToken);

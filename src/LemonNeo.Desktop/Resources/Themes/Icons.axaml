@@ -10,6 +10,9 @@
 
     <!--  Interface glyphs are drawn with the rounded stroke in the shared Path.icon style.  -->
     <StreamGeometry x:Key="Icon.Close">M3.5,3.5 L12.5,12.5 M12.5,3.5 L3.5,12.5</StreamGeometry>
+    <StreamGeometry x:Key="Icon.SignOut">M7,2 H3 Q2,2 2,3 V13 Q2,14 3,14 H7 M6,8 H14 M11,5 L14,8 L11,11</StreamGeometry>
+    <StreamGeometry x:Key="Icon.QrCode">M2,2 H6 V6 H2 Z M10,2 H14 V6 H10 Z M2,10 H6 V14 H2 Z M10,10 H11 V12 M14,10 V11 M10,14 H10.25 M13,14 H14 V13</StreamGeometry>
+    <StreamGeometry x:Key="Icon.Globe">M1.5,8 A6.5,6.5 0 1 1 14.5,8 A6.5,6.5 0 1 1 1.5,8 Z M1.5,8 H14.5 M8,1.5 C4.5,4.5 4.5,11.5 8,14.5 C11.5,11.5 11.5,4.5 8,1.5 Z</StreamGeometry>
     <StreamGeometry x:Key="Icon.Lock">M4,7 H12 Q13,7 13,8 V13 Q13,14 12,14 H4 Q3,14 3,13 V8 Q3,7 4,7 Z M5,7 V5 A3,3 0 0 1 11,5 V7 M8,10 V11.5</StreamGeometry>
     <StreamGeometry x:Key="Icon.Unlock">M4,7 H12 Q13,7 13,8 V13 Q13,14 12,14 H4 Q3,14 3,13 V8 Q3,7 4,7 Z M5,7 V5 A3,3 0 0 1 11,5 M8,10 V11.5</StreamGeometry>
     <StreamGeometry x:Key="Icon.Heart">M8,13.5 L2.75,8.25 C-0.75,4.6 4.25,0 7.45,3.6 L8,4.2 L8.55,3.6 C11.75,0 16.75,4.6 13.25,8.25 Z</StreamGeometry>

@@ -36,10 +36,6 @@ public sealed partial class KugouUserPlugin
             ? [AuthMethod.QrCode, AuthMethod.Browser] : [AuthMethod.QrCode]);
     }
 
-    public Task<AuthenticationState> AuthenticateAsync(AuthenticationRequest request,
-        CancellationToken cancellationToken = default) =>
-        throw new ProviderException("Use interactive sign-in to connect a Kugou account.");
-
     public IReadOnlyList<WebLoginOption> CreateWebLoginOptions() =>
         _webEnabled ? WebLoginOptions : [];
 

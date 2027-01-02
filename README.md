@@ -153,7 +153,7 @@ Metadata is not tied to whichever service a track came from:
 | `LemonNeo.Plugin.Lyricify` | Lyrics | all |
 
 Search Apple Music songs, albums, artists and public playlists without signing in.
-Under **Accounts → Apple Music**, use **Sign in** to connect through the Apple Music website, or
+Under **Accounts → Apple Music**, use **Web sign-in** to connect through the Apple Music website, or
 **Password sign-in** to let the bundled native helper sign in directly with your Apple Account,
 including Apple's two-factor verification. Password sign-in supplies the session needed for
 Apple Music playback. Choose **Import playlists → Apple Music** and enable sync to edit playlists

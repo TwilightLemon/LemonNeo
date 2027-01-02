@@ -147,7 +147,7 @@ dotnet run --project src/LemonNeo.Desktop
 | `LemonNeo.Plugin.GdStudioNetease` | 备用的网易云音乐播放音源 | 全部 |
 | `LemonNeo.Plugin.Lyricify` | 歌词 | 全部 |
 
-无需登录即可搜索 Apple Music 歌曲、专辑、歌手和公开歌单。进入「账号 → Apple Music」，「登录」使用 Apple Music 网页版连接账号，「密码登录」由随附的原生伴生进程直接验证 Apple 账号（支持双重认证）。密码登录提供的会话才能用于 Apple Music 播放。再到「歌单导入 → Apple Music」导入资料库歌单，勾选「自动跟随来源更新」后可编辑有权限的自建歌单。之前已关联的歌单手动同步一次即可刷新权限。公开歌单和收藏的他人歌单只读。
+无需登录即可搜索 Apple Music 歌曲、专辑、歌手和公开歌单。进入「账号 → Apple Music」，「网页登录」使用 Apple Music 网页版连接账号，「密码登录」由随附的原生伴生进程直接验证 Apple 账号（支持双重认证）。密码登录提供的会话才能用于 Apple Music 播放。再到「歌单导入 → Apple Music」导入资料库歌单，勾选「自动跟随来源更新」后可编辑有权限的自建歌单。之前已关联的歌单手动同步一次即可刷新权限。公开歌单和收藏的他人歌单只读。
 
 在「加入歌单」中点击 Apple Music「喜爱歌曲」右侧的 ♥，可将它设为播放栏的快捷收藏目标。原生伴生进程把解码后的 PCM 以回环 WAV 交给内置 BASS 引擎。播放沿用现有音频缓存，解码后的 WAV 会进入播放缓存以便后续复用。
 

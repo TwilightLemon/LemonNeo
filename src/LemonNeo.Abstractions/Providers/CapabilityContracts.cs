@@ -53,11 +53,11 @@ public sealed record RemotePlaylist
 
 public enum AuthMethod
 {
-    Cookie,
-    Browser,
-    DeviceCode,
-    Password,
-    QrCode
+    // Keep existing values stable for separately compiled plugins.
+    Browser = 1,
+    DeviceCode = 2,
+    Password = 3,
+    QrCode = 4
 }
 
 public sealed record AuthenticationState(
@@ -65,10 +65,6 @@ public sealed record AuthenticationState(
     string? AccountName = null,
     string? UserId = null,
     Uri? AvatarUri = null);
-
-public sealed record AuthenticationRequest(
-    AuthMethod Method,
-    IReadOnlyDictionary<string, string> Parameters);
 
 /// <summary>Supports SearchRequest.Page for all implemented search kinds. A short page ends that source.</summary>
 public interface IPagedSearchProvider : ISearchProvider
@@ -176,10 +172,6 @@ public interface IAuthenticationProvider
     AuthenticationState State { get; }
 
     Task<IReadOnlyList<AuthMethod>> GetAvailableMethodsAsync(
-        CancellationToken cancellationToken = default);
-
-    Task<AuthenticationState> AuthenticateAsync(
-        AuthenticationRequest request,
         CancellationToken cancellationToken = default);
 
     Task SignOutAsync(CancellationToken cancellationToken = default);

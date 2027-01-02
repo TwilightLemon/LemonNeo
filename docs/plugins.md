@@ -33,7 +33,7 @@ authentication together.
 | Automatic artist filtering | `IAutomaticArtistFilter` | Platform-specific checks on inferred artist matches |
 | Artist tracks | `IArtistTrackProvider` | Ordered pages of recordings for a catalog artist |
 | Artist discography | `IArtistDiscographyProvider` | Independently sorted track and album pages |
-| Authentication | `IAuthenticationProvider` | Cookie, browser, QR code, device code, or password sign-in |
+| Authentication | `IAuthenticationProvider` | Account state, available sign-in methods and sign-out |
 | System integration | `IInteractivePlugin` | Publishes playback to the OS and routes its controls back |
 
 Each capability is discovered through its interface, so the host knows at runtime which plugins can
@@ -303,8 +303,10 @@ Notes for plugin authors:
   `Track.ExternalIds` exposes a flat view for consumers such as lyrics and legacy imports.
 - Rebuild playback plugins against the new contract. The host controls quality selection,
   cache policy and cross-platform fallback.
-- Desktop reads `GetAvailableMethodsAsync` when the selected account service changes. For native
-  QR sign-in, implement `IQrCodeAuthenticationProvider` and advertise `AuthMethod.QrCode`.
+- Desktop reads `GetAvailableMethodsAsync` when the selected account service changes. Advertise
+  `AuthMethod.Browser` with `IWebAuthenticationProvider`, `AuthMethod.Password` with
+  `IPasswordAuthenticationProvider`, or `AuthMethod.QrCode` with `IQrCodeAuthenticationProvider`.
+  Rebuild authentication plugins against the current contracts and remove the old generic sign-in method.
   Each `IQrCodeLoginSession` owns a single code. The host displays its image, polls `CheckAsync`
   and disposes the session on refresh or close. Return `Authenticated` only after saving the
   verified account. Keep the QR key and credentials inside the plugin.
@@ -396,7 +398,7 @@ plugin in `licenses/` and credits are listed in the plugin's `THIRD-PARTY.md`.
 
 ### Apple Music
 
-Sign in through the desktop account window. The **Sign in** button uses the Apple Music website;
+Sign in through the desktop account window. The **Web sign-in** button uses the Apple Music website.
 **Password sign-in** sends the email and password only to the separate
 `lemonneo-apple-music-bridge` helper, then asks for Apple's six-digit verification code when
 required. The password is not stored. The helper performs Apple's SRP sign-in and device
@@ -478,7 +480,7 @@ when the account cannot supply the requested audio.
 Desktop QR sign-in uses 酷狗概念版. The plugin renders the official login URL locally and uses
 the account confirmed by the QR endpoint. Experimental website sign-in is disabled by default. To test it locally on Windows
 or macOS, set `LEMONNEO_KUGOU_WEB_LOGIN=1` for the Desktop process before launching it.
-Choose **Sign in** under Accounts and select QQ, WeChat or Kugou in the browser's dropdown.
+Choose **Web sign-in** under Accounts and select QQ, WeChat or Kugou in the browser's dropdown.
 The official site handles consent and authentication. Only a Kugou session that passes both the
 profile and playlist checks is saved. The plugin does not use third-party app secrets.
 

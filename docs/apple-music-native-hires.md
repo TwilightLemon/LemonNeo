@@ -50,8 +50,8 @@ ADI/Anisette、SAP 和 provisioning tables 来自 hiro。
    提交六位验证码，然后重新执行登录。
 4. 成功后从 GSA 响应取得 DSID、PET 等字段，进入 `finish`。
 
-因此 LemonNeo 的登录 UI 不能只是一次 `AuthenticateAsync` 调用。需要能先提交
-邮箱和密码，再依据伴生进程返回的挑战显示 6 位验证码输入，最后完成登录。
+LemonNeo 通过 `BeginPasswordSignInAsync` 提交邮箱和密码。如果伴生进程要求双重认证，
+登录窗口会提示用户输入 6 位验证码，再通过 `ContinuePasswordSignInAsync` 完成登录。
 
 ### 3. 换取 Store 会话和 `media-user-token`
 

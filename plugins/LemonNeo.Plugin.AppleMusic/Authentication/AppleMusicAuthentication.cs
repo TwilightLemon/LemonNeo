@@ -14,12 +14,6 @@ public sealed partial class AppleMusicPlugin
 
     public IReadOnlyList<WebLoginOption> CreateWebLoginOptions() => [Login];
 
-    public Task<AuthenticationState> AuthenticateAsync(AuthenticationRequest request,
-        CancellationToken cancellationToken = default) =>
-        throw new ProviderException(request.Method == AuthMethod.Password
-            ? "Use the interactive password sign-in for Apple Music."
-            : "Sign in through the Apple Music website.");
-
     public async Task<PasswordSignInResult> BeginPasswordSignInAsync(string email, string password,
         CancellationToken cancellationToken = default)
     {
