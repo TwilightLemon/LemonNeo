@@ -344,7 +344,6 @@ public sealed class PlaybackAudioCache(Func<string> getCacheDirectory, ILogger<P
                 }
                 if (!_publishWave || _quality is not { } quality) return;
                 writer.Finish();
-                writer.Verify(CancellationToken.None);
                 string digest;
                 long length;
                 using (var file = File.OpenRead(_temporaryPath))

@@ -41,7 +41,6 @@ public partial class TrackExportProgressWindow : Window, IProgress<TrackExportPr
             TrackExportStage.Copying => LanguageManager.Keys.ExportCopying,
             TrackExportStage.Encoding => LanguageManager.Keys.ExportEncoding,
             TrackExportStage.Metadata => LanguageManager.Keys.ExportMetadata,
-            TrackExportStage.Verifying => LanguageManager.Keys.ExportVerifying,
             TrackExportStage.Publishing => LanguageManager.Keys.ExportPublishing,
             _ => LanguageManager.Keys.ExportResolving
         });

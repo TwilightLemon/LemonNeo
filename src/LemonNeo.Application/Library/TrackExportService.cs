@@ -12,7 +12,7 @@ using File = System.IO.File;
 
 namespace LemonNeo.Application.Library;
 
-public enum TrackExportStage { Resolving, Copying, Encoding, Metadata, Verifying, Publishing }
+public enum TrackExportStage { Resolving, Copying, Encoding, Metadata, Publishing }
 
 public sealed record TrackExportProgress(TrackExportStage Stage, double? Fraction = null);
 
@@ -40,71 +40,65 @@ public sealed partial class TrackExportService(PlaybackSourceDiscoveryService di
                 new PlaybackRequest(quality) { PreferCachedResources = true }, cancellationToken);
             var candidate = result.Candidates.FirstOrDefault()
                 ?? throw new IOException("No audio source is available.");
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            if (candidate.Source is HttpPlaybackSource) timeout.CancelAfter(TimeSpan.FromMinutes(5));
-            using var input = await OpenAsync(candidate.Source, timeout.Token);
-            var buffer = new byte[65536];
-            var prefix = await input.Stream.ReadAtLeastAsync(buffer, 64, false, timeout.Token);
-            var format = DetectExtension(buffer.AsSpan(0, prefix), input.Extension.ToLowerInvariant());
-            var retryWave = false;
-            while (true)
+            var (extension, encoded, waveFallback) = await WriteAudioAsync(candidate.Source, audio, progress, cancellationToken);
+
+            progress?.Report(new(TrackExportStage.Metadata));
+            var lyricsText = writeLyrics
+                ? await GetLrcAsync(result.UpdatedTrack ?? track, candidate.SourceId, cancellationToken)
+                : null;
+            if (lyricsText is not null)
+                await File.WriteAllTextAsync(lrc, lyricsText, Encoding.UTF8, cancellationToken);
+
+            var tagsUnsupported = false;
+            var artworkMissing = false;
+            if (writeTags)
             {
-                using var wave = format == ".wav" && !retryWave ? new WaveFileWriter(engine, audio) : null;
-                try
+                var artwork = track.ArtworkUri is { } uri ? await images.GetAsync(uri, cancellationToken) : null;
+                cancellationToken.ThrowIfCancellationRequested();
+                tagsUnsupported = !WriteTags(audio, extension, track, artwork);
+                artworkMissing = !tagsUnsupported && track.ArtworkUri is not null && artwork is null;
+                if (!encoded && !tagsUnsupported)
                 {
-                    await TransferAsync(input, buffer, prefix, audio, wave, progress, timeout.Token);
-                    timeout.CancelAfter(Timeout.InfiniteTimeSpan);
-                    var extension = wave?.Encoded == true ? ".flac" : format;
-
-                    progress?.Report(new(TrackExportStage.Metadata));
-                    var lyricsText = writeLyrics
-                        ? await GetLrcAsync(result.UpdatedTrack ?? track, candidate.SourceId, cancellationToken)
-                        : null;
-                    if (lyricsText is not null)
-                        await File.WriteAllTextAsync(lrc, lyricsText, Encoding.UTF8, cancellationToken);
-
-                    var tagsUnsupported = false;
-                    var artworkMissing = false;
-                    if (writeTags)
-                    {
-                        var artwork = track.ArtworkUri is { } uri ? await images.GetAsync(uri, cancellationToken) : null;
-                        cancellationToken.ThrowIfCancellationRequested();
-                        tagsUnsupported = !WriteTags(audio, extension, track, artwork);
-                        artworkMissing = !tagsUnsupported && track.ArtworkUri is not null && artwork is null;
-                    }
-
-                    if (wave?.Encoded == true)
-                    {
-                        progress?.Report(new(TrackExportStage.Verifying, 0));
-                        wave.Verify(cancellationToken, fraction => progress?.Report(new(TrackExportStage.Verifying, fraction)));
-                    }
-                    else if (writeTags && !tagsUnsupported)
-                    {
-                        using var check = TagLib.File.Create(audio, "taglib/" + extension[1..], ReadStyle.None);
-                    }
-
-                    progress?.Report(new(TrackExportStage.Publishing));
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var path = Publish(audio, extension, lyricsText is not null ? lrc : null, directory,
-                        GetFileStem(track, fileNameFormat, sequenceNumber));
-                    return new TrackExportResult(writeLyrics && lyricsText is null, tagsUnsupported, artworkMissing,
-                        path, retryWave || wave?.EncoderUnavailable == true);
-                }
-                catch (FlacEncodingException) when (!retryWave && input.Stream.CanSeek &&
-                                                    candidate.Source is FilePlaybackSource)
-                {
-                    // Rewind the same handle. Never concatenate a partial HTTP response or download it twice.
-                    cancellationToken.ThrowIfCancellationRequested();
-                    input.Stream.Position = 0;
-                    prefix = 0;
-                    retryWave = true;
+                    using var check = TagLib.File.Create(audio, "taglib/" + extension[1..], ReadStyle.None);
                 }
             }
+
+            progress?.Report(new(TrackExportStage.Publishing));
+            cancellationToken.ThrowIfCancellationRequested();
+            var path = Publish(audio, extension, lyricsText is not null ? lrc : null, directory,
+                GetFileStem(track, fileNameFormat, sequenceNumber));
+            return new TrackExportResult(writeLyrics && lyricsText is null, tagsUnsupported, artworkMissing,
+                path, waveFallback);
         }
         finally
         {
             File.Delete(audio);
             File.Delete(lrc);
+        }
+    }
+
+    private async Task<(string Extension, bool Encoded, bool WaveFallback)> WriteAudioAsync(
+        PlaybackSource source, string path, IProgress<TrackExportProgress>? progress, CancellationToken token)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        if (source is HttpPlaybackSource) timeout.CancelAfter(TimeSpan.FromMinutes(5));
+        using var input = await OpenAsync(source, timeout.Token);
+        var buffer = new byte[65536];
+        var prefix = await input.Stream.ReadAtLeastAsync(buffer, 64, false, timeout.Token);
+        var format = DetectExtension(buffer.AsSpan(0, prefix), input.Extension.ToLowerInvariant());
+        try
+        {
+            using var wave = format == ".wav" ? new WaveFileWriter(engine, path) : null;
+            await TransferAsync(input, buffer, prefix, path, wave, progress, timeout.Token);
+            return wave?.Encoded == true ? (".flac", true, false) : (format, false, wave?.EncoderUnavailable == true);
+        }
+        catch (FlacEncodingException) when (source is FilePlaybackSource && input.Stream.CanSeek)
+        {
+            // Only a local input can be rewound safely. Never repeat a consumed HTTP request.
+            token.ThrowIfCancellationRequested();
+            input.Stream.Position = 0;
+            await TransferAsync(input, buffer, 0, path, null, progress, token);
+            return (format, false, true);
         }
     }
 

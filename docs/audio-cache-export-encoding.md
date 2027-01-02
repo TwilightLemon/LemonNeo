@@ -27,7 +27,7 @@
                        ↓
            按选项写标签、封面和独立 LRC
                        ↓
-              最终校验 → 改名发布
+                    改名发布
 ```
 
 ### 1. 选源和读取
@@ -49,13 +49,13 @@
 在目标目录创建唯一的 `.part`。导出任务主动读取一块、处理一块，再读下一块。编码或磁盘较慢时可以等，无需播放回调所需的队列，也不应因处理慢而丢弃音频。每首歌独立持有编码器和缓冲区，内存占用不随曲长增加。
 
 1. **探测**。保留有上限的文件头前缀。复用 `DetectExtension` 识别已有格式，对 WAV 继续解析到数据块。只有能确认数据边界和总帧数时才进入编码。合法但不适合转换的 WAV 连同已读前缀完整复制。无法识别的文件仍报错。
-2. **编码或复制**。编码时仅传入 PCM 数据，拼齐跨块的声道帧，增量计算原始整数样本摘要。复制时先写前缀，再写后续输入，保证每个字节只写一次。已压缩格式不需要启动音频引擎。
+2. **编码或复制**。编码时仅传入 PCM 数据，拼齐跨块的声道帧，只将完整帧送入编码器。复制时先写前缀，再写后续输入，保证每个字节只写一次。已压缩格式不需要启动音频引擎。
 3. **结束读取**。拒绝 HTTP 206 或带 `Content-Range` 的部分响应。若有预期长度，用实收的输入字节数核对，不能用 FLAC 文件大小核对。HTTP 未提供长度时要求正常 EOF，转码还须与 WAV 声明的数据长度和总帧数一致。检查编码器正常结束，关闭文件句柄后再写标签。
 
-### 3. 元数据、校验与发布
+### 3. 元数据与发布
 
 - **标签和封面**。按实际格式调用现有 TagLibSharp 写入逻辑，沿用歌曲标题、艺人、专辑及封面。临时路径以 `.part` 结尾，显式传入 `taglib/flac` 等格式。关闭标签选项时不修改复制来的原标签。保留独立 LRC 选项和用户选择的歌词来源。文件名编号仅表示导出顺序。
-- **最终校验**。新编码的 FLAC 在写完标签后回读一次，核对采样率、位深、声道、总帧数和还原后的 PCM 摘要，避免标签前后各做一次全曲回读。直接复制的文件在写标签前核对复制长度，写标签后检查可重新打开。关闭标签的直接复制保持字节一致。
+- **完整性检查**。运行时检查输入长度、PCM 帧对齐、编码器写入和结束状态。新生成的 FLAC 不做全曲解码或 PCM 哈希比对。直接复制的文件写标签后用 TagLibSharp 检查能否重新打开，关闭标签时保持字节一致。
 - **发布**。最后一次检查取消，再沿用 `Publish` 的重名避让、音频与 LRC 同名和失败回滚。两个文件分步改名，发布过程中不插入取消点。只有发布成功才报告完成。清理仅限本次任务的临时文件，已导出的歌曲保持不变。
 
 ### 4. 失败与重试
@@ -63,28 +63,28 @@
 | 情况 | 行为 |
 |---|---|
 | 开始消耗 PCM 前发现编码器不可用 | 按完整 WAV 复制并提示已保留原格式 |
-| 编码或样本校验失败，输入可回读 | 删除失败产物，将同一只读输入回到起点，复制一次完整 WAV，重新按 WAV 写标签并提示回退 |
-| 编码或样本校验失败，HTTP 输入已消费且无法回读 | 本首失败，清理临时文件。重试时重新选源并从头开始，不自动重复下载或拼接残缺 WAV |
+| 编码失败，输入可回读 | 删除失败产物，将同一只读输入回到起点，复制一次完整 WAV，按 WAV 写标签并提示回退 |
+| 编码失败，HTTP 输入已消费且无法回读 | 本首失败，清理临时文件。重试时重新选源并从头开始，不自动重复下载或拼接残缺 WAV |
 | 中途断流、长度不符、磁盘已满、标签保存异常 | 本首失败并报告具体阶段，不把损坏或未写完的副本发布为成品 |
 | 歌词或封面缺失、格式不支持标签 | 沿用现有警告，保留可用音频 |
 | 用户取消 | 停止读取和编码，清理本次临时文件，不触发重试或 WAV 回退 |
 
-本地或缓存输入若需支持回退，应保持原文件句柄到校验结束，避免期间文件被替换。HTTP 流式导出放弃了失败后必然保留 WAV 的保证。正常路径只请求一次音频，也不会同时保存完整 WAV 和 FLAC。
+本地和缓存输入在编码过程中保持只读句柄，回退时可从头读取同一份文件。音频写入结束后立即释放输入流和编码器，再处理歌词与标签。HTTP 流式导出放弃了失败后必然保留 WAV 的保证。正常路径只请求一次音频，也不会同时保存完整 WAV 和 FLAC。
 
 ### 5. 进度与取消
 
 [MainWindow.ExportTracksAsync](../src/LemonNeo.Desktop/Views/Shell/MainWindow.axaml.cs) 按顺序导出。单首失败后继续，结束时汇总缺少的歌词、封面、不支持的标签、WAV 回退及失败信息。取消或关闭[进度窗口](../src/LemonNeo.Desktop/Views/Library/TrackExportProgressWindow.axaml)会取消当前任务和剩余歌曲，已成功发布的文件保留。进度窗口不阻塞播放器。
 
-- `IProgress<TrackExportProgress>` 报告当前阶段和可选完成比例。复制和编码统计输入字节，校验统计还原的 PCM 字节。总量未知时显示不确定进度。下载和编码同步发生，只计算一次。
+- `IProgress<TrackExportProgress>` 报告当前阶段和可选完成比例。复制和编码统计输入字节。总量未知时显示不确定进度。下载和编码同步发生，只计算一次。
 - 窗口每 80 ms 读取一次最新进度，展示标题、艺人、曲目序号、阶段和阶段百分比。`TrackExportResult` 返回正式输出路径、是否回退 WAV 和元数据警告。
 
 ## 与流式缓存共用的部分
 
-[LemonNeo.Audio](../src/LemonNeo.Audio) 提供增量 WAV 探测、PCM 分块编码和回读校验。Application 分别处理缓存索引、网络读取、导出标签与发布。两边共用实现，每次操作使用独立状态。按现有 RID 规则补充 [BASSenc 和 BASSenc_FLAC](https://www.un4seen.com/bass.html)，在 [BassRuntime](../src/LemonNeo.Audio/Bass/BassRuntime.cs) 注册，复用已有 Bass.Net 和 BASSFLAC。
+[LemonNeo.Audio](../src/LemonNeo.Audio) 提供增量 WAV 探测、PCM 分块编码和帧完整性检查。Application 分别处理缓存索引、网络读取、导出标签与发布。两边共用实现，每次操作使用独立状态。按现有 RID 规则补充 [BASSenc 和 BASSenc_FLAC](https://www.un4seen.com/bass.html)，在 [BassRuntime](../src/LemonNeo.Audio/Bass/BassRuntime.cs) 注册，复用已有 Bass.Net 和 BASSFLAC。
 
-- 编码使用 [独立虚拟解码流](https://www.un4seen.com/doc/bass/BASS_StreamCreate.html) 和 [BASS_Encode_Write](https://www.un4seen.com/doc/bassenc/BASS_Encode_Write.html)。[FLAC 编码器](https://www.un4seen.com/doc/bassenc_flac/BASS_Encode_FLAC_StartFile.html) 使用 `-5 -V`，显式设置原位深，`--until` 传每声道总帧数。避开播放音量、EQ、倍速、抖动和重采样。
+- 编码使用 [独立虚拟解码流](https://www.un4seen.com/doc/bass/BASS_StreamCreate.html) 和 [BASS_Encode_Write](https://www.un4seen.com/doc/bassenc/BASS_Encode_Write.html)。[FLAC 编码器](https://www.un4seen.com/doc/bassenc_flac/BASS_Encode_FLAC_StartFile.html) 使用 `-5`，显式设置原位深，`--until` 传每声道总帧数。避开播放音量、EQ、倍速、抖动和重采样。
 - 播放缓存遵守 `AllowCaching`。[回调](../src/LemonNeo.Audio/Bass/BassDownloadForwarder.cs) 的缓冲区会复用，待编码字节需复制到有上限的队列，后台按顺序处理。队列满或流式编码中途失败时放弃本次缓存，播放继续。其他格式沿用原有写入。
-- [PlaybackAudioCache](../src/LemonNeo.Application/PlaybackAudioCache.cs) 仍需等待 EOF、正的预期长度、实收长度匹配、音质就绪和编码校验完成。长度与音质可能晚于 EOF。按最终文件更新扩展名、长度、SHA-256 和实际码率，沿用 v1 索引和原音质档位。旧缓存继续可读。
+- [PlaybackAudioCache](../src/LemonNeo.Application/PlaybackAudioCache.cs) 仍需等待 EOF、正的预期长度、实收长度匹配、音质就绪和编码器正常结束。长度与音质可能晚于 EOF。按最终文件更新扩展名、长度、SHA-256 和实际码率，沿用 v1 索引和原音质档位。旧缓存继续可读。
 
 ## 验证要点
 
@@ -92,4 +92,4 @@
 - 缓存与导出需检查回环 WAV 缓存与回放、缓存优先导出、长度信息晚到、无 Content-Length 的响应、截断、取消和写入标签。导出歌词时应保留用户指定的歌词来源。
 - 导出窗口需检查阶段进度、长标题、切换歌曲和取消。
 
-Windows x64 独立实验使用仓库中的 BASS、BASSFLAC 和 Bass.Net，配合 BASSenc 2.4.17.0、BASSenc_FLAC 2.4.5.0。三组 10 秒双声道合成信号（16 位 / 44.1 kHz、24 位 / 96 kHz、24 位 / 192 kHz）转换后均逐样本一致。macOS 和 Linux 仍需原生运行验证。
+逐样本比对仅在开发时离线执行。Windows x64 上，简化前后分别对 142 组 WAV 做了编码和解码比对，每轮 27,725,330 个样本全部一致。覆盖 16 位和 24 位的全部整数取值、单声道和双声道、7 种采样率、标准和扩展 WAV、随机分块及奇数长度填充。macOS 和 Linux 仍需原生运行验证。

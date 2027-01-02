@@ -865,7 +865,6 @@
   "ExportCopying": "正在复制音频…",
   "ExportEncoding": "正在无损编码为 FLAC…",
   "ExportMetadata": "正在处理歌曲信息和歌词…",
-  "ExportVerifying": "正在校验音频…",
   "ExportPublishing": "正在保存文件…",
   "ExportWaveFallback": "{0} 首歌曲未能转换为 FLAC，已保留原始 WAV 格式。",
   "ExportTracksFinished": "已导出 {0} / {1} 首歌曲。",

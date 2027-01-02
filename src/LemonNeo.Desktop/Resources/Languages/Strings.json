@@ -865,7 +865,6 @@
   "ExportCopying": "Copying audio…",
   "ExportEncoding": "Encoding lossless FLAC…",
   "ExportMetadata": "Processing metadata and lyrics…",
-  "ExportVerifying": "Verifying audio…",
   "ExportPublishing": "Saving files…",
   "ExportWaveFallback": "Kept the original WAV format for {0} track(s) that could not be encoded as FLAC.",
   "ExportTracksFinished": "Exported {0} of {1} track(s).",
