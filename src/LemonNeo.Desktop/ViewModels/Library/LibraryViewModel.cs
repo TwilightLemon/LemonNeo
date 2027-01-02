@@ -59,6 +59,9 @@ public sealed class LibraryViewModel : TrackListViewModel
         }));
         Playback.MetadataChanged += OnPlaybackChanged;
         Playback.QueueChanged += OnPlaybackChanged;
+        Sort = IsLibrary && SelectedPlaylist is { } playlist
+            ? Context.Settings.Get<LibraryPreferences>().SortFor(playlist.Id)
+            : TrackSort.Manual;
         RefreshTracks();
     }
 
@@ -211,22 +214,16 @@ public sealed class LibraryViewModel : TrackListViewModel
         });
     }
 
-    private sealed record LibraryState(TrackSort Sort, object Tracks);
-
-    internal override object CaptureNavigationState() => new LibraryState(Sort, base.CaptureNavigationState());
-
-    internal override void RestoreNavigationState(object? state)
-    {
-        if (state is not LibraryState saved) return;
-        if (Sort != saved.Sort) SortBy(saved.Sort);
-        base.RestoreNavigationState(saved.Tracks);
-    }
-
     internal void SortBy(TrackSort sort)
     {
+        if (Sort == sort) return;
         Sort = sort;
         RefreshProjection();
         OnPropertyChanged(nameof(IsSorted));
+        if (!IsLibrary || SelectedPlaylist is not { } playlist) return;
+        var preferences = Context.Settings.Get<LibraryPreferences>();
+        var updated = preferences.WithSort(playlist.Id, sort);
+        if (!ReferenceEquals(updated, preferences)) Context.Settings.Apply<LibraryPreferences>(_ => updated);
     }
 
     private Task StageOrder(Guid playlistId, IReadOnlyList<Guid> original, IReadOnlyList<Guid> target)

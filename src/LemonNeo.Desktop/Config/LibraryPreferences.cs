@@ -1,6 +1,7 @@
 namespace LemonNeo.Desktop.Config;
 
 public enum PlaylistGrouping { Manual, Source, Folder }
+public enum TrackSort { Manual, Newest, Oldest, Title, Artist, Album, Duration }
 
 public sealed record LibraryPreferences
 {
@@ -43,4 +44,19 @@ public sealed record LibraryPreferences
 
     public bool InsertAtStart { get; init; }
     public Guid[] PlaylistOrder { get; init; } = [];
+    public Dictionary<Guid, TrackSort> PlaylistSortModes { get; init; } = [];
+
+    public TrackSort SortFor(Guid playlistId) =>
+        PlaylistSortModes.TryGetValue(playlistId, out var sort) && Enum.IsDefined(sort) ? sort : TrackSort.Manual;
+
+    public LibraryPreferences WithSort(Guid playlistId, TrackSort sort)
+    {
+        var normalized = Enum.IsDefined(sort) ? sort : TrackSort.Manual;
+        var hasSort = PlaylistSortModes.TryGetValue(playlistId, out var current);
+        if (normalized == TrackSort.Manual ? !hasSort : hasSort && current == normalized) return this;
+        var modes = new Dictionary<Guid, TrackSort>(PlaylistSortModes);
+        if (normalized == TrackSort.Manual) modes.Remove(playlistId);
+        else modes[playlistId] = normalized;
+        return this with { PlaylistSortModes = modes };
+    }
 }

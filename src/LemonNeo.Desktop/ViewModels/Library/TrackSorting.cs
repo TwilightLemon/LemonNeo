@@ -1,9 +1,8 @@
 using LemonNeo.Application.Library;
 using LemonNeo.Core.Library;
+using LemonNeo.Desktop.Config;
 
 namespace LemonNeo.Desktop.ViewModels.Library;
-
-public enum TrackSort { Manual, Newest, Oldest, Title, Artist, Album, Duration }
 
 internal static class TrackSorting
 {

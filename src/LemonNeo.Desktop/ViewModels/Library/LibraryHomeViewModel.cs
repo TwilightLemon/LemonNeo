@@ -4,6 +4,7 @@ using LemonNeo.Application.Playback;
 using LemonNeo.Application.Providers;
 using LemonNeo.Core.Library;
 using LemonNeo.Core.Playback;
+using LemonNeo.Desktop.Config;
 using LemonNeo.Desktop.Services;
 using LemonNeo.Desktop.ViewModels.Playback;
 using LemonNeo.Desktop.ViewModels.Shared;

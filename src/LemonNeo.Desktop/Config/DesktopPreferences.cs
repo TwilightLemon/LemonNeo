@@ -35,7 +35,10 @@ public static class DesktopPreferences
             Grouping = Enum.IsDefined(value.Grouping) ? value.Grouping : PlaylistGrouping.Manual,
             PlaylistFolders = value.PlaylistFolders ?? [],
             RecentPlaylists = (value.RecentPlaylists ?? []).Distinct().Take(5).ToArray(),
-            PlaylistOrder = (value.PlaylistOrder ?? []).Distinct().ToArray()
+            PlaylistOrder = (value.PlaylistOrder ?? []).Distinct().ToArray(),
+            PlaylistSortModes = (value.PlaylistSortModes ?? []).Where(pair =>
+                    pair.Key != Guid.Empty && Enum.IsDefined(pair.Value) && pair.Value != TrackSort.Manual)
+                .ToDictionary(pair => pair.Key, pair => pair.Value)
         });
         settings.Register(nameof(AppearancePreferences), new AppearancePreferences(), value => value with
         {
