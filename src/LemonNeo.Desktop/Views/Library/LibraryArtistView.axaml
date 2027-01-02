@@ -1,0 +1,22 @@
+<UserControl x:Class="LemonNeo.Desktop.Views.Library.LibraryArtistView"
+    x:DataType="vm:LibraryArtistViewModel"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:i18n="using:LemonNeo.Desktop.Services"
+    xmlns:shared="using:LemonNeo.Desktop.Controls.Shared"
+    xmlns:vm="using:LemonNeo.Desktop.ViewModels.Library"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid RowDefinitions="Auto,Auto,*">
+        <shared:PageHeader Title="{Binding PageTitle}" Summary="{Binding PageSummary}">
+            <shared:PageHeader.Actions>
+                <Button Classes="primary" Command="{Binding PlayAllCommand}" IsEnabled="{Binding CanPlay}"
+                        Content="{Translate {x:Static i18n:LanguageManager+Keys.PlayAll}}" />
+            </shared:PageHeader.Actions>
+        </shared:PageHeader>
+        <shared:TrackListToolbar Grid.Row="1" />
+        <ListBox Grid.Row="2" Classes="pageScroll trackList" Name="TrackList" IsEnabled="{Binding CanInteract}"
+                 Classes.managing="{Binding IsSelectionMode}" ItemsSource="{Binding Tracks}"
+                 SelectedItem="{Binding SelectedTrack}" />
+        <TextBlock Grid.Row="2" Classes="muted" Margin="0,30" HorizontalAlignment="Center" IsVisible="{Binding !HasTracks}"
+                   Text="{Translate {x:Static i18n:LanguageManager+Keys.NoResults}}" />
+    </Grid>
+</UserControl>

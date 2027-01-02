@@ -151,7 +151,7 @@ public sealed partial class OnlineViewModel : PageViewModel
     {
         var providers = _host.Get<IProviderRegistry>().Providers;
         var options = providers.Where(p => p is IPlaylistProvider)
-            .Select(p => new ProviderOption(p.Id, p.Descriptor.Name)).ToArray();
+            .Select(p => new ProviderOption(p.Id, p.Descriptor.Name, _host.Get<IMusicPlatformRegistry>().GetPlatform(p.Id)?.Icon)).ToArray();
         var selectedId = SelectedService?.Id
                          ?? providers.FirstOrDefault(p => p is IPlaylistProvider and IAuthenticationProvider
                          {

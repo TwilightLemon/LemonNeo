@@ -83,6 +83,14 @@ internal sealed class BassPcmBuffer : IDisposable
         return true;
     }
 
+    public TimeSpan OutputTime(long output) => TimeSpan.FromSeconds((double)output / _bytesPerSecond);
+
+    // Only use after the mixer has confirmed EOF or promoted its successor.
+    public TimeSpan FinalOutputTime
+    {
+        get { lock (_positions) return OutputTime(_positions[_last].Output); }
+    }
+
     public long MediaPosition(long output)
     {
         lock (_positions)

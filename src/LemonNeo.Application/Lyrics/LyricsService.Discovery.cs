@@ -19,7 +19,7 @@ public sealed partial class LyricsService
             .Select(id => new LyricsMatch(track, id, 1)).ToArray();
         if (await ResolveAsync(exact, errors, token, track.Duration) is { } completed) return completed;
 
-        var sources = registry.Providers.SelectMany(MetadataService.GetSourceNamespaces)
+        var sources = registry.Providers.SelectMany(metadata.GetSourceNamespaces)
             .Intersect(schemes.Select(s => s.Namespace), StringComparer.OrdinalIgnoreCase)
             .Except(track.ExternalIds.Where(id => schemes.Any(s => s.Accepts(id)))
                 .Select(id => id.Namespace), StringComparer.OrdinalIgnoreCase)

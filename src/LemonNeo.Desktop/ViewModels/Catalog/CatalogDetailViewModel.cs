@@ -14,6 +14,7 @@ namespace LemonNeo.Desktop.ViewModels.Catalog;
 
 public sealed partial class CatalogDetailViewModel : TrackListViewModel, IPagedList
 {
+    private readonly ArtistResolver _artistResolver;
     private RemotePlaylist? _collection;
     private bool _loaded;
     [ObservableProperty]
@@ -31,6 +32,8 @@ public sealed partial class CatalogDetailViewModel : TrackListViewModel, IPagedL
         })
     {
         Item = item;
+        _artistResolver = _host.Get<ArtistResolver>();
+        Providers = _host.Get<IProviderRegistry>();
         _name = item.Name;
         _artworkUri = IsArtist ? item.ArtworkUri : null;
         ArtworkLoader = _host.Get<ArtworkService>();
@@ -38,6 +41,7 @@ public sealed partial class CatalogDetailViewModel : TrackListViewModel, IPagedL
         ReloadCommand = new AsyncRelayCommand(LoadAsync);
     }
 
+    private IProviderRegistry Providers { get; }
     public CatalogItem Item { get; }
     public ArtworkService ArtworkLoader { get; }
     public bool IsArtist => Item.Kind == SearchKind.Artist;
@@ -76,8 +80,12 @@ public sealed partial class CatalogDetailViewModel : TrackListViewModel, IPagedL
 
     private Task LoadAsync() => ExecuteAsync(async ct =>
     {
-        var id = Item.Id ?? await ResolveItemIdAsync(ct);
-        var source = _host.Get<IProviderRegistry>().Get(id.ProviderId);
+        var artist = Item.ResolvedArtist;
+        if (Item.Id is null && IsArtist)
+            artist = await _artistResolver.ResolveLinkedArtistAsync(Item.Name, Item.SourceTrackIds, ct);
+        var id = Item.Id ?? (IsArtist ? artist?.Id : await TrackLookup.ResolveAlbumAsync(Item.Name, Item.SourceTrackIds, ct))
+            ?? throw new ProviderException(_text[LanguageManager.Keys.CatalogItemUnavailable]);
+        var source = Providers.Get(id.ProviderId);
         if (Item.Kind == SearchKind.Playlist && source is IPlaylistProvider playlists)
         {
             _collection = await playlists.GetPlaylistAsync(id.RemoteId, ct)
@@ -96,40 +104,11 @@ public sealed partial class CatalogDetailViewModel : TrackListViewModel, IPagedL
             Name = album.Album.Title;
         }
         else if (IsArtist && source is ICatalogProvider artists)
-            await LoadArtistAsync(id, artists, ct);
+            await LoadArtistAsync(id, artists, artist, ct);
         else throw new ProviderException(_text[LanguageManager.Keys.CatalogItemUnavailable]);
         _loaded = true;
         RefreshTracks();
     });
-
-    private async Task<MusicItemId> ResolveItemIdAsync(CancellationToken ct)
-    {
-        var lookup = _host.Get<TrackLookupService>();
-        var registry = _host.Get<IProviderRegistry>();
-        ProviderException? lookupError = null;
-        foreach (var candidate in Item.SourceTrackIds)
-        {
-            Track? track;
-            try
-            {
-                track = await lookup.GetTrackAsync(candidate.ProviderId, candidate.RemoteId, ct);
-            }
-            catch (ProviderException exception)
-            {
-                lookupError ??= exception;
-                continue;
-            }
-
-            var resolved = Item.Kind == SearchKind.Album
-                ? track?.Album is { } album && MatchesName(album.Title) ? album.Id : null
-                : track?.Artists.FirstOrDefault(artist => MatchesName(artist.Name))?.Id;
-            if (resolved is { } id && registry.Get(id.ProviderId) is ICatalogProvider) return id;
-        }
-
-        throw new ProviderException(_text[LanguageManager.Keys.CatalogItemUnavailable], lookupError);
-    }
-
-    private bool MatchesName(string name) => name.Trim().Equals(Item.Name.Trim(), StringComparison.OrdinalIgnoreCase);
 
     private Task ImportAsync() => ExecuteAsync(async ct =>
     {

@@ -30,6 +30,7 @@ internal static class ApplicationRegistration
         services.AddSingleton<LocalMusicImportService>();
         services.AddSingleton<SearchService>();
         services.AddSingleton<TrackLookupService>();
+        services.AddSingleton<ArtistResolver>();
         services.AddSingleton<MetadataService>();
         services.AddSingleton(provider => new ImageCache(() => storage.CacheDirectory,
             provider.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(ImageCache)),
@@ -49,6 +50,8 @@ internal static class ApplicationRegistration
             provider.GetRequiredService<AudioEngine>()));
         services.AddSingleton<AudioEngine>();
         services.AddSingleton<PlaybackResolver>();
+        services.AddSingleton<ListeningHistory>();
+        services.AddSingleton<PlayCountService>();
         services.AddSingleton<PlaybackSessionService>();
         services.AddSingleton<PlaybackLyricsService>();
         services.AddSingleton<IPlaybackInteraction, PlaybackInteractionService>();

@@ -22,7 +22,10 @@ public sealed partial class AppleMusicPlugin : ILemonPlugin, IWebAuthenticationP
 
     public PluginDescriptor Descriptor { get; } = new("LemonNeo.Plugin.AppleMusic", "Apple Music", "1.1.0");
     public string Id => MusicIdNamespaces.AppleMusic;
-    ProviderDescriptor IMusicProvider.Descriptor => new("Apple Music", "Search Apple Music, fetch timed lyrics and manage library playlists and favorites.");
+    private IMusicPlatformRegistry? _platforms;
+    internal string PlatformName => _platforms?.GetPlatformName(Id) ?? Id;
+    ProviderDescriptor IMusicProvider.Descriptor => new(PlatformName,
+        "Search Apple Music, fetch timed lyrics and manage library playlists and favorites.");
     public AuthenticationState State => _session?.State ?? new AuthenticationState(false);
 
     public ValueTask InitializeAsync(IPluginContext context, CancellationToken cancellationToken) =>
@@ -43,6 +46,7 @@ public sealed partial class AppleMusicPlugin : ILemonPlugin, IWebAuthenticationP
             await InitializeNativeAsync(context, cancellationToken);
         if (_session is null && await ReadSavedAsync(SessionKey, cancellationToken) is { Storefront.Length: 2 } account)
             _session = CreateSession(account);
+        _platforms = context.MusicPlatforms;
         context.RegisterProvider(this);
         context.RegisterProvider(new AppleMusicPlaybackProvider(this,
             context.LoggerFactory.CreateLogger<AppleMusicPlaybackProvider>()));

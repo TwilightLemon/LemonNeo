@@ -52,7 +52,9 @@
     <AppleMusicBridgeDownloadUrl>$(AppleMusicBridgeRepository)/releases/download/v$(AppleMusicBridgeVersion)/$(AppleMusicBridgeAsset)</AppleMusicBridgeDownloadUrl>
     <AppleMusicBridgeCacheDirectory>$(MSBuildThisFileDirectory)../artifacts/apple-music-bridge/v$(AppleMusicBridgeVersion)</AppleMusicBridgeCacheDirectory>
     <AppleMusicBridgeCachedFile>$(AppleMusicBridgeCacheDirectory)/$(AppleMusicBridgeAsset)</AppleMusicBridgeCachedFile>
-    <AppleMusicBridgeDownloadFile>$(AppleMusicBridgeCachedFile).part</AppleMusicBridgeDownloadFile>
+    <!-- Standalone and host-deployed builds can fetch the same asset concurrently. -->
+    <AppleMusicBridgeDownloadName>$(AppleMusicBridgeAsset).$([System.Guid]::NewGuid().ToString('N')).part</AppleMusicBridgeDownloadName>
+    <AppleMusicBridgeDownloadFile>$(AppleMusicBridgeCacheDirectory)/$(AppleMusicBridgeDownloadName)</AppleMusicBridgeDownloadFile>
     <AppleMusicBridgeDestination>$(MSBuildProjectDirectory)/native/$(AppleMusicBridgeRid)/$(AppleMusicBridgeBinary)</AppleMusicBridgeDestination>
   </PropertyGroup>
 
@@ -76,7 +78,7 @@
     <MakeDir Directories="$(AppleMusicBridgeCacheDirectory)" Condition="!Exists('$(AppleMusicBridgeCachedFile)')" />
     <DownloadFile SourceUrl="$(AppleMusicBridgeDownloadUrl)"
                   DestinationFolder="$(AppleMusicBridgeCacheDirectory)"
-                  DestinationFileName="$(AppleMusicBridgeAsset).part"
+                  DestinationFileName="$(AppleMusicBridgeDownloadName)"
                   Retries="3"
                   RetryDelayMilliseconds="1000"
                   Condition="!Exists('$(AppleMusicBridgeCachedFile)')" />
@@ -84,10 +86,12 @@
                     Hash="$(AppleMusicBridgeSha256)"
                     Algorithm="SHA256"
                     HashEncoding="Hex"
-                    Condition="!Exists('$(AppleMusicBridgeCachedFile)')" />
+                    Condition="Exists('$(AppleMusicBridgeDownloadFile)')" />
     <Move SourceFiles="$(AppleMusicBridgeDownloadFile)"
           DestinationFiles="$(AppleMusicBridgeCachedFile)"
           Condition="!Exists('$(AppleMusicBridgeCachedFile)') and Exists('$(AppleMusicBridgeDownloadFile)')" />
+    <!-- Another build may have published its verified copy first. -->
+    <Delete Files="$(AppleMusicBridgeDownloadFile)" Condition="Exists('$(AppleMusicBridgeDownloadFile)')" />
     <VerifyFileHash File="$(AppleMusicBridgeCachedFile)"
                     Hash="$(AppleMusicBridgeSha256)"
                     Algorithm="SHA256"
@@ -98,6 +102,11 @@
                     Hash="$(AppleMusicBridgeSha256)"
                     Algorithm="SHA256"
                     HashEncoding="Hex" />
+    <OnError ExecuteTargets="CleanFailedAppleMusicBridgeDownload" />
+  </Target>
+
+  <Target Name="CleanFailedAppleMusicBridgeDownload" Condition="Exists('$(AppleMusicBridgeDownloadFile)')">
+    <Delete Files="$(AppleMusicBridgeDownloadFile)" />
   </Target>
 
   <Target Name="EnsureAppleMusicBridgeExecutable"

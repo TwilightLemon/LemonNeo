@@ -50,6 +50,7 @@ internal sealed class LoadedPlugin : IAsyncDisposable
         finally
         {
             _registry.Remove(Providers);
+            _registry.RemovePlatforms(Manifest.Id);
             try
             {
                 await _settings.ReleasePackageAsync(Manifest.Id);
@@ -85,6 +86,9 @@ internal sealed class PluginLoader(
     ILogger<PluginLoader> logger,
     IPlaybackInteraction? playback = null) : IAsyncDisposable, IPluginDiagnostics
 {
+    // The shared plugin API evolves independently of the desktop package version.
+    private static readonly Version HostApiVersion = new(0, 1, 0);
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
         PropertyNameCaseInsensitive = true
@@ -138,7 +142,7 @@ internal sealed class PluginLoader(
                 var plugin = await LoadOneAsync(manifestPath, cancellationToken);
                 if (plugin is not null) _loaded.Add(plugin);
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
             {
                 logger.LogError(exception, "Failed to load plugin manifest {ManifestPath}", manifestPath);
                 failures.Add(new PluginLoadFailure(manifestPath, exception.Message));
@@ -205,11 +209,13 @@ internal sealed class PluginLoader(
                 playback);
             try
             {
+                registry.RegisterPlatforms(manifest, directory, logger);
                 await instance.InitializeAsync(context, cancellationToken);
             }
             catch
             {
                 registry.Remove(context.RegisteredProviders);
+                registry.RemovePlatforms(manifest.Id);
                 try
                 {
                     await instance.ShutdownAsync(CancellationToken.None);
@@ -285,10 +291,11 @@ internal sealed class PluginLoader(
                     $"Plugin '{manifest.Id}' dependency '{dependency.Name}' has an invalid website URL.");
         }
 
-        if (!Version.TryParse(manifest.MinimumHostVersion, out var minimumHostVersion) ||
-            minimumHostVersion > new Version(0, 1, 0))
+        if (!Version.TryParse(manifest.MinimumHostVersion, out var minimumHostVersion))
+            throw new PluginLoadException($"Plugin '{manifest.Id}' has an invalid minimum host version.");
+        if (minimumHostVersion > HostApiVersion)
             throw new PluginLoadException(
-                $"Plugin '{manifest.Id}' requires unsupported host version '{manifest.MinimumHostVersion}'.");
+                $"Plugin '{manifest.Id}' requires host API {minimumHostVersion}. This host supports {HostApiVersion}.");
     }
 
     private static bool IsCurrentPlatform(string platform)

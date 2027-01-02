@@ -16,9 +16,12 @@
         </StackPanel>
     </DataTemplate>
     <DataTemplate x:DataType="sharedVm:ProviderOption" x:Key="ProviderTabHeaderTemplate">
-        <TextBlock
-            Foreground="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType=ContentPresenter, Tree=Visual}}"
-            Text="{Binding Name}" />
+        <StackPanel Orientation="Horizontal" Spacing="7">
+            <sharedControls:SourceIcon Icon="{Binding Icon}" Width="18" Height="18" VerticalAlignment="Center" />
+            <TextBlock
+                Foreground="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType=ContentPresenter, Tree=Visual}}"
+                Text="{Binding Name}" />
+        </StackPanel>
     </DataTemplate>
     <DataTemplate x:DataType="sharedVm:TrackRow" x:Key="TrackRowTemplate">
         <Border

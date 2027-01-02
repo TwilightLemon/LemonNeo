@@ -24,7 +24,8 @@ public partial class LyricsView : UserControl
             TopLevel.GetTopLevel(this) is not Window owner) return;
         var playback = vm.Playback.Snapshot;
         if (PlaybackLyricsService.GetSearchTrack(playback) is not { } track) return;
-        var dialog = new LyricsSearchDialog(vm.LyricsSearch, track, vm.CurrentLyrics, playback.CurrentPlaylistEntry is not null);
+        var dialog = new LyricsSearchDialog(vm.LyricsSearch, track, vm.CurrentLyrics,
+            playback.CurrentPlaylistEntry is not null, vm.Providers);
         void CheckTrack(object? _, EventArgs args)
         {
             var current = vm.Playback.Snapshot;

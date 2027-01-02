@@ -135,10 +135,10 @@ public sealed partial class AudioEngine(ILogger<AudioEngine> logger, IWebProxy n
     private PlayerTimeline ReadTimeline(TimeSpan? fallbackDuration)
     {
         _output!.ReportBufferHealth(_logger);
-        var position = ChannelTime(_output.GetPosition()) ?? TimeSpan.Zero;
+        var position = ChannelTime(_output.GetPosition(out var consumed)) ?? TimeSpan.Zero;
         var duration = ChannelTime(BassApi.BASS_ChannelGetLength(_stream)) ?? fallbackDuration;
         var hasEnded = State == PlayerState.Playing && _output.HasEnded();
-        return new PlayerTimeline(position, duration, hasEnded);
+        return new PlayerTimeline(position, duration, hasEnded, hasEnded ? _output.FinalOutputTime : consumed);
     }
 
     private bool TryGetFftData(Span<float> destination)
@@ -403,7 +403,7 @@ public sealed partial class AudioEngine(ILogger<AudioEngine> logger, IWebProxy n
             var playing = State == PlayerState.Playing;
             if (playing || _pendingPause is not null) old.Pause(flush: true);
             _pendingPause = null;
-            var position = old.GetPosition();
+            var position = old.GetPosition(out _);
             old.Dispose();
             _output = null;
             _fftTimestamp = 0;

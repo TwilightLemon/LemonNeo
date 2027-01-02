@@ -7,7 +7,7 @@ using LemonNeo.Desktop.ViewModels.Shared;
 
 namespace LemonNeo.Desktop.ViewModels.Metadata;
 
-public sealed class MatchChoice(MetadataMatch? match, LocalizationService text, ArtworkService? loader, bool showSource = false)
+public sealed class MatchChoice(MetadataMatch? match, LocalizationService text, ArtworkService? loader, string? source = null)
 {
     public MetadataMatch? Match => match;
     public ArtworkService? Loader => loader;
@@ -21,7 +21,7 @@ public sealed class MatchChoice(MetadataMatch? match, LocalizationService text, 
         $"{match.Track.Title}  ·  {string.Join(" / ", match.Track.Artists.Select(a => a.Name))}";
     public string Details => match is null ? "" : string.Join("  ·  ", new[]
     {
-        showSource ? match.SourceNamespace : null,
+        source,
         match.Track.Album?.Title,
         match.Track.Duration is { } length ? TrackRow.FormatTime(length) : null,
         match.Track.Id.RemoteId
@@ -36,12 +36,13 @@ public sealed class MatchSelector : ObservableObject
     private MatchChoice _selection;
 
     public MatchSelector(string label, MetadataMatch[] matches, bool existing, LocalizationService text,
-        ArtworkService? loader, Action changed, bool metadata = false)
+        ArtworkService? loader, Action changed, Func<string, string>? metadataSourceName = null)
     {
         Label = label;
         _changed = changed;
-        Choices = [new MatchChoice(null, text, loader), .. matches.Select(m => new MatchChoice(m, text, loader, showSource: metadata))];
-        _selection = HasChoices && (metadata || matches[0].Confidence > MetadataService.BatchThreshold)
+        Choices = [new MatchChoice(null, text, loader),
+            .. matches.Select(m => new MatchChoice(m, text, loader, metadataSourceName?.Invoke(m.SourceNamespace)))];
+        _selection = HasChoices && (metadataSourceName is not null || matches[0].Confidence > MetadataService.BatchThreshold)
             ? Choices[1] : Choices[0];
         Status = existing ? text["MatchHasId"] : matches.Length == 0 ? text["NoMatchesYet"] :
             text.Format("MatchCandidates", matches.Length);
@@ -86,6 +87,7 @@ public sealed class MatchTrackDraft : ObservableObject
 {
     private readonly LocalizationService _text;
     private readonly Action _changed;
+    private readonly Func<string, string> _sourceName;
     private readonly Track _original;
     private Track _suggestion;
     private bool _included;
@@ -95,8 +97,10 @@ public sealed class MatchTrackDraft : ObservableObject
     private MatchField[] _fields = [];
     private MatchField[] _ids = [];
 
-    public MatchTrackDraft(Guid itemId, Track track, LocalizationService text, ArtworkService? loader, Action changed)
+    public MatchTrackDraft(Guid itemId, Track track, LocalizationService text, ArtworkService? loader,
+        Action changed, Func<string, string> sourceName)
     {
+        _sourceName = sourceName;
         ItemId = itemId;
         _original = _suggestion = _identityDraft = track;
         _text = text;
@@ -118,7 +122,7 @@ public sealed class MatchTrackDraft : ObservableObject
     public bool HasExistingIds => Original.ExternalIds.Count > 0;
     public string ExistingIds => string.Join("\n", Original.ExternalIds.Select(id => $"{IdLabel(id)}    {id.Value}"));
     public string Errors => _result is null ? "" :
-        string.Join("\n", _result.SourceErrors.Select(e => $"{e.Key} · {e.Value}"));
+        string.Join("\n", _result.SourceErrors.Select(e => $"{_sourceName(e.Key)} · {e.Value}"));
     public bool HasErrors => _result?.SourceErrors.Count > 0;
     public bool Ready => _result is not null;
     private MusicItemId? AlbumId => _fields.Length == 0 || !_fields[2].Edited ||
@@ -159,8 +163,8 @@ public sealed class MatchTrackDraft : ObservableObject
             .OrderByDescending(m => m.Confidence).ThenBy(m => m.SourceNamespace, StringComparer.OrdinalIgnoreCase)
             .ToArray();
         Metadata = new MatchSelector(_text["MetadataSources"], matches, false, _text, Loader,
-            () => RebuildMetadata(true), metadata: true);
-        Platforms = _targets.Select(ns => new MatchSelector(ns,
+            () => RebuildMetadata(true), _sourceName);
+        Platforms = _targets.Select(ns => new MatchSelector(_sourceName(ns),
             matches.Where(m => ns.Equals(m.SourceNamespace, StringComparison.OrdinalIgnoreCase) &&
                 MetadataService.HasSourceIdentity(m)).ToArray(),
             MetadataService.HasPlatformId(Original, ns), _text, Loader, () => RebuildIds(true))).ToArray();

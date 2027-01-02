@@ -1,27 +1,23 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using LemonNeo.Abstractions.Providers;
 using LemonNeo.Application.Lyrics;
 using LemonNeo.Application.Providers;
 using LemonNeo.Core.Music;
+using LemonNeo.Desktop.Services;
 using static LemonNeo.Desktop.Services.LanguageManager;
 
 namespace LemonNeo.Desktop.Views.Lyrics;
 
 internal sealed record LyricsChoice(LyricsLookupResult? Selection);
 
-public sealed record LyricsSearchRow(LyricsMatch Match, bool IsCurrent, bool IsPreferred, bool IsSearch)
+public sealed record LyricsSearchRow(LyricsMatch Match, bool IsCurrent, bool IsPreferred, bool IsSearch,
+    string SourceName, string? Icon = null)
 {
     public string Title => IsSearch ? Match.Track.Title : SourceName;
     public string Score => Match.Confidence.ToString("P0");
     public string Source => $"{(IsSearch ? SourceName : Match.Id.Kind)}  ·  #{Match.Id.Value}";
-    public string SourceName => Match.Id.Namespace.ToLowerInvariant() switch
-    {
-        MusicIdNamespaces.KugouMusic => GetCurrentValue(Keys.SourceKugou),
-        MusicIdNamespaces.QQMusic => GetCurrentValue(Keys.SourceQQMusic),
-        MusicIdNamespaces.NeteaseMusic => GetCurrentValue(Keys.SourceNetease),
-        _ => Match.Id.Namespace
-    };
     public string Duration => FormatTime(Match.Track.Duration);
     public string Description => string.Join(" · ", new[] { Artists(Match.Track), Match.Track.Album?.Title }
         .Where(value => !string.IsNullOrWhiteSpace(value)));
@@ -33,10 +29,16 @@ public sealed record LyricsSearchRow(LyricsMatch Match, bool IsCurrent, bool IsP
 
 public partial class LyricsSearchDialog : Window
 {
+    private sealed record SourceOption(string? Namespace, string Name)
+    {
+        public override string ToString() => Name;
+    }
+
     private readonly LyricsService _service = null!;
     private readonly Track _track = null!;
     private readonly LyricsLookupResult? _current;
     private readonly bool _linked;
+    private readonly IProviderRegistry? _providers;
     private LyricsSearchRow[] _rows = [];
     private CancellationTokenSource? _search;
     private CancellationTokenSource? _preview;
@@ -44,12 +46,14 @@ public partial class LyricsSearchDialog : Window
 
     public LyricsSearchDialog() => InitializeComponent();
 
-    internal LyricsSearchDialog(LyricsService service, Track track, LyricsLookupResult? current, bool linked = false) : this()
+    internal LyricsSearchDialog(LyricsService service, Track track, LyricsLookupResult? current, bool linked = false,
+        IProviderRegistry? providers = null) : this()
     {
         _service = service;
         _track = track;
         _current = current;
         _linked = linked;
+        _providers = providers;
         TrackLabel.Text = string.Join("  ·  ", new[] { track.Title, LyricsSearchRow.Artists(track) }
             .Where(value => !string.IsNullOrWhiteSpace(value)));
         DurationLabel.Text = LyricsSearchRow.FormatTime(track.Duration);
@@ -121,13 +125,19 @@ public partial class LyricsSearchDialog : Window
         bool Is(ExternalMusicId? id, LyricsMatch m) => id is not null &&
             MusicCacheIdentity.Normalize(id) == MusicCacheIdentity.Normalize(m.Id);
         _rows = candidates.Select(m => new LyricsSearchRow(m, Is(currentId, m),
-            Is(_track.PreferredLyricsId, m), search)).ToArray();
+            Is(_track.PreferredLyricsId, m), search,
+            SourceNameResolver.Resolve(m.Id.Namespace, _providers),
+            SourceNameResolver.Icon(m.Id.Namespace, _providers))).ToArray();
         PartialLabel.IsVisible = failed && _rows.Length > 0;
         SearchMessage.Text = _rows.Length > 0 ? "" : GetCurrentValue(!search ? Keys.LyricsNoMatched :
             failed ? Keys.LyricsSearchFailed : Keys.LyricsNoResults);
-        var sources = _rows.Select(row => row.SourceName).Distinct().ToArray();
+        var sources = _rows.DistinctBy(row => row.Match.Id.Namespace, StringComparer.OrdinalIgnoreCase)
+            .Select(row => new SourceOption(row.Match.Id.Namespace, row.SourceName)).ToArray();
+        var names = sources.CountBy(source => source.Name).ToDictionary();
         SourceFilter.IsVisible = sources.Length > 1;
-        SourceFilter.ItemsSource = sources.Prepend(GetCurrentValue(Keys.AllSearchSources)).ToArray();
+        SourceFilter.ItemsSource = sources.Select(source => names[source.Name] > 1
+                ? source with { Name = $"{source.Name} ({source.Namespace})" } : source)
+            .Prepend(new SourceOption(null, GetCurrentValue(Keys.AllSearchSources))).ToArray();
         SourceFilter.SelectedIndex = 0;
     }
 
@@ -166,10 +176,9 @@ public partial class LyricsSearchDialog : Window
 
     private void OnSourceChanged(object? sender, SelectionChangedEventArgs e)
     {
-        if (SourceFilter.SelectedIndex < 0) return;
-        var source = SourceFilter.SelectedItem as string;
-        var rows = SourceFilter.SelectedIndex == 0 ? _rows :
-            _rows.Where(row => row.SourceName == source).ToArray();
+        if (SourceFilter.SelectedItem is not SourceOption source) return;
+        var rows = source.Namespace is null ? _rows : _rows.Where(row =>
+            row.Match.Id.Namespace.Equals(source.Namespace, StringComparison.OrdinalIgnoreCase)).ToArray();
         var count = string.Format(GetCurrentValue(Keys.MatchCandidates), rows.Length);
         CountLabel.Text = SourceTabs.SelectedIndex == 0 && _track.PreferredLyricsId is null
             ? $"{GetCurrentValue(Keys.LyricsAutomaticSource)}  ·  {count}" : count;

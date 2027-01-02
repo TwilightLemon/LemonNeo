@@ -87,14 +87,13 @@ public interface ISearchProvider
         CancellationToken cancellationToken = default);
 }
 
-/// <summary>
-///     Retrieves a track by the provider's native identifier without approximating
-///     the operation through text search.
-/// </summary>
+/// <summary>Looks up one recording by a declared identifier, without text search.</summary>
 public interface ITrackLookupProvider
 {
+    IReadOnlyList<MusicIdScheme> AcceptedIdSchemes { get; }
+
     Task<Track?> GetTrackAsync(
-        string trackId,
+        ExternalMusicId id,
         CancellationToken cancellationToken = default);
 }
 

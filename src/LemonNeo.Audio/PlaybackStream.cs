@@ -248,12 +248,15 @@ public sealed partial class AudioEngine
         }
 
         /// <summary>Commit the logical switch only when the output has reached the next source.</summary>
-        public bool TryAdvanceTo(PlaybackStream next)
+        public bool TryAdvanceTo(PlaybackStream next, out PlayerTimeline final)
         {
+            final = null!;
             lock (_owner._gate)
             {
                 if (!Active || next._owner != _owner || next._disposed != 0 || _owner.State != PlayerState.Playing ||
-                    !_owner._output!.TryPromote(next._stream)) return false;
+                    !_owner._output!.TryPromote(next._stream, out var last, out var consumed)) return false;
+                var duration = _owner.ChannelTime(BassApi.BASS_ChannelGetLength(_stream)) ?? _track.Duration;
+                final = new PlayerTimeline(_owner.ChannelTime(last) ?? TimeSpan.Zero, duration, true, consumed);
                 _owner._stream = next._stream;
                 _owner._fftTimestamp = 0;
                 _owner._logger.LogInformation("Gapless playback advanced to {Title}.", next._track.Title);

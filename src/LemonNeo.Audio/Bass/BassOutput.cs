@@ -30,6 +30,7 @@ internal sealed class BassOutput(AudioOutputBackend backend, int initialSource) 
     private bool _wasapiNeedsFlush;
     private float _latency;
     private long? _pausedPosition;
+    private TimeSpan? _pausedOutput;
     private long? _endedAt;
 
     public static bool SupportsDeviceSelection => OperatingSystem.IsWindows() &&
@@ -141,7 +142,7 @@ internal sealed class BassOutput(AudioOutputBackend backend, int initialSource) 
 
     public void Pause(bool flush)
     {
-        var position = GetPosition();
+        var position = GetPosition(out _pausedOutput);
         SelectDevice();
         var paused = backend switch
         {
@@ -174,17 +175,25 @@ internal sealed class BassOutput(AudioOutputBackend backend, int initialSource) 
         }
         if (backend == AudioOutputBackend.Wasapi) SetLatency(0);
         _pausedPosition = position;
+        _pausedOutput = TimeSpan.Zero;
         _endedAt = null;
         return true;
     }
 
-    public long GetPosition()
+    public long GetPosition(out TimeSpan? consumed)
     {
-        if (_pausedPosition is { } position) return position;
+        if (_pausedPosition is { } position)
+        {
+            consumed = _buffer is null ? null : _pausedOutput ?? TimeSpan.Zero;
+            return position;
+        }
         UpdateWasapiLatency();
         var output = BassMix.BASS_Mixer_ChannelGetPosition(MixerInput);
-        return _buffer?.MediaPosition(output) ?? output;
+        consumed = output >= 0 ? _buffer?.OutputTime(output) : null;
+        return output >= 0 && _buffer is not null ? _buffer.MediaPosition(output) : output;
     }
+
+    public TimeSpan? FinalOutputTime => _buffer?.FinalOutputTime;
 
     public bool IsQueued(int source) => source != 0 && source == _queuedSource;
 
@@ -220,13 +229,17 @@ internal sealed class BassOutput(AudioOutputBackend backend, int initialSource) 
         finally { buffer?.Dispose(); }
     }
 
-    public bool TryPromote(int source)
+    public bool TryPromote(int source, out long lastPosition, out TimeSpan? finalOutput)
     {
+        lastPosition = 0;
+        finalOutput = null;
         if (!IsQueued(source) || _pausedPosition is not null) return false;
         UpdateWasapiLatency();
         // The decoder can be several hundred ms ahead. Wait for the latency-adjusted
         // playback cursor, even if the mixer is already consuming the new input.
         if (!BassQueueMixer.HasReachedOutput(QueuedInput)) return false;
+        lastPosition = GetPosition(out _);
+        finalOutput = FinalOutputTime;
         var previous = _buffer;
         _source = source;
         _buffer = _queuedBuffer;

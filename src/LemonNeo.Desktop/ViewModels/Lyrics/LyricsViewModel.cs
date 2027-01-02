@@ -1,6 +1,7 @@
 using Avalonia.Media;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.Input;
+using LemonNeo.Abstractions.Providers;
 using LemonNeo.Application.Lyrics;
 using LemonNeo.Application.Playback;
 using LemonNeo.Core.Lyrics;
@@ -56,6 +57,7 @@ public sealed class LyricsViewModel : PageViewModel
     private LyricsPreferences _lyricsPreferences => Context.Settings.Get<LyricsPreferences>();
     private DesktopLyricsPreferences _desktopPreferences => Context.Settings.Get<DesktopLyricsPreferences>();
     public PlaybackViewModel Playback { get; }
+    internal IProviderRegistry Providers => _host.Get<IProviderRegistry>();
     public LyricsTimingViewModel Timing { get; }
     public DesktopNotificationService DesktopNotifications { get; } = new();
     public CoreLyrics? Document { get; private set; }

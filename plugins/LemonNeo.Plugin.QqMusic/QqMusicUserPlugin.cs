@@ -1,4 +1,3 @@
-using System.Globalization;
 using LemonNeo.Abstractions.Plugins;
 using LemonNeo.Abstractions.Providers;
 using LemonNeo.Abstractions.Storage;
@@ -44,6 +43,7 @@ public sealed partial class QqMusicUserPlugin :
         await InitializeSessionAsync(context.Credentials, new QqMusicApiClient(_http), cancellationToken);
         _playbackClient = context.HttpClientFactory.CreateClient("LemonNeo.Plugin.QqMusic.Playback");
         _playbackClient.Timeout = TimeSpan.FromSeconds(20);
+        _platforms = context.MusicPlatforms;
         context.RegisterProvider(this);
         context.RegisterProvider(new QqMusicPlaybackProvider(
             _playbackClient,
@@ -68,8 +68,9 @@ public sealed partial class QqMusicUserPlugin :
 
     public string Id => ProviderId;
 
-    ProviderDescriptor IMusicProvider.Descriptor => new(
-        CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? "QQ 音乐" : "QQ Music",
+    private IMusicPlatformRegistry? _platforms;
+    internal string PlatformName => _platforms?.GetPlatformName(Id) ?? Id;
+    ProviderDescriptor IMusicProvider.Descriptor => new(PlatformName,
         "Imports the authenticated user's created and followed playlists, followed albums, and purchased QQ Music albums.");
 
     private static T Required<T>(T? value) where T : class

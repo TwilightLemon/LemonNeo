@@ -86,10 +86,10 @@
 - 播放缓存遵守 `AllowCaching`。[回调](../src/LemonNeo.Audio/Bass/BassDownloadForwarder.cs) 的缓冲区会复用，待编码字节需复制到有上限的队列，后台按顺序处理。队列满或流式编码中途失败时放弃本次缓存，播放继续。其他格式沿用原有写入。
 - [PlaybackAudioCache](../src/LemonNeo.Application/PlaybackAudioCache.cs) 仍需等待 EOF、正的预期长度、实收长度匹配、音质就绪和编码校验完成。长度与音质可能晚于 EOF。按最终文件更新扩展名、长度、SHA-256 和实际码率，沿用 v1 索引和原音质档位。旧缓存继续可读。
 
-## 验证
+## 验证要点
 
-- [音频测试](../tests/LemonNeo.Audio.Tests/WaveFileWriterTests.cs) 覆盖 24 位单声道、RIFF 填充字节、分块、扩展 WAV 格式和不可压缩输入。
-- [应用层测试](../tests/LemonNeo.Application.Tests/PlaybackResolverTests.cs) 覆盖回环 WAV 缓存与回放、缓存优先导出、长度信息晚到、无 Content-Length 的响应、截断、取消和写入标签。[歌词导出测试](../tests/LemonNeo.Application.Tests/LyricsSearchTests.cs) 保留用户指定的歌词来源。
-- [窗口测试](../tests/LemonNeo.Desktop.Tests/TrackExportProgressTests.cs) 覆盖阶段进度、长标题、切换歌曲和取消。
+- 音频编码需检查 24 位单声道、RIFF 填充字节、分块、扩展 WAV 格式和不可压缩输入。
+- 缓存与导出需检查回环 WAV 缓存与回放、缓存优先导出、长度信息晚到、无 Content-Length 的响应、截断、取消和写入标签。导出歌词时应保留用户指定的歌词来源。
+- 导出窗口需检查阶段进度、长标题、切换歌曲和取消。
 
 Windows x64 独立实验使用仓库中的 BASS、BASSFLAC 和 Bass.Net，配合 BASSenc 2.4.17.0、BASSenc_FLAC 2.4.5.0。三组 10 秒双声道合成信号（16 位 / 44.1 kHz、24 位 / 96 kHz、24 位 / 192 kHz）转换后均逐样本一致。macOS 和 Linux 仍需原生运行验证。

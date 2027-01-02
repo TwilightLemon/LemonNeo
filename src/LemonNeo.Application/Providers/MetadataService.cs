@@ -3,7 +3,8 @@ using LemonNeo.Core.Music;
 
 namespace LemonNeo.Application.Providers;
 
-public sealed partial class MetadataService(IProviderRegistry registry, TrackLookupService trackLookup)
+public sealed partial class MetadataService(IProviderRegistry registry, TrackLookupService trackLookup,
+    SearchService searchService)
 {
     private const int MinimumSearchCandidates = 10;
     public const double BatchThreshold = 0.80;
@@ -27,10 +28,21 @@ public sealed partial class MetadataService(IProviderRegistry registry, TrackLoo
             : LookupAsync(track, missing, 20, 0, cancellationToken: cancellationToken, keepAll: true);
     }
 
-    public static IReadOnlyCollection<string> GetSourceNamespaces(IMusicProvider provider) =>
-        provider is ISearchProvider scoped && provider is ICatalogProvider
-            ? scoped.SearchNamespaces
-            : [];
+    public IReadOnlyList<string> GetSourceNamespaces(IMusicProvider provider) =>
+        provider is ICatalogProvider ? searchService.GetNamespaces(provider) : [];
+
+    /// <summary>Prefer searchable namespaces for which playback is available.</summary>
+    public IReadOnlyList<(string Namespace, bool Selected)> GetSources(IPlaybackSourceProviderRegistry playbackSources)
+    {
+        var names = registry.Providers.SelectMany(GetSourceNamespaces)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var supported = playbackSources.Sources
+            .SelectMany(source => source.AcceptedIdSchemes.Select(s => s.Namespace).Append(source.ProviderId))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var any = names.Any(supported.Contains);
+        return names.OrderByDescending(supported.Contains).ThenBy(ns => ns, StringComparer.OrdinalIgnoreCase)
+            .Select(ns => (ns, !any || supported.Contains(ns))).ToArray();
+    }
 
     private static string? GetUnstructuredTitle(Track track)
     {
@@ -69,8 +81,6 @@ public sealed partial class MetadataService(IProviderRegistry registry, TrackLoo
 
         var unstructured = GetUnstructuredTitle(track);
         var sources = registry.Providers.SelectMany(provider => GetSourceNamespaces(provider)
-            .Where(ns => !string.IsNullOrWhiteSpace(ns))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
             .Where(ns => targetNamespaces is not { Count: > 0 } ||
                          targetNamespaces.Contains(ns, StringComparer.OrdinalIgnoreCase))
             .Select(ns => (Provider: provider, Namespace: ns)));

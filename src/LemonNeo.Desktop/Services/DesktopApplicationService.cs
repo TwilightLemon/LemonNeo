@@ -3,9 +3,11 @@ using LemonNeo.Abstractions.Settings;
 using LemonNeo.Abstractions.Storage;
 using LemonNeo.Core.Exceptions;
 using LemonNeo.Desktop.Config;
+using LemonNeo.Desktop.Controls.Shared;
 using LemonNeo.Desktop.ViewModels.Shell;
 using LemonNeo.Desktop.Views.Shared;
 using LemonNeo.Desktop.Views.Shell;
+using Microsoft.Extensions.Logging;
 
 namespace LemonNeo.Desktop.Services;
 
@@ -29,9 +31,13 @@ public sealed class DesktopApplicationService : IDesktopStorageService, IAsyncDi
         _paths = paths;
 
         var host = new DesktopHost(paths, paths.MusicLibraryDirectory, paths.CacheDirectory, this);
+        application.Resources[typeof(SourceIconCatalog)] = new SourceIconCatalog(host.Get<ILogger<SourceIconCatalog>>());
         var settings = host.Settings.ForPackage(PackageNames.Desktop);
         DesktopPreferences.Register(settings);
         var text = new LocalizationService(settings);
+        // Update the host before view models rebuild their localized labels.
+        host.UICulture = text.Culture;
+        text.Changed += (_, _) => host.UICulture = text.Culture;
         var appearance = new AppearanceService(application, settings);
         var viewModel = new MainViewModel(host, text, appearance, host.Get<ArtworkService>());
         var shortcuts = new ShortcutService(settings, text, viewModel, window);

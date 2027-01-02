@@ -20,6 +20,7 @@ public interface ILemonPlugin
 
 public interface IPluginContext
 {
+    IMusicPlatformRegistry MusicPlatforms { get; }
     ILoggerFactory LoggerFactory { get; }
     IHttpClientFactory HttpClientFactory { get; }
 

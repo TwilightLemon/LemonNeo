@@ -1,4 +1,8 @@
 <Project>
+  <ItemGroup Condition="Exists('$(MSBuildProjectDirectory)/plugin.json')">
+    <None Update="Assets/**/*.svg" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <Target Name="CleanHostPluginDeployment" BeforeTargets="BuildHostPlugins"
           Condition="'$(IsLemonNeoHost)' == 'true' and '$(SkipHostPlugins)' != 'true'">
     <RemoveDir Directories="$(TargetDir)plugins" />

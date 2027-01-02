@@ -341,17 +341,20 @@ internal sealed partial class QqMusicApiClient(HttpClient httpClient)
 
     public async Task<Track?> GetTrackAsync(
         QqMusicCredentials? authentication,
-        string trackId,
+        ExternalMusicId id,
         CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(trackId) ||
-            trackId.Length > 128 ||
-            !trackId.All(char.IsAsciiLetterOrDigit))
-            return null;
+        var trackId = id.Value;
+        if (trackId is not { Length: > 0 and <= 128 } || !trackId.All(char.IsAsciiLetterOrDigit)) return null;
+        // Only the native track key lacks the endpoint discriminator.
+        var kind = id.Kind?.ToLowerInvariant();
+        if (kind == "track-id") kind = trackId.All(char.IsAsciiDigit) ? "song-id" : "song-mid";
+        if (kind == "song-id" && !trackId.All(char.IsAsciiDigit)) return null;
+        var scheme = new MusicIdScheme(ProviderId, kind);
 
         var userId = authentication?.UserId ?? "0";
         var gtk = authentication?.Gtk ?? 5381;
-        var idParameter = trackId.All(char.IsAsciiDigit) ? "songid" : "songmid";
+        var idParameter = scheme.Kind == "song-id" ? "songid" : "songmid";
         using var document = await GetJsonAsync(
             $"https://c.y.qq.com/v8/fcg-bin/fcg_play_single_song.fcg?" +
             $"{idParameter}={Uri.EscapeDataString(trackId)}&tpl=yqq_song_detail&format=json&" +
@@ -364,8 +367,9 @@ internal sealed partial class QqMusicApiClient(HttpClient httpClient)
             tracks.GetArrayLength() == 0)
             return null;
 
-        return TryMapTrack(tracks[0]) is { } track
-            ? track with { Id = new MusicItemId(ProviderId, trackId) }
+        return TryMapTrack(tracks[0]) is { } track &&
+               track.ExternalIds.Any(id => scheme.Accepts(id) && id.Value == trackId)
+            ? track
             : null;
     }
 

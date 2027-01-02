@@ -28,6 +28,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
     private readonly List<Task> _artworkTasks = [];
     private readonly List<Task> _playbackTasks = [];
     private readonly IPlaybackInteraction _interaction;
+    private readonly IProviderRegistry _providers;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly PlaybackSessionService _session;
     private readonly IDisposable _visualEffectsSubscription;
@@ -48,6 +49,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
 
     public PlaybackViewModel(DesktopContext context, ArtworkService artwork) : base(context, "Playback")
     {
+        _providers = _host.Get<IProviderRegistry>();
         _session = _host.Get<PlaybackSessionService>();
         _interaction = _host.Get<IPlaybackInteraction>();
         _artwork = artwork;
@@ -79,7 +81,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
             mode => ExecutePlaybackAsync(ct => _session.SetModeAsync(Enum.Parse<PlaybackMode>(mode!), ct), false),
             commandOptions);
         _session.MetadataChanged += OnMetadataChanged;
-        _session.History.ReportFailed += OnReportFailed;
+        _host.Get<ListeningHistory>().ReportFailed += OnReportFailed;
         DismissRadioCommand = new AsyncRelayCommand(DismissRadioAsync, () => CanDismissRadio);
         _session.StateChanged += OnStateChanged;
         _session.TimelineChanged += OnTimelineChanged;
@@ -244,14 +246,10 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
 
     public string QualityLabel => HasCurrentTrack ? QualityTitle(Snapshot.Quality) : "";
 
-    public string SourceHeading => SourceNamespace.ToLowerInvariant() switch
-    {
-        MusicIdNamespaces.KugouMusic => _text[LanguageManager.Keys.SourceKugou],
-        MusicIdNamespaces.QQMusic => _text[LanguageManager.Keys.SourceQQMusic],
-        MusicIdNamespaces.NeteaseMusic => _text[LanguageManager.Keys.SourceNetease],
-        MusicIdNamespaces.File => SourceType,
-        _ => SourceNamespace
-    };
+    public string SourceHeading => Snapshot.SourceDetails is not { } details ||
+                                   details.SourceId.Namespace.Equals(MusicIdNamespaces.File, StringComparison.OrdinalIgnoreCase)
+        ? SourceType
+        : SourceNameResolver.Resolve(details.SourceId.Namespace, _providers);
 
     public bool ShowSourceType => SourceHeading != SourceType;
 
@@ -309,6 +307,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
 
     public string SourceProvider => Snapshot.SourceDetails?.ProviderId ?? _text[LanguageManager.Keys.PlaybackSourceUnknown];
     public string SourceNamespace => Snapshot.SourceDetails?.SourceId.Namespace ?? _text[LanguageManager.Keys.PlaybackSourceUnknown];
+    public string? SourceIcon => SourceNameResolver.Icon(Snapshot.SourceDetails?.SourceId.Namespace, _providers);
     public string SourceKind => Snapshot.SourceDetails?.SourceId.Kind ?? "—";
     public string SourceId => Snapshot.SourceDetails?.SourceId.Value ?? _text[LanguageManager.Keys.PlaybackSourceUnknown];
 
@@ -620,7 +619,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
                      nameof(HasSourceDetails), nameof(CanSwitchQuality), nameof(TrackQualityOptions),
                      nameof(SourceHeading), nameof(ShowSourceType), nameof(SourceSpecs),
                      nameof(SourceType), nameof(SourceLocation), nameof(SourceProvider),
-                     nameof(SourceNamespace), nameof(SourceKind), nameof(SourceId), nameof(SourceBitrate),
+                     nameof(SourceNamespace), nameof(SourceIcon), nameof(SourceKind), nameof(SourceId), nameof(SourceBitrate),
                      nameof(SourcePlayer),
                      nameof(BitrateOrigin), nameof(SourceCodec), nameof(SourceSampleRate), nameof(SourceBitDepth),
                      nameof(SourceChannels), nameof(AudioFormatLabel), nameof(QualityLabel), nameof(NowTitle),
@@ -678,7 +677,7 @@ public sealed class PlaybackViewModel : PageViewModel, IAudioVisualizerSource,
     {
         _closing = true;
         _session.MetadataChanged -= OnMetadataChanged;
-        _session.History.ReportFailed -= OnReportFailed;
+        _host.Get<ListeningHistory>().ReportFailed -= OnReportFailed;
         _session.StateChanged -= OnStateChanged;
         _session.TimelineChanged -= OnTimelineChanged;
         _session.QueueChanged -= OnQueueChanged;
