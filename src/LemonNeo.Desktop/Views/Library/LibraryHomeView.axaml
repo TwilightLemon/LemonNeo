@@ -2,22 +2,12 @@
     x:Class="LemonNeo.Desktop.Views.Library.LibraryHomeView"
     x:DataType="vm:LibraryHomeViewModel"
     xmlns="https://github.com/avaloniaui"
+    xmlns:library="using:LemonNeo.Desktop.Views.Library"
     xmlns:discovery="using:LemonNeo.Desktop.Views.Discovery"
     xmlns:i18n="using:LemonNeo.Desktop.Services"
     xmlns:vm="using:LemonNeo.Desktop.ViewModels.Library"
     xmlns:shared="using:LemonNeo.Desktop.Controls.Shared"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <UserControl.Resources>
-        <DataTemplate x:Key="ChartRow" x:DataType="vm:HomeChartRow">
-            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" RowSpacing="7" Margin="0,12,0,0">
-                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}" />
-                <TextBlock Grid.Column="1" Margin="12,0,0,0" Classes="muted" Text="{Binding Count}" />
-                <ProgressBar Grid.Row="1" Grid.ColumnSpan="2" Maximum="1" Value="{Binding Fraction, Mode=OneWay}"
-                             Background="{DynamicResource Brush.AccentSoft}" Foreground="{DynamicResource Brush.Accent}"
-                             CornerRadius="3" />
-            </Grid>
-        </DataTemplate>
-    </UserControl.Resources>
     <UserControl.Styles>
         <Style Selector="TextBlock.metric">
             <Setter Property="FontSize" Value="16" />
@@ -197,23 +187,7 @@
                     </Button>
                 </StackPanel>
             </Border>
-            <Expander Header="{Translate {x:Static i18n:LanguageManager+Keys.HomeStatistics}}"
-                      IsVisible="{Binding HasTracks}" Margin="0,20,0,12">
-                <UniformGrid Rows="1" Margin="-6,0">
-                    <Border Classes="card" Margin="6,0" Padding="18" IsVisible="{Binding HasArtists}">
-                        <StackPanel Spacing="4">
-                            <TextBlock Classes="section" Text="{Translate {x:Static i18n:LanguageManager+Keys.HomeArtists}}" />
-                            <ItemsControl ItemsSource="{Binding Artists}" ItemTemplate="{StaticResource ChartRow}" />
-                        </StackPanel>
-                    </Border>
-                    <Border Classes="card" Margin="6,0" Padding="18">
-                        <StackPanel Spacing="4">
-                            <TextBlock Classes="section" Text="{Translate {x:Static i18n:LanguageManager+Keys.HomeSources}}" />
-                            <ItemsControl ItemsSource="{Binding Sources}" ItemTemplate="{StaticResource ChartRow}" />
-                        </StackPanel>
-                    </Border>
-                </UniformGrid>
-            </Expander>
+            <library:LibraryChartsPanel DataContext="{Binding Charts}" Margin="0,20,0,12" IsVisible="{Binding HasTracks}" />
         </StackPanel>
     </ScrollViewer>
 </UserControl>

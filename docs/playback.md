@@ -134,6 +134,40 @@ list of distinct items. Unavailable sources are skipped without changing the aud
 Host configuration errors, such as an unavailable audio engine, fail the advance. Cancellation is
 neither an error nor a reason to skip. A user selection replaces the whole automatic advance.
 
+## Local play counts
+
+The session credits a queue track once after 30 seconds of active playback. A track shorter
+than 30 seconds must reach its natural end without skipping part of the recording. Pausing,
+buffering and seeking add no time. A quality change keeps the same counter. The session
+checks the decoder's end flag even when a stop, track change or shutdown arrives before
+the next poll. A successful gapless handoff also confirms completion. Each repeat starts
+a fresh counter. If duration is unavailable, slow playback needs evidence that the
+track reaches the 30-second mark before it qualifies under the long-track rule.
+
+Local, cached and online audio all qualify. Counts are stored by track ID in
+`play-counts.json` in the user data directory. The home page filters these counts to the
+current library, counting a track once across playlists. Changing the library keeps the
+device's counts. Local counting is independent of the account's listening history setting.
+One writer saves cumulative snapshots. If more plays arrive during a write, only the
+latest pending snapshot is needed. A failed save is retried on shutdown. If the original
+file cannot be read, counts stay in memory for the session and the file is left untouched.
+
+The artist and play charts keep the leader visible and page through a stable ranking in
+groups of ten. The first page follows new plays. While browsing later pages, return to
+the first page to apply pending counts. Plays outside the current library do not trigger
+a ranking update. A library change rebuilds the rankings.
+
+Artist portraits prefer IDs in the library credits. If those yield no portrait, the
+chart checks up to four distinct catalogue song IDs before requesting a fallback
+portrait. Two different artist IDs for the same name in one catalogue keep the initials,
+even if both credits appear on a single song. Different catalogues have separate ID
+spaces. A failed lookup supplies no evidence. The library metadata is never modified.
+
+Selecting the leader or another artist opens the same artist overview as a playlist
+link. The chart reuses the verified artist for both the portrait and navigation, even
+when that artist has no picture. If no artist can be verified or credits conflict,
+the chart shows the matching tracks in the local library instead.
+
 ## Listening time
 
 The account switch defaults to off. The desktop saves enabled provider and user IDs in
@@ -141,9 +175,11 @@ The account switch defaults to off. The desktop saves enabled provider and user 
 changing the login cancels pending reports and discards the current recording for that login.
 
 Only active online streams qualify. The session samples the audio cursor every 250 ms and
-counts elapsed time on a monotonic clock while playing and advancing. A seek resets the cursor
-baseline. Changing quality on the same recording keeps the accumulated time. Switching sources
-ends the previous recording. Natural end and gapless advancement mark a recording complete.
+credits the lesser of elapsed monotonic time and cursor progress divided by playback speed.
+Each uninterrupted run is measured as a whole to absorb sampling jitter. A stall, pause, seek,
+speed change or decoder handoff resets the baseline. Changing quality on the same recording
+keeps the accumulated time. Switching sources ends the previous recording. Natural end
+and gapless advancement mark a recording complete.
 Reports under one second are discarded. Delivery is best effort, with no persistent queue.
 
 ## Personal FM

@@ -208,7 +208,7 @@ public sealed partial class PlaybackSessionService
         }
         if (_snapshot.State != PlaybackState.Playing || !previous.Stream.TryAdvanceTo(next.Stream)) return;
 
-        History.End(_snapshot.Timeline.Duration, completed: true);
+        _listening.TryEnd(ListeningEnd.Gapless, _snapshot.Timeline.Duration);
         _preload = null;
         plan.Cancellation.Dispose();
         _active = next;

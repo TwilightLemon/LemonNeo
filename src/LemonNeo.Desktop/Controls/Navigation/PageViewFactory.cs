@@ -32,6 +32,7 @@ internal static class PageViewFactory
         {
             DiscoveryDetailViewModel => new DiscoveryDetailView(),
             LibraryHomeViewModel => new LibraryHomeView(),
+            LibraryArtistViewModel => new LibraryArtistView(),
             LibraryViewModel => new LibraryView(),
             SearchViewModel => new SearchView(),
             OnlineViewModel => new OnlineView(),

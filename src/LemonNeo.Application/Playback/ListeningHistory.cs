@@ -19,17 +19,11 @@ public sealed class ListeningHistory
 
     private readonly ConcurrentDictionary<string, Login> _enabled = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<Task> _pending = [];
-    private readonly TimeProvider _clock;
     private Login? _login;
     private ExternalMusicIdentity? _recording;
-    private TimeSpan _played;
-    private TimeSpan _position;
-    private long _sample;
-    private bool _playing;
-    private int _seeks;
-    internal bool IsTracking => _login is not null;
+    private TimeSpan _startedAt;
 
-    internal ListeningHistory(TimeProvider clock) => _clock = clock;
+    internal ListeningHistory() { }
 
     public event Action<string>? ReportFailed;
 
@@ -42,7 +36,7 @@ public sealed class ListeningHistory
             _enabled[provider.Id] = new Login(provider, enabledUserId);
     }
 
-    internal void Start(PlaybackSourceDetails source, TimeSpan position, bool playing = true)
+    internal void Start(PlaybackSourceDetails source, TimeSpan elapsed = default)
     {
         if (source is not { IsCached: false, Source: HttpPlaybackSource, ProviderId: { } id, Identity: { } recording } ||
             !_enabled.TryGetValue(recording.Namespace, out var login) ||
@@ -51,65 +45,29 @@ public sealed class ListeningHistory
 
         _login = login;
         _recording = recording;
-        _played = TimeSpan.Zero;
-        _seeks = 0;
-        Reset(position, playing);
+        _startedAt = elapsed;
     }
 
-    internal void BeginSeek(TimeSpan position)
+    // A change of recording ends the previous account's interval without restarting the local play.
+    internal void Switch(PlaybackSourceDetails previous, PlaybackSourceDetails next, TimeSpan? duration, TimeSpan elapsed)
     {
-        if (!IsTracking) return;
-        Sample(position, false);
-        _seeks++;
-    }
-
-    internal void EndSeek(TimeSpan position, bool playing)
-    {
-        if (_seeks > 0 && --_seeks == 0) Reset(position, playing);
-    }
-
-    internal void Switch(PlaybackSourceDetails previous, PlaybackSourceDetails next, TimeSpan? duration,
-        TimeSpan position, TimeSpan start, bool playing)
-    {
-        Sample(position, false);
         if (previous.ProviderId != next.ProviderId || previous.IsCached != next.IsCached ||
             previous.SourceId != next.SourceId || !Equals(previous.Identity, next.Identity))
         {
-            End(duration);
-            Start(next, start, playing);
-        }
-        else
-        {
-            _seeks = 0;
-            Reset(start, playing);
+            End(elapsed, duration, completed: false);
+            Start(next, elapsed);
         }
     }
 
-    private void Reset(TimeSpan position, bool playing)
-    {
-        _sample = _clock.GetTimestamp();
-        _position = position;
-        _playing = playing;
-    }
-
-    // The cursor only tells us whether audio moved. It never determines the amount of time credited.
-    internal void Sample(TimeSpan position, bool playing)
-    {
-        if (_login is null || _seeks > 0) return;
-        if (_playing && position > _position) _played += _clock.GetElapsedTime(_sample);
-        Reset(position, playing);
-    }
-
-    internal void End(TimeSpan? duration, bool completed = false)
+    internal void End(TimeSpan elapsed, TimeSpan? duration, bool completed)
     {
         if (_login is not { } login) return;
         _login = null;
-        // Gapless promotion confirms the last interval after the old cursor has been detached.
-        if (completed && _playing) _played += _clock.GetElapsedTime(_sample);
+        var played = elapsed - _startedAt;
         _pending.RemoveAll(task => task.IsCompleted);
-        if (_played < TimeSpan.FromSeconds(1) || login.Lifetime.IsCancellationRequested || _pending.Count >= 4) return;
+        if (played < TimeSpan.FromSeconds(1) || login.Lifetime.IsCancellationRequested || _pending.Count >= 4) return;
 
-        var record = new ListeningRecord(_recording!, _played, duration, completed);
+        var record = new ListeningRecord(_recording!, played, duration, completed);
         _pending.Add(Task.Run(async () =>
         {
             var token = login.Lifetime.Token;

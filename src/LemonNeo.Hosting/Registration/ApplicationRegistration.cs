@@ -49,6 +49,7 @@ internal static class ApplicationRegistration
             provider.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(TrackExportService))));
         services.AddSingleton<AudioEngine>();
         services.AddSingleton<PlaybackResolver>();
+        services.AddSingleton<PlayCountService>();
         services.AddSingleton<PlaybackSessionService>();
         services.AddSingleton<PlaybackLyricsService>();
         services.AddSingleton<IPlaybackInteraction, PlaybackInteractionService>();
