@@ -1,0 +1,37 @@
+<Window
+    Classes="acrylicDialog"
+    CanResize="False"
+    SizeToContent="Height"
+    Title="{Translate {x:Static i18n:LanguageManager+Keys.ExportTracks}}"
+    Width="470"
+    WindowStartupLocation="CenterOwner"
+    x:Class="LemonNeo.Desktop.Views.Library.TrackExportProgressWindow"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:i18n="using:LemonNeo.Desktop.Services"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel Margin="28" Spacing="22">
+        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
+            <Border Background="{DynamicResource Brush.AccentSoft}" CornerRadius="{DynamicResource Radius.Control}"
+                    Height="46" Width="46">
+                <Path Classes="icon large accent" Data="{StaticResource Icon.Download}" />
+            </Border>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+                <TextBlock Classes="section" Name="TrackTitle" TextTrimming="CharacterEllipsis" />
+                <TextBlock Classes="muted" Name="Artists" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+            <TextBlock Classes="muted" Grid.Column="2" Name="TrackNumber" VerticalAlignment="Center" />
+        </Grid>
+        <StackPanel Spacing="10">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <TextBlock Name="StageLabel" TextTrimming="CharacterEllipsis" />
+                <TextBlock Foreground="{DynamicResource Brush.AccentText}" Grid.Column="1" Name="Percentage" />
+            </Grid>
+            <Grid Height="5">
+                <ProgressBar AutomationProperties.Name="{Binding Text, ElementName=StageLabel}"
+                             Maximum="1" Name="StageProgress" />
+            </Grid>
+        </StackPanel>
+        <Button Click="OnCancel" Content="{Translate {x:Static i18n:LanguageManager+Keys.Cancel}}"
+                HorizontalAlignment="Right" IsCancel="True" MinWidth="88" />
+    </StackPanel>
+</Window>

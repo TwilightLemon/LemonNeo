@@ -95,7 +95,7 @@ public sealed class PlaybackResolver(
         try
         {
             if (candidate.Source is HttpPlaybackSource { IsDirectAudio: true, AllowCaching: true } http)
-                download = audioCache.Start(candidate.SourceId, http);
+                download = audioCache.Start(candidate.SourceId, http, engine);
             stream = await engine.PrepareAsync(candidate.Track, candidate.Source, download, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             var source = candidate.Source;

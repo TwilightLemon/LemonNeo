@@ -34,6 +34,7 @@ internal static class BassRuntime
         var library = Path.GetFileNameWithoutExtension(name).ToLowerInvariant();
         if (library.StartsWith("lib", StringComparison.Ordinal)) library = library[3..];
         return library is "bass" or "bass_fx" or "bassmix" or "basswasapi" or "bassasio" or "bassflac"
+            or "bassenc" or "bassenc_flac"
             ? NativeLibrary.Load(LibraryPath(library)) : nint.Zero;
     }
 }

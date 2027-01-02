@@ -46,7 +46,8 @@ internal static class ApplicationRegistration
             provider.GetRequiredService<PlaybackSourceDiscoveryService>(),
             provider.GetRequiredService<LyricsService>(),
             provider.GetRequiredService<ImageCache>(),
-            provider.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(TrackExportService))));
+            provider.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(TrackExportService)),
+            provider.GetRequiredService<AudioEngine>()));
         services.AddSingleton<AudioEngine>();
         services.AddSingleton<PlaybackResolver>();
         services.AddSingleton<ListeningHistory>();

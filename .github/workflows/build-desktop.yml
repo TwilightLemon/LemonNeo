@@ -113,9 +113,9 @@ jobs:
           test -f publish/THIRD-PARTY.BASS.md
           native="publish/runtimes/$RID/native"
           case "$RID" in
-            win-*) files=(bass.dll bassflac.dll bass_fx.dll bassmix.dll basswasapi.dll bassasio.dll) ;;
-            osx-*) files=(libbass.dylib libbassflac.dylib libbass_fx.dylib libbassmix.dylib) ;;
-            linux-*) files=(libbass.so libbassflac.so libbass_fx.so libbassmix.so) ;;
+            win-*) files=(bass.dll bassflac.dll bassenc.dll bassenc_flac.dll bass_fx.dll bassmix.dll basswasapi.dll bassasio.dll) ;;
+            osx-*) files=(libbass.dylib libbassflac.dylib libbassenc.dylib libbassenc_flac.dylib libbass_fx.dylib libbassmix.dylib) ;;
+            linux-*) files=(libbass.so libbassflac.so libbassenc.so libbassenc_flac.so libbass_fx.so libbassmix.so) ;;
           esac
           for file in "${files[@]}"; do
             test -f "$native/$file" || { echo "::error::Missing $native/$file"; exit 1; }

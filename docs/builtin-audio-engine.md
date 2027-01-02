@@ -15,6 +15,8 @@ Desktop 使用 `LemonNeo.Audio`。BASS 随宿主构建、初始化和释放，�
 
 `AudioEngine` 与嵌套的 `PlaybackStream` 是随宿主同步编译的具体类型。只有下载字节回调 `IPlaybackDownloadSink` 需要由上层实现，以便缓存路径、索引和发布策略留在 Application。引擎不引用插件、配置存储或 UI。
 
+缓存和导出使用独立编码流处理符合条件的 PCM WAV，不经过播放效果。详见[流式保真方案](audio-cache-export-encoding.md)。
+
 ## 生命周期
 
 1. `PlaybackSessionService.InitializeAsync` 从 `LemonNeo.Application/AudioOutput` 读取输出设置并初始化引擎。各平台都先初始化无声解码设备，激活时才打开真实输出。Windows 可选默认 BASS、WASAPI 或 ASIO，macOS 和 Linux 使用默认 BASS。原生初始化失败会记录错误，曲库与其他服务仍能启动。
