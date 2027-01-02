@@ -9,7 +9,6 @@
         <AvaloniaVersion>12.2.0</AvaloniaVersion>
     </PropertyGroup>
     <ItemGroup>
-        <InternalsVisibleTo Include="LemonNeo.Desktop.Tests" />
         <AvaloniaResource Include="Resources/Icons/App.ico" />
         <PackageReference Include="Avalonia.Controls.WebView" Version="12.1.2" />
         <PackageReference Include="Avalonia.Desktop" Version="$(AvaloniaVersion)" />

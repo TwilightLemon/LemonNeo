@@ -3,7 +3,6 @@
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
     <ItemGroup>
-        <InternalsVisibleTo Include="LemonNeo.Audio.Tests" />
         <ProjectReference Include="../LemonNeo.Core/LemonNeo.Core.csproj" />
         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.13" />
         <Reference Include="Bass.Net" HintPath="lib/Bass.Net.dll" Private="true" />

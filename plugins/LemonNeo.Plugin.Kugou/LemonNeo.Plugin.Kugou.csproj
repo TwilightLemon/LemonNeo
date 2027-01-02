@@ -8,7 +8,6 @@
         <ProjectReference Include="../../src/LemonNeo.Abstractions/LemonNeo.Abstractions.csproj"/>
     </ItemGroup>
     <ItemGroup>
-        <InternalsVisibleTo Include="LemonNeo.Plugin.Kugou.Tests"/>
         <None Include="plugin.json" CopyToOutputDirectory="PreserveNewest"/>
     </ItemGroup>
 </Project>

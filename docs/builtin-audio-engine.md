@@ -39,6 +39,6 @@ Desktop 使用 `LemonNeo.Audio`。BASS 随宿主构建、初始化和释放，�
 
 `Directory.Build.targets` 按宿主 RID 复制原生库，未指定 RID 时包含所有随附平台。音频项目提供 `Bass.Net.dll` 和 `THIRD-PARTY.BASS.md`。`BassRuntime` 为托管绑定和直接 P/Invoke 安装解析器，从 `runtimes/<rid>/native/` 加载原生库。
 
-- 运行 `dotnet test LemonNeo.slnx -c Release`。随附 BASSmix 的平台用无声设备验证逐采样衔接、延迟补偿、撤销、变采样率、拖动定位、淡化、独立流、FLAC 及本地 HTTP 下载转发。
+- 在随附 BASSmix 的平台上，验证逐采样衔接、延迟补偿、撤销、变采样率、拖动定位、淡化、独立流、FLAC 及本地 HTTP 下载转发。
 - 使用 `dotnet publish src/LemonNeo.Desktop -c Release -r win-x64 --self-contained false -p:SkipHostPlugins=true` 发布到全新目录。启动桌面端，导入本地文件夹并播放曲目。
 - 插件 API 已移除播放器注册和选择。旧解码器插件、旧插件包下的输出配置和旧设备校正键均不迁移。
